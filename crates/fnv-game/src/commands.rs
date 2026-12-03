@@ -56,14 +56,9 @@ pub const PROVIDER: &str = "vanilla";
 
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
-/// Register every implemented command (and condition function) whose name
-/// the executable's table has.
-pub(crate) fn register<'a>(
-    registry: &mut Registry<Game<'a>>,
-    conditions: &mut HashMap<u32, ConditionFn>,
-    tables: &ExeTables,
-) {
-    let commands: [Command<'a>; 36] = [
+/// Every implemented command: name, executor and condition function.
+fn table<'a>() -> [Command<'a>; 36] {
+    [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
         ("AddReputationExact", add_reputation_exact, None),
@@ -124,8 +119,23 @@ pub(crate) fn register<'a>(
         ("SetQuestDelay", set_quest_delay, None),
         ("StopQuest", stop_quest, None),
         ("GetGlobalValue", get_global_value, Some(c_get_global_value)),
-    ];
-    for (name, run, condition) in commands {
+    ]
+}
+
+/// Names of the implemented commands, as the executable's table spells
+/// them (compare without case).
+pub fn implemented() -> impl Iterator<Item = &'static str> {
+    table().into_iter().map(|(name, _, _)| name)
+}
+
+/// Register every implemented command (and condition function) whose name
+/// the executable's table has.
+pub(crate) fn register<'a>(
+    registry: &mut Registry<Game<'a>>,
+    conditions: &mut HashMap<u32, ConditionFn>,
+    tables: &ExeTables,
+) {
+    for (name, run, condition) in table() {
         let Some(command) = tables
             .script
             .iter()

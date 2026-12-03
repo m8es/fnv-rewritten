@@ -9,9 +9,9 @@
 //! Block type numbers index the executable's block table
 //! ([`crate::ExeTables::blocks`]); [`block_type`] looks one up by name.
 
-use crate::args::Arg;
+use crate::args::{Arg, Value};
 use crate::exe::ExeTables;
-use crate::expr::{decode_stmt, ExprError, Stmt};
+use crate::expr::{decode_stmt, Expr, ExprError, Stmt, Token};
 use crate::vm::{Host, Machine, Outcome};
 use fnv_esm::script::{EmbeddedScript, StatementOp};
 use std::ops::Range;
@@ -81,6 +81,49 @@ impl Program {
             });
         }
         Ok(Self { statements, blocks })
+    }
+
+    /// Call `f` with the opcode of every command call in the script,
+    /// including calls inside expressions and inside other calls'
+    /// arguments.
+    pub fn for_each_call(&self, f: &mut dyn FnMut(u16)) {
+        fn value(v: &Value, f: &mut dyn FnMut(u16)) {
+            if let Value::Call(c) = v {
+                f(c.opcode);
+                args(&c.args, f);
+            }
+        }
+        fn args(list: &[Arg], f: &mut dyn FnMut(u16)) {
+            for a in list {
+                match a {
+                    Arg::Value(v) => value(v, f),
+                    Arg::FormatVars(vs) => vs.iter().for_each(|v| value(v, f)),
+                    _ => {}
+                }
+            }
+        }
+        fn expr(e: &Expr, f: &mut dyn FnMut(u16)) {
+            for t in &e.tokens {
+                if let Token::Value(v) = t {
+                    value(v, f);
+                }
+            }
+        }
+        for s in &self.statements {
+            match s {
+                Stmt::Call {
+                    opcode, args: a, ..
+                } => {
+                    f(*opcode);
+                    args(a, f);
+                }
+                Stmt::Set { expr: e, .. }
+                | Stmt::If { expr: e, .. }
+                | Stmt::ElseIf { expr: e, .. }
+                | Stmt::While { expr: e, .. } => expr(e, f),
+                _ => {}
+            }
+        }
     }
 
     /// Whether the script has any block of this type.
@@ -200,6 +243,23 @@ mod tests {
         assert!(p.blocks.is_empty() && p.statements.len() == 1);
         // Bytecode that does not split into statements is an error.
         assert!(Program::compile(&tables(), &script(vec![0x10, 0, 9, 0, 1])).is_err());
+    }
+
+    #[test]
+    fn visits_every_call() {
+        // A statement call, then `if Command6 ... ` with the call nested
+        // in the condition.
+        let mut code = stmt(0x1005, &[0, 0]);
+        let expr = b" X\x06\x10\x02\x00\x00\x00";
+        let mut cond = vec![1, 0, expr.len() as u8, 0];
+        cond.extend_from_slice(expr);
+        code.extend(stmt(0x16, &cond));
+        code.extend(stmt(0x1007, &[0, 0]));
+        code.extend(stmt(0x19, &[]));
+        let p = Program::compile(&tables(), &script(code)).unwrap();
+        let mut seen = Vec::new();
+        p.for_each_call(&mut |op| seen.push(op));
+        assert_eq!(seen, [0x1005, 0x1006, 0x1007]);
     }
 
     /// Mutated bytecode compiles or errors, and whatever compiles runs to

@@ -46,12 +46,16 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       GetItemCount, with form lists.
 - [ ] Inventory follow-ups: leveled items (AddItem argument and base-record entries), actors that use a
       template's inventory, negative AddItem counts (behaviour to verify), AddItemHealthPercent, equipping.
-- [ ] Commands next, by use in stage results: GetScriptVariable, GetReputation/SetReputation (rules to
-      verify), GetDead, ShowMap (map marker state), RemoveSpell/AddSpell; `fnvtool scripts --missing`
-      over the load order; quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings
-      per docs/fnvse64.md.
+- [ ] Also: GetReputation/SetReputation (rules to verify), ShowMap (map marker state), RemoveSpell/AddSpell;
+      quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings per
+      docs/fnvse64.md.
 - [x] Conditions run on their subject or on the reference they name; GetDisabled, GetDestroyed, GetLocked,
       GetLockLevel and GetItemCount as condition functions.
+- [x] `fnvtool commands`: command use across all scripts, marking what fnv-game lacks (priority list).
+- [ ] Next by use across all scripts: actor state (GetDead/KillActor/ResurrectActor, actor values, factions:
+      AddToFaction/RemoveFromFaction), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
+      GetLinkedRef, MarkForDelete, GetSelf/GetActionRef/IsActionRef (needs activation events), messages
+      (ShowMessage as an event for the UI layer), GetRandomPercent.
 - [x] Variables of reference scripts (`Ref.variable`, from the base object's script) and GetScriptVariable.
       Every FalloutNV.esm stage result now runs to its end, and every condition function they use exists.
 - [ ] Running reference scripts (blocks per reference; actors that take their script from a template).
@@ -384,3 +388,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   (SCRI on the base record); GetScriptVariable/GetQuestVariable take a reference or a quest and a variable
   index, 0 when there is no script. All-stages run: no halted results, 0 missing condition functions,
   78 commands / 694 calls left (more calls than before because 7 results now run past the old stop).
+- 2026-12-03: `fnvtool commands` counts every command call in every script of the load order.
+  FalloutNV.esm: 14,476 scripts (all decode), 355 distinct commands, 67,753 calls; the 33 implemented ones
+  used there cover 39.7% of calls. Most-used missing: EvaluatePackage 2,285, ShowMessage 1,713, GetDead 1,512,
+  MoveToMarker 1,464, Activate 1,308, RewardXP 1,300, AddScriptPackage 1,192, SayTo 994, StartCombat 938,
+  PlayGroup 864, GetSecondsPassed 821, ResetAI 711, SetActorValue 710, RemoveFromFaction 684,
+  AddFormToFormList 651, Say 623, IsActionRef 614, MarkForDelete 601, KillActor 597, AddToFaction 543.

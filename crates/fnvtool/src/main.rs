@@ -6,6 +6,7 @@
 //! fnvtool [options] asset <PATH> [OUT]   where an asset comes from; extract to OUT
 //! fnvtool [options] find <TEXT>          assets whose path contains TEXT
 //! fnvtool [options] script <EDID>        disassemble a record's scripts
+//! fnvtool [options] commands             script commands by use, and which the engine lacks
 //!
 //! options:
 //!   --data DIR      the game's Data folder (default: $FNV_DATA)
@@ -20,8 +21,10 @@
 use fnv_esm::script::{self, EmbeddedScript};
 use fnv_esm::{GlobalFormId, LoadOrder};
 use fnv_install::{Install, InstallPaths};
+use fnv_script::program::Program;
 use fnv_script::ExeTables;
 use fnv_vfs::{Source, Vfs};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -241,6 +244,78 @@ fn cmd_script(game: &Game, opts: &Opts, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Count every command call in every script of the load order and list
+/// the commands by use, marking those `fnv-game` does not implement.
+fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
+    let exe = opts
+        .exe
+        .as_ref()
+        .ok_or("the executable is needed (--exe)")?;
+    let tables = std::fs::read(exe)
+        .map_err(|e| e.to_string())
+        .and_then(|b| ExeTables::from_exe(&b).map_err(|e| e.to_string()))?;
+    let implemented: Vec<&str> = fnv_game::commands::implemented().collect();
+    // Opcode to (calls, scripts using it).
+    let mut uses: BTreeMap<u16, (u64, u64)> = BTreeMap::new();
+    let (mut scripts, mut undecoded) = (0u64, 0u64);
+    for id in game.lo.form_ids() {
+        let Some((_, rec)) = game.lo.get(id).map_err(|e| e.to_string())? else {
+            continue;
+        };
+        let Ok(subs) = rec.subrecords() else { continue };
+        let Ok(found) = EmbeddedScript::all_in(&subs) else {
+            continue;
+        };
+        for script in found.iter().filter(|s| !s.bytecode.is_empty()) {
+            scripts += 1;
+            let Ok(program) = Program::compile(&tables, script) else {
+                undecoded += 1;
+                continue;
+            };
+            let mut seen = BTreeSet::new();
+            program.for_each_call(&mut |opcode| {
+                uses.entry(opcode).or_default().0 += 1;
+                seen.insert(opcode);
+            });
+            for opcode in seen {
+                uses.entry(opcode).or_default().1 += 1;
+            }
+        }
+    }
+    let name = |opcode: u16| tables.command(opcode).map_or("?", |c| c.name.as_str());
+    let has = |opcode: u16| {
+        implemented
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name(opcode)))
+    };
+    let total: u64 = uses.values().map(|u| u.0).sum();
+    let covered: u64 = uses
+        .iter()
+        .filter(|(op, _)| has(**op))
+        .map(|(_, u)| u.0)
+        .sum();
+    println!(
+        "{scripts} scripts ({undecoded} do not decode), {} commands used in {total} calls",
+        uses.len()
+    );
+    println!(
+        "implemented: {} of them, covering {covered} calls ({:.1}%)",
+        uses.keys().filter(|op| has(**op)).count(),
+        100.0 * covered as f64 / total.max(1) as f64
+    );
+    let mut rows: Vec<_> = uses.into_iter().collect();
+    rows.sort_by_key(|(opcode, (calls, _))| (std::cmp::Reverse(*calls), *opcode));
+    println!("  calls scripts  command");
+    for (opcode, (calls, in_scripts)) in rows {
+        let mark = if has(opcode) { "+" } else { " " };
+        println!(
+            "{calls:7} {in_scripts:7} {mark} {} ({opcode:04X})",
+            name(opcode)
+        );
+    }
+    Ok(())
+}
+
 fn run(opts: &Opts) -> Result<(), String> {
     let cmd: Vec<&str> = opts.command.iter().map(String::as_str).collect();
     match cmd.as_slice() {
@@ -274,6 +349,7 @@ fn run(opts: &Opts) -> Result<(), String> {
         }
         ["record", key] => cmd_record(&load(opts, false)?, key),
         ["script", key] => cmd_script(&load(opts, false)?, opts, key),
+        ["commands"] => cmd_commands(&load(opts, false)?, opts),
         ["asset", path] | ["asset", path, _] => {
             let g = load(opts, true)?;
             let src = g.vfs.resolve(path).ok_or(format!("{path}: not found"))?;
@@ -306,7 +382,7 @@ fn run(opts: &Opts) -> Result<(), String> {
         }
         _ => Err(
             "usage: fnvtool [--data DIR] [--exe FILE] [--plugins FILE] [--ini FILE] \
-                  info | record <EDID|FORMID> | asset <PATH> [OUT] | find <TEXT> | script <EDID>"
+                  info | record <EDID|FORMID> | asset <PATH> [OUT] | find <TEXT> | script <EDID> | commands"
                 .into(),
         ),
     }

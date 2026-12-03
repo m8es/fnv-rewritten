@@ -537,6 +537,7 @@ name = "fnvtool"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-game",
  "fnv-install",
  "fnv-script",
  "fnv-vfs",

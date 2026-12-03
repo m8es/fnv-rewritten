@@ -8,5 +8,6 @@ license.workspace = true
 [dependencies]
 fnv-esm = { path = "../fnv-esm" }
 fnv-script = { path = "../fnv-script" }
+fnv-game = { path = "../fnv-game" }
 fnv-vfs = { path = "../fnv-vfs" }
 fnv-install = { path = "../fnv-install" }
