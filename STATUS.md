@@ -11,6 +11,7 @@ Mods: any Nexus mod installs and works unmodified and stays editable with commun
 Tale of Two Wastelands integrated; The Frontier, Fallout: New California and similar overhauls on top
 without issue (docs/mods.md).
 Workshop mode: Fallout 4-style building at some locations, as an optional engine feature (docs/workshop.md).
+DLSS 5 with an in-game tuning panel (docs/rendering.md).
 Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
 streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
 to reach them.
@@ -61,6 +62,12 @@ to reach them.
       within the memory budget; cell attach/detach modelled in fnv-game with the original's order and
       events so quests and scripts see no difference; door activation swaps the active cell; fast travel
       on the same path. Acceptance: in and out of the Goodsprings interiors with no frame over 33 ms.
+- [ ] Towards DLSS 5 (docs/rendering.md): HDR scene target, depth, motion vectors, camera jitter and a
+      G-buffer (albedo, normals) in the render graph, used first by the engine's own TAA; an in-engine
+      overlay panel (settings applied live); `fnv-dlss` crate wrapping NVIDIA Streamline (Windows, the only
+      crate with `unsafe`; SDK supplied by the owner, never committed): Super Resolution and Frame
+      Generation first, DLSS 5 when NVIDIA's SDK for it is available to the project. Needs from the owner:
+      NVIDIA developer account / SDK access.
 - [ ] Soak test (8 h scripted wander) with memory and frame-time gates.
 
 ## Next up
@@ -555,3 +562,7 @@ to reach them.
   documentation.
 - 2026-12-03: Model loading split into `prepare` (CPU, any thread) and `upload` (GPU), the first piece of
   streaming. Goodsprings renders bit-for-bit as before.
+- 2026-12-03: The owner added a goal: DLSS 5 with an in-game GUI to tune it. DLSS 5 (released September
+  2026) is "3D-guided neural rendering" for RTX 50 series GPUs, integrated through NVIDIA Streamline, with
+  model choice and Structure/Tone Intensity controls. Recorded in docs/rendering.md, including the risk
+  that the public Streamline release did not yet document it in October 2026.

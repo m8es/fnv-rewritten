@@ -50,6 +50,11 @@ Workshop mode (docs/workshop.md): a Fallout 4-style build mode at some locations
 optional engine feature, defined by plugin data and driven by scripts, built after the base game
 plays; it must leave vanilla behaviour untouched when unused, and uses nothing from Fallout 4.
 
+DLSS 5 (docs/rendering.md): NVIDIA DLSS 5 with an in-game panel to tune it is a goal. NVIDIA's SDK
+and DLLs are never committed; the one crate that talks to them (`fnv-dlss`) is the only place `unsafe`
+and foreign code are allowed, and the engine must run unchanged without it. The renderer produces
+motion vectors, depth, jitter and G-buffer data from the start so the feature slots in.
+
 Performance and stability come before features. No blocking I/O on the main thread, no per-frame
 allocations in hot paths, data-oriented layouts for anything iterated per frame, and a benchmark
 for every system that runs per frame. Default behaviour and look are faithful to the original;

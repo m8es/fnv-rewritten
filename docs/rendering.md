@@ -61,6 +61,51 @@ How, without breaking quests:
 This depends on the async streaming and memory-budget work in the render track, and on cell
 attach/detach being modelled in `fnv-game` so the simulation side of a transition is exact.
 
+### NVIDIA DLSS 5, with an in-game panel to tune it (stated 2026-12-03)
+
+The owner's goal: DLSS 5 in the engine, and an in-game GUI to fine-tune it.
+
+What DLSS 5 is (NVIDIA's announcement and developer notes, September-October 2026): "3D-guided neural
+rendering", an AI pass that re-lights and re-materials the finished frame, for GeForce RTX 50 series
+GPUs. It is an optional feature separate from the rest of the DLSS suite (Super Resolution, Multi Frame
+Generation, Ray Reconstruction) and can be combined with them. Games integrate it through NVIDIA's
+Streamline framework; developers choose among several models and adjust **Structure Intensity**
+(high-frequency detail) and **Tone Intensity** (broader lighting and colour response).
+
+What the engine has to provide:
+
+- **The inputs.** Per frame: scene colour before tone mapping (HDR), depth, per-pixel motion vectors
+  (camera and object motion, skinned characters included), sub-pixel camera jitter, exposure, and the
+  G-buffer data the model is guided by (albedo, normals). The render graph is laid out to produce
+  these from the start; the same buffers serve Super Resolution, frame generation and the engine's own
+  TAA.
+- **Streamline behind a small boundary.** Streamline is a C++ SDK that needs the native Direct3D 12
+  or Vulkan device, queue and textures; wgpu can hand those over. This is the one place the engine
+  needs `unsafe` and foreign code: a separate crate (`fnv-dlss`), loaded only on Windows when the
+  libraries are present, with everything else free of it. Without the libraries, or on other GPUs,
+  the engine runs unchanged and offers its own TAA and other upscalers.
+- **Nothing of NVIDIA's in the repository.** The SDK and its DLLs are NVIDIA's, under their licence.
+  They are not committed or redistributed here; the owner obtains them from NVIDIA and the engine
+  loads them from a folder next to the executable.
+- **The in-game panel.** Opened with a key at any time, changes apply live:
+  DLSS 5 on/off; model (per NVIDIA's list, with separate choices for gameplay, dialogue and
+  cinematics); Structure Intensity; Tone Intensity; Super Resolution mode and sharpness; Multi Frame
+  Generation multiplier (or dynamic); Reflex; a split-screen or hold-to-compare view against the
+  frame without DLSS 5; frame-time and latency read-outs; named presets saved to the engine's
+  settings file.
+- **Off in the faithful presets.** DLSS 5 changes lighting and materials, so it belongs to the
+  enhanced presets and to the panel, not to "Vanilla".
+
+Open risk, stated plainly: as of October 2026 the public Streamline release documented Super
+Resolution, Frame Generation and Reflex but not yet a DLSS 5 programming guide, and independent
+developers were asking NVIDIA how to get access. Until NVIDIA's SDK for it is available to this
+project (the owner may need to apply through NVIDIA's developer programme), the engine builds
+everything on its side (inputs, the `fnv-dlss` boundary with Super Resolution and Frame Generation,
+the panel) so that DLSS 5 itself is a small last step.
+
+The panel is the engine's own overlay (drawn by the renderer, not the game's XML menus), and is the
+start of a general graphics settings panel.
+
 These are capabilities of the engine. The **default look stays faithful** to the original; realistic
 lighting and shadows are on in the "Vanilla+" and "Enhanced" presets and can be switched per feature.
 
