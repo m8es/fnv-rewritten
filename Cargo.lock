@@ -41,3 +41,12 @@ version = "0.1.0"
 dependencies = [
  "fnv-bsa",
 ]
+
+[[package]]
+name = "fnvtool"
+version = "0.1.0"
+dependencies = [
+ "fnv-esm",
+ "fnv-script",
+ "fnv-vfs",
+]

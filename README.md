@@ -21,7 +21,11 @@ contains no game files, and none are ever committed. Point the tools at your own
 | Crate | Status | Purpose |
 |---|---|---|
 | `fnv-esm` | working | Read ESM/ESP files: TES4 header, masters, groups, records, subrecords, `XXXX` oversize fields, zlib-compressed records (std-only inflate) |
-| `esmdump` | working | CLI to summarise, list or verify a plugin |
+| `esmdump` | working | CLI to summarise, list, verify or disassemble a plugin |
+| `fnv-script` | working | Command tables read from the player's FalloutNV.exe; argument, expression and statement decoding for all compiled scripts |
+| `fnv-bsa` / `bsadump` | working | BSA v104 archives: index, compressed files, threaded positioned reads |
+| `fnv-vfs` | working | Archives in game priority order + loose-file overrides |
+| `fnvtool` | working | Whole-install inspector: load order, records with overrides, assets, scripts |
 
 ```sh
 cargo test
