@@ -541,3 +541,8 @@ to reach them.
   a stability and fixes setup built on xNVSE-era plugins (JIP LN, JohnnyGuitar, ShowOff, kNVSE, lStewieAl's
   Tweaks, hNVSE, Unofficial Patch NVSE Plus and a set of NVSE fix plugins). Tale of Two Wastelands, The
   Frontier and New California are not installed there.
+- 2026-12-03: Statement opcodes 0x1A/0x1B (`while`/`endwhile`) are in the original's statement table and
+  its script runner keeps nesting counters for them, but the runner's statement handler does not act on
+  them and shipped scripts never use them. The extender's loops are separate commands with their own
+  expression encoding, so loop support belongs to the FNVSE64 work, from the extender's public
+  documentation.
