@@ -1,0 +1,136 @@
+//! Scene assembly: a cell's references, resolved to meshes and placed.
+
+use crate::transform::Placement;
+use crate::CellIndex;
+use fnv_esm::{GlobalFormId, LoadOrder, RecordType};
+use fnv_nif::Batch;
+use fnv_records::{BaseObject, Placed};
+use fnv_vfs::Vfs;
+use std::collections::HashMap;
+
+/// What happened while assembling a cell, for logs and tests.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct AssemblyStats {
+    pub references: usize,
+    pub placed: usize,
+    pub skipped_disabled: usize,
+    pub skipped_no_model: usize,
+    pub missing_meshes: Vec<String>,
+    pub broken_meshes: Vec<String>,
+}
+
+/// Base record types that draw a model when placed.
+fn has_model(t: RecordType) -> bool {
+    use RecordType::*;
+    matches!(
+        t,
+        Stat | Mstt
+            | Acti
+            | Tact
+            | Door
+            | Furn
+            | Cont
+            | Ligh
+            | Tree
+            | Misc
+            | Weap
+            | Ammo
+            | Alch
+            | Book
+            | Keym
+            | Note
+            | Armo
+            | Idlm
+            | Scol
+            | Term
+    )
+}
+
+/// Caches parsed, flattened meshes by path so each is read once.
+#[derive(Default)]
+pub struct MeshCache {
+    meshes: HashMap<String, Option<std::sync::Arc<Vec<Batch>>>>,
+}
+
+impl MeshCache {
+    pub fn get(
+        &mut self,
+        vfs: &Vfs,
+        path: &str,
+        stats: &mut AssemblyStats,
+    ) -> Option<std::sync::Arc<Vec<Batch>>> {
+        let key = path.to_ascii_lowercase();
+        if let Some(hit) = self.meshes.get(&key) {
+            return hit.clone();
+        }
+        let loaded = match vfs.read(&key) {
+            Ok(Some(bytes)) => match fnv_nif::Nif::parse(&bytes) {
+                Ok(nif) => Some(std::sync::Arc::new(fnv_nif::flatten(&nif))),
+                Err(_) => {
+                    stats.broken_meshes.push(key.clone());
+                    None
+                }
+            },
+            _ => {
+                stats.missing_meshes.push(key.clone());
+                None
+            }
+        };
+        self.meshes.insert(key, loaded.clone());
+        loaded
+    }
+}
+
+fn place(batch: &Batch, p: &Placement) -> Batch {
+    Batch {
+        positions: batch.positions.iter().map(|&v| p.point(v)).collect(),
+        normals: batch.normals.iter().map(|&v| p.dir(v)).collect(),
+        tangents: batch.tangents.iter().map(|&v| p.dir(v)).collect(),
+        bitangents: batch.bitangents.iter().map(|&v| p.dir(v)).collect(),
+        ..batch.clone()
+    }
+}
+
+/// Every visible static piece of geometry in `cell`, in world space.
+/// References that start disabled are skipped, as the game shows them only
+/// once a script enables them.
+pub fn assemble(
+    lo: &LoadOrder,
+    index: &CellIndex,
+    vfs: &Vfs,
+    cache: &mut MeshCache,
+    cell: GlobalFormId,
+) -> fnv_esm::Result<(Vec<Batch>, AssemblyStats)> {
+    let mut out = Vec::new();
+    let mut stats = AssemblyStats::default();
+    for &(_, loc) in index.refs(cell) {
+        stats.references += 1;
+        let (owner, rec) = lo.record_at(loc)?;
+        let placed = Placed::parse(&rec, owner)?;
+        if placed.deleted || placed.initially_disabled {
+            stats.skipped_disabled += 1;
+            continue;
+        }
+        let Some(base_id) = placed.base else { continue };
+        let Some((base_owner, base)) = lo.get(base_id)? else {
+            continue;
+        };
+        if !has_model(base.record_type()) {
+            stats.skipped_no_model += 1;
+            continue;
+        }
+        let object = BaseObject::parse(&base, base_owner)?;
+        let Some(path) = object.mesh_path() else {
+            stats.skipped_no_model += 1;
+            continue;
+        };
+        let Some(mesh) = cache.get(vfs, &path, &mut stats) else {
+            continue;
+        };
+        let actor = matches!(rec.record_type(), RecordType::Achr | RecordType::Acre);
+        let p = Placement::new(placed.position, placed.rotation, placed.scale, actor);
+        out.extend(mesh.iter().map(|b| place(b, &p)));
+        stats.placed += 1;
+    }
+    Ok((out, stats))
+}

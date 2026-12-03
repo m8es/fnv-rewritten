@@ -62,7 +62,12 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       noise-aware 5% gate). CI runs it report-only.
 - [ ] Parallel plugin loading: decode compressed records on `fnv-jobs` workers (load is ~2 s on one
       core for FalloutNV.esm); Tracy hooks behind a feature flag.
-- [ ] Cell loading: interior cells (references → meshes → transforms), then exterior LAND terrain.
+- [x] Cell loading (`fnv-world`): cell index (refs per cell with overrides, exterior grid, LAND),
+      reference transforms (engine Euler convention), scene assembly with a mesh cache.
+- [ ] Terrain: LAND to a mesh (33×33 grid, normals, vertex colours, base texture per quadrant),
+      then texture-layer blending.
+- [ ] `meshview --cell EDID` and `--exterior WORLD X Y RADIUS` to view assembled cells; GPU instancing
+      for repeated meshes instead of baked transforms.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
 ## Verified against real data
@@ -171,3 +176,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   byte-identical to Python zlib on all 33,179 compressed records (252,878,912 bytes). An 8-byte refill
   showed no gain and was dropped. Benchmark gate flags only medians >5% slower and above the
   baseline's p95; this cloud VM still shows up to ~70% run-to-run noise, so gate on stable hardware.
+- 2026-12-03: `fnv-world`. Learned from the engine: references build rotation as X·Y·Z with the
+  engine's transposed (clockwise) single-axis matrices; actors use only Z. Index over the 10 masters:
+  492 interiors, 43,995 exterior cells, 427,387 references, 170 ms. Full cell assembly needs
+  Fallout - Meshes.bsa (only on the owner's PC).

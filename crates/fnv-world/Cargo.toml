@@ -1,0 +1,12 @@
+[package]
+name = "fnv-world"
+description = "Cells and placed references: indexing, transforms and scene assembly"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-esm = { path = "../fnv-esm" }
+fnv-records = { path = "../fnv-records" }
+fnv-nif = { path = "../fnv-nif" }
+fnv-vfs = { path = "../fnv-vfs" }

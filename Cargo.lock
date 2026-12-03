@@ -497,6 +497,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv-world"
+version = "0.1.0"
+dependencies = [
+ "fnv-esm",
+ "fnv-nif",
+ "fnv-records",
+ "fnv-vfs",
+]
+
+[[package]]
 name = "fnvbench"
 version = "0.1.0"
 dependencies = [
