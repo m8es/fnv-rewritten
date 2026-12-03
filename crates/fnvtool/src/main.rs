@@ -18,26 +18,13 @@
 #![forbid(unsafe_code)]
 
 use fnv_esm::script::{self, EmbeddedScript};
-use fnv_esm::{GlobalFormId, LoadOrder, Plugin};
+use fnv_esm::{GlobalFormId, LoadOrder};
+use fnv_install::{Install, InstallPaths};
 use fnv_script::ExeTables;
-use fnv_vfs::{archive_list_from_ini, Source, Vfs};
+use fnv_vfs::{Source, Vfs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
-
-/// Official masters in their required order; used when there's no plugins.txt.
-const OFFICIAL: &[&str] = &[
-    "FalloutNV.esm",
-    "DeadMoney.esm",
-    "HonestHearts.esm",
-    "OldWorldBlues.esm",
-    "LonesomeRoad.esm",
-    "GunRunnersArsenal.esm",
-    "ClassicPack.esm",
-    "MercenaryPack.esm",
-    "TribalPack.esm",
-    "CaravanPack.esm",
-];
 
 struct Opts {
     data: PathBuf,
@@ -79,77 +66,24 @@ fn parse_args() -> Result<Opts, String> {
     })
 }
 
-fn user_dir(var: &str, rest: &[&str]) -> Option<PathBuf> {
-    let mut p = PathBuf::from(std::env::var_os(var)?);
-    p.extend(rest);
-    p.exists().then_some(p)
-}
-
-/// Active plugins in load order: masters first, then the rest, as the game does.
-fn load_order_names(opts: &Opts) -> Vec<String> {
-    let txt = opts
-        .plugins_txt
-        .clone()
-        .or_else(|| user_dir("LOCALAPPDATA", &["FalloutNV", "plugins.txt"]))
-        .and_then(|p| std::fs::read_to_string(p).ok());
-    let mut names: Vec<String> = match txt {
-        Some(t) => t
-            .lines()
-            .map(|l| l.trim().trim_start_matches('*'))
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(String::from)
-            .collect(),
-        None => OFFICIAL.iter().map(|s| s.to_string()).collect(),
-    };
-    if !names
-        .iter()
-        .any(|n| n.eq_ignore_ascii_case("FalloutNV.esm"))
-    {
-        names.insert(0, "FalloutNV.esm".into());
-    }
-    names.retain(|n| opts.data.join(n).exists());
-    names.sort_by_key(|n| !n.to_ascii_lowercase().ends_with(".esm")); // stable: masters first
-    names
-}
-
-fn archive_list(opts: &Opts) -> Vec<String> {
-    let candidates = [
-        opts.ini.clone(),
-        user_dir(
-            "USERPROFILE",
-            &["Documents", "My Games", "FalloutNV", "Fallout.ini"],
-        ),
-        opts.data.parent().map(|p| p.join("Fallout_default.ini")),
-    ];
-    for p in candidates.into_iter().flatten() {
-        if let Ok(text) = std::fs::read_to_string(&p) {
-            if let Some(list) = archive_list_from_ini(&text) {
-                return list;
-            }
-        }
-    }
-    Vec::new()
-}
-
 struct Game {
     lo: LoadOrder,
     vfs: Vfs,
 }
 
+fn install(opts: &Opts) -> Result<Install, String> {
+    Install::locate(&InstallPaths {
+        data: Some(opts.data.clone()),
+        exe: opts.exe.clone(),
+        plugins_txt: opts.plugins_txt.clone(),
+        ini: opts.ini.clone(),
+    })
+}
+
 fn load(opts: &Opts, with_vfs: bool) -> Result<Game, String> {
-    let names = load_order_names(opts);
-    let mut lo = LoadOrder::new();
-    for n in &names {
-        let plugin = Plugin::open(opts.data.join(n))
-            .map_err(|e| format!("{n}: {e}"))?
-            .map_err(|e| format!("{n}: {e}"))?;
-        lo.add(n.clone(), plugin).map_err(|e| e.to_string())?;
-    }
-    let vfs = if with_vfs {
-        Vfs::for_game(&opts.data, &archive_list(opts), &names).map_err(|e| e.to_string())?
-    } else {
-        Vfs::new()
-    };
+    let inst = install(opts)?;
+    let lo = inst.load_order()?;
+    let vfs = if with_vfs { inst.vfs()? } else { Vfs::new() };
     Ok(Game { lo, vfs })
 }
 

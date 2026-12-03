@@ -196,6 +196,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv-install"
+version = "0.1.0"
+dependencies = [
+ "fnv-esm",
+ "fnv-vfs",
+]
+
+[[package]]
 name = "fnv-jobs"
 version = "0.1.0"
 
@@ -256,6 +264,7 @@ name = "fnvtool"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-install",
  "fnv-script",
  "fnv-vfs",
 ]

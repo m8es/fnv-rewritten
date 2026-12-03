@@ -9,3 +9,4 @@ license.workspace = true
 fnv-esm = { path = "../fnv-esm" }
 fnv-script = { path = "../fnv-script" }
 fnv-vfs = { path = "../fnv-vfs" }
+fnv-install = { path = "../fnv-install" }
