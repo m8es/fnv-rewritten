@@ -7,8 +7,16 @@ name = "esmdump"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-script",
 ]
 
 [[package]]
 name = "fnv-esm"
 version = "0.1.0"
+
+[[package]]
+name = "fnv-script"
+version = "0.1.0"
+dependencies = [
+ "fnv-esm",
+]

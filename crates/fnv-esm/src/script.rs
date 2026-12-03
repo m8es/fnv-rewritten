@@ -304,6 +304,14 @@ pub fn statements(bytecode: &[u8]) -> Result<Vec<Statement<'_>>> {
 
 /// One-line-per-statement listing: offset, opcode, keyword or range, payload size.
 pub fn disassemble(script: &EmbeddedScript) -> Result<String> {
+    disassemble_with(script, &|_| None)
+}
+
+/// Like [`disassemble`], with `name` giving command names for opcodes it knows.
+pub fn disassemble_with(
+    script: &EmbeddedScript,
+    name: &dyn Fn(u16) -> Option<String>,
+) -> Result<String> {
     use std::fmt::Write;
     let mut s = String::new();
     let mut depth = 0usize;
@@ -331,7 +339,9 @@ pub fn disassemble(script: &EmbeddedScript) -> Result<String> {
         };
         let name = match op {
             Some(o) => o.keyword().to_string(),
-            None => format!("{:?} 0x{:04X}", st.range(), st.opcode),
+            None => {
+                name(st.opcode).unwrap_or_else(|| format!("{:?} 0x{:04X}", st.range(), st.opcode))
+            }
         };
         writeln!(
             s,

@@ -6,10 +6,13 @@
 //! esmdump <plugin.esm> --verify        inflate + parse every record, report errors
 //! esmdump <plugin.esm> --scripts [EDID] split every script into statements; opcode stats
 //!                                       (with an EditorID: disassemble that record's scripts)
+//!
+//! Set FNV_EXE to the game's FalloutNV.exe to show command names in listings.
 //! ```
 
 use fnv_esm::script::{self, EmbeddedScript, OpcodeRange};
 use fnv_esm::{Plugin, Sig};
+use fnv_script::ExeTables;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -122,6 +125,20 @@ fn main() -> ExitCode {
 }
 
 fn scripts(plugin: &Plugin, only: Option<&str>) -> fnv_esm::Result<()> {
+    let names = match std::env::var_os("FNV_EXE") {
+        Some(p) => match std::fs::read(&p).map(|b| ExeTables::from_exe(&b)) {
+            Ok(Ok(t)) => t,
+            Ok(Err(e)) => {
+                eprintln!("FNV_EXE: {e}");
+                ExeTables::default()
+            }
+            Err(e) => {
+                eprintln!("FNV_EXE: {e}");
+                ExeTables::default()
+            }
+        },
+        None => ExeTables::default(),
+    };
     let (mut n_scripts, mut n_empty, mut n_statements, mut n_bad_size) =
         (0usize, 0usize, 0usize, 0usize);
     let mut ranges: BTreeMap<OpcodeRange, usize> = BTreeMap::new();
@@ -143,7 +160,12 @@ fn scripts(plugin: &Plugin, only: Option<&str>) -> fnv_esm::Result<()> {
                         "\n{} {} {} script #{i} ({:?})",
                         r.sig, r.form_id, edid, sc.header.script_type
                     );
-                    print!("{}", script::disassemble(sc)?);
+                    print!(
+                        "{}",
+                        script::disassemble_with(sc, &|op| names
+                            .command(op)
+                            .map(|c| c.name.clone()))?
+                    );
                 }
                 continue;
             }

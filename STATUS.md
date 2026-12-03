@@ -8,12 +8,15 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       `cargo build --release` on `ubuntu-latest` and `windows-latest`.
 - [x] `fnv-esm`: typed subrecord readers (little-endian structs, lstring/zstring, form-ID arrays) and
       a `RecordType` enum covering all 107 record types found in FalloutNV.esm.
-- [ ] Script command name table: map each vanilla opcode (0x1000–0x127B, console 0x0100–0x01CD) to its
+- [x] Script command name table: map each vanilla opcode (0x1000–0x127B, console 0x0100–0x01CD) to its
       name, short name and parameter list, so the disassembler prints `Disable` instead of `0x1022`.
       Read it at runtime from the owner's own FalloutNV.exe command tables (nothing committed);
       GECK wiki (geckwiki.com, Category:Functions, per-extender subcategories) for cross-checks.
 - [x] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
       a global index; overrides resolve last-loaded-wins).
+- [ ] Parameter decoding: map the game's parameter type numbers to a `ParamType` enum and decode
+      command arguments in bytecode (literals, locals, globals, refs, quest vars), so the disassembler
+      prints full calls like `Disable` / `SetStage VMS01 10`.
 - [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
       `ARMO`, `MISC`, `ALCH`, `NPC_`, `CREA`, `RACE`, `CELL`, `REFR`, `ACHR`, `WRLD`, `LAND`, `STAT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
@@ -66,3 +69,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   player reference 0x14 is not in any plugin (engine-created); the player base NPC is 0x07.
 - 2026-12-03: `docs/rendering.md`: performance-first rendering plan, frame budgets, and the optional
   visual feature set and presets. Hourly scheduled runs replaced by continuous work in one session.
+- 2026-12-03: `fnv-script` crate + `ExeTables`: reads block (38), console (206) and script (636) command
+  tables from the owner's FalloutNV.exe at runtime (PE parse, 1.4.0.525 timestamp check, opcode-per-
+  slot validation). Steam wrapper only encrypts .text. 375 commands take params, 250 work as
+  conditions. `esmdump --scripts` names commands when FNV_EXE is set. Nothing from the exe committed.

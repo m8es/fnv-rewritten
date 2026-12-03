@@ -1,0 +1,9 @@
+[package]
+name = "fnv-script"
+description = "FNV script engine: command tables, bytecode, and the FNVSE64 extender"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-esm = { path = "../fnv-esm" }
