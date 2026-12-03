@@ -101,3 +101,40 @@ fn alpha_tested_pixels_are_discarded() {
     let bg = img[..4].to_vec();
     assert!(img.chunks(4).all(|p| p == bg.as_slice()));
 }
+
+#[test]
+fn one_mesh_drawn_at_two_transforms() {
+    let Some(r) = renderer() else { return };
+    let cube = [cube()];
+    let transforms = [
+        glam::Mat4::from_translation(glam::Vec3::new(-400.0, 0.0, 0.0)),
+        glam::Mat4::from_translation(glam::Vec3::new(400.0, 0.0, 0.0)),
+    ];
+    let model = r.load_instanced(
+        &[MeshInstances {
+            batches: &cube,
+            transforms: &transforms,
+        }],
+        &mut |_| None,
+    );
+    assert_eq!(model.bounds_min.x, -500.0);
+    assert_eq!(model.bounds_max.x, 500.0);
+    // Look straight down the Y axis so left/right map to -X/+X.
+    let cam = OrbitCamera {
+        target: glam::Vec3::ZERO,
+        distance: 2000.0,
+        yaw: -std::f32::consts::FRAC_PI_2,
+        pitch: 0.0,
+        fov_y: 0.8,
+    };
+    let (w, h) = (160, 90);
+    let img = r.render_to_rgba(&model, &cam, w, h, &Lighting::default());
+    let bg = img[..4].to_vec();
+    let covered = |x: u32| (0..h).any(|y| img[((y * w + x) * 4) as usize..][..4] != bg[..]);
+    let cols: Vec<u32> = (0..w).filter(|&x| covered(x)).collect();
+    assert!(
+        cols.iter().any(|&x| x < w / 2) && cols.iter().any(|&x| x > w / 2),
+        "both copies drawn: {cols:?}"
+    );
+    assert!(!covered(w / 2), "nothing between them");
+}

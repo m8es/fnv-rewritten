@@ -91,6 +91,80 @@ fn place(batch: &Batch, p: &Placement) -> Batch {
     }
 }
 
+/// One unique mesh and every placement of it.
+pub struct Instanced {
+    pub path: String,
+    pub batches: std::sync::Arc<Vec<Batch>>,
+    pub placements: Vec<Placement>,
+}
+
+/// Like [`assemble`], but groups references by mesh instead of baking
+/// transforms into vertices, for GPU instancing. Groups are in path order.
+pub fn assemble_instanced(
+    lo: &LoadOrder,
+    index: &CellIndex,
+    vfs: &Vfs,
+    cache: &mut MeshCache,
+    cell: GlobalFormId,
+) -> fnv_esm::Result<(Vec<Instanced>, AssemblyStats)> {
+    let mut groups: std::collections::BTreeMap<String, Instanced> =
+        std::collections::BTreeMap::new();
+    let mut stats = AssemblyStats::default();
+    for &(_, loc) in index.refs(cell) {
+        stats.references += 1;
+        let Some((path, placement)) = resolve(lo, loc, &mut stats)? else {
+            continue;
+        };
+        let Some(mesh) = cache.get(vfs, &path, &mut stats) else {
+            continue;
+        };
+        groups
+            .entry(path.to_ascii_lowercase())
+            .or_insert_with(|| Instanced {
+                path: path.to_ascii_lowercase(),
+                batches: mesh,
+                placements: Vec::new(),
+            })
+            .placements
+            .push(placement);
+        stats.placed += 1;
+    }
+    Ok((groups.into_values().collect(), stats))
+}
+
+/// A reference's mesh path and placement, or `None` if it draws nothing.
+fn resolve(
+    lo: &LoadOrder,
+    loc: fnv_esm::load_order::RecordLocation,
+    stats: &mut AssemblyStats,
+) -> fnv_esm::Result<Option<(String, Placement)>> {
+    let (owner, rec) = lo.record_at(loc)?;
+    let placed = Placed::parse(&rec, owner)?;
+    if placed.deleted || placed.initially_disabled {
+        stats.skipped_disabled += 1;
+        return Ok(None);
+    }
+    let Some(base_id) = placed.base else {
+        return Ok(None);
+    };
+    let Some((base_owner, base)) = lo.get(base_id)? else {
+        return Ok(None);
+    };
+    if !has_model(base.record_type()) {
+        stats.skipped_no_model += 1;
+        return Ok(None);
+    }
+    let Some(path) = BaseObject::parse(&base, base_owner)?.mesh_path() else {
+        stats.skipped_no_model += 1;
+        return Ok(None);
+    };
+    let actor = matches!(rec.record_type(), RecordType::Achr | RecordType::Acre);
+    Ok(Some((
+        path,
+        Placement::new(placed.position, placed.rotation, placed.scale, actor),
+    )))
+}
+
 /// Every visible static piece of geometry in `cell`, in world space.
 /// References that start disabled are skipped, as the game shows them only
 /// once a script enables them.
@@ -105,30 +179,12 @@ pub fn assemble(
     let mut stats = AssemblyStats::default();
     for &(_, loc) in index.refs(cell) {
         stats.references += 1;
-        let (owner, rec) = lo.record_at(loc)?;
-        let placed = Placed::parse(&rec, owner)?;
-        if placed.deleted || placed.initially_disabled {
-            stats.skipped_disabled += 1;
-            continue;
-        }
-        let Some(base_id) = placed.base else { continue };
-        let Some((base_owner, base)) = lo.get(base_id)? else {
-            continue;
-        };
-        if !has_model(base.record_type()) {
-            stats.skipped_no_model += 1;
-            continue;
-        }
-        let object = BaseObject::parse(&base, base_owner)?;
-        let Some(path) = object.mesh_path() else {
-            stats.skipped_no_model += 1;
+        let Some((path, p)) = resolve(lo, loc, &mut stats)? else {
             continue;
         };
         let Some(mesh) = cache.get(vfs, &path, &mut stats) else {
             continue;
         };
-        let actor = matches!(rec.record_type(), RecordType::Achr | RecordType::Acre);
-        let p = Placement::new(placed.position, placed.rotation, placed.scale, actor);
         out.extend(mesh.iter().map(|b| place(b, &p)));
         stats.placed += 1;
     }

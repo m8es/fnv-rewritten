@@ -44,8 +44,18 @@ struct DrawItem {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    /// Per-instance model matrices, shared by every batch of one mesh.
+    instances: std::rc::Rc<wgpu::Buffer>,
+    instance_count: u32,
     material: wgpu::BindGroup,
     blended: bool,
+}
+
+/// One mesh and every place it is drawn.
+pub struct MeshInstances<'a> {
+    pub batches: &'a [Batch],
+    /// Column-major model matrices (mesh space to world space).
+    pub transforms: &'a [glam::Mat4],
 }
 
 /// GPU resources for one loaded model.
@@ -140,7 +150,7 @@ impl Renderer {
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[Some(mesh::vertex_layout())],
+                    buffers: &[Some(mesh::vertex_layout()), Some(mesh::instance_layout())],
                     compilation_options: Default::default(),
                 },
                 primitive: wgpu::PrimitiveState {
@@ -211,86 +221,146 @@ impl Renderer {
         }
     }
 
-    /// Upload a flattened model. Textures are fetched through `textures`;
-    /// missing or unreadable ones fall back to a neutral grey.
+    /// Upload a flattened model drawn once, unmoved.
     pub fn load_model(&self, batches: &[Batch], textures: &mut TextureSource<'_>) -> Model {
+        self.load_instanced(
+            &[MeshInstances {
+                batches,
+                transforms: &[glam::Mat4::IDENTITY],
+            }],
+            textures,
+        )
+    }
+
+    /// Upload meshes that are each drawn at many transforms. Every unique
+    /// mesh's vertices go to the GPU once with one buffer of instance
+    /// matrices, so a cell with hundreds of copies of a rock costs one draw
+    /// call per batch of the rock. Textures are uploaded once per path.
+    /// Missing or unreadable textures fall back to a neutral grey.
+    pub fn load_instanced(
+        &self,
+        meshes: &[MeshInstances<'_>],
+        textures: &mut TextureSource<'_>,
+    ) -> Model {
         let device = &self.gpu.device;
-        let mut items = Vec::with_capacity(batches.len());
+        let mut items = Vec::new();
+        let mut cache: std::collections::HashMap<String, Option<GpuTexture>> =
+            std::collections::HashMap::new();
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for b in batches {
-            let indices = mesh::pack_indices(b);
-            if indices.is_empty() {
+        for m in meshes {
+            if m.transforms.is_empty() {
                 continue;
             }
-            for p in &b.positions {
-                lo = lo.min(Vec3::from(*p));
-                hi = hi.max(Vec3::from(*p));
-            }
-            let tex = b.material.textures[0]
-                .as_deref()
-                .and_then(&mut *textures)
-                .and_then(|bytes| {
-                    let dds = fnv_dds::Dds::parse(&bytes).ok()?;
-                    Some(texture::upload(
-                        device,
-                        &self.gpu.queue,
-                        self.gpu.bc_textures,
-                        &dds,
-                        "diffuse",
-                    ))
-                });
-            let view = tex.as_ref().map_or(&self.fallback.view, |t| &t.view);
-            let alpha = b.material.alpha;
-            let threshold = alpha
-                .filter(|a| a.test())
-                .map_or(0.0, |a| a.threshold as f32 / 255.0);
-            let params: Vec<u8> = [
-                threshold,
-                if b.colors.is_empty() { 0.0 } else { 1.0 },
-                if b.material.unlit { 1.0 } else { 0.0 },
-                0.0,
-            ]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
-            let material_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("material"),
-                contents: &params,
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("material"),
-                layout: &self.material_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: material_buffer.as_entire_binding(),
-                    },
-                ],
-            });
-            items.push(DrawItem {
-                vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("vertices"),
-                    contents: &mesh::pack_vertices(b),
+            let matrices: Vec<u8> = m
+                .transforms
+                .iter()
+                .flat_map(|t| t.to_cols_array())
+                .flat_map(f32::to_le_bytes)
+                .collect();
+            let instances = std::rc::Rc::new(device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("instances"),
+                    contents: &matrices,
                     usage: wgpu::BufferUsages::VERTEX,
-                }),
-                index_count: (indices.len() / 4) as u32,
-                indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("indices"),
-                    contents: &indices,
-                    usage: wgpu::BufferUsages::INDEX,
-                }),
-                material,
-                blended: alpha.is_some_and(|a| a.blend()),
-            });
+                },
+            ));
+            for b in m.batches {
+                let indices = mesh::pack_indices(b);
+                if indices.is_empty() {
+                    continue;
+                }
+                let (mut blo, mut bhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                for p in &b.positions {
+                    blo = blo.min(Vec3::from(*p));
+                    bhi = bhi.max(Vec3::from(*p));
+                }
+                for t in m.transforms {
+                    for i in 0..8 {
+                        let c = Vec3::new(
+                            if i & 1 == 0 { blo.x } else { bhi.x },
+                            if i & 2 == 0 { blo.y } else { bhi.y },
+                            if i & 4 == 0 { blo.z } else { bhi.z },
+                        );
+                        let w = t.transform_point3(c);
+                        lo = lo.min(w);
+                        hi = hi.max(w);
+                    }
+                }
+                let key = b.material.textures[0]
+                    .as_deref()
+                    .map(str::to_ascii_lowercase);
+                let view = match &key {
+                    Some(path) => {
+                        let entry = cache.entry(path.clone()).or_insert_with(|| {
+                            let bytes = textures(path)?;
+                            let dds = fnv_dds::Dds::parse(&bytes).ok()?;
+                            Some(texture::upload(
+                                device,
+                                &self.gpu.queue,
+                                self.gpu.bc_textures,
+                                &dds,
+                                "diffuse",
+                            ))
+                        });
+                        entry.as_ref().map_or(&self.fallback.view, |t| &t.view)
+                    }
+                    None => &self.fallback.view,
+                };
+                let alpha = b.material.alpha;
+                let threshold = alpha
+                    .filter(|a| a.test())
+                    .map_or(0.0, |a| a.threshold as f32 / 255.0);
+                let params: Vec<u8> = [
+                    threshold,
+                    if b.colors.is_empty() { 0.0 } else { 1.0 },
+                    if b.material.unlit { 1.0 } else { 0.0 },
+                    0.0,
+                ]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+                let material_buffer =
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("material"),
+                        contents: &params,
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    });
+                let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("material"),
+                    layout: &self.material_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: material_buffer.as_entire_binding(),
+                        },
+                    ],
+                });
+                items.push(DrawItem {
+                    vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("vertices"),
+                        contents: &mesh::pack_vertices(b),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                    index_count: (indices.len() / 4) as u32,
+                    indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("indices"),
+                        contents: &indices,
+                        usage: wgpu::BufferUsages::INDEX,
+                    }),
+                    instances: instances.clone(),
+                    instance_count: m.transforms.len() as u32,
+                    material,
+                    blended: alpha.is_some_and(|a| a.blend()),
+                });
+            }
         }
         if items.is_empty() {
             (lo, hi) = (Vec3::ZERO, Vec3::ZERO);
@@ -361,8 +431,9 @@ impl Renderer {
             for item in model.items.iter().filter(|i| i.blended == blended) {
                 pass.set_bind_group(1, &item.material, &[]);
                 pass.set_vertex_buffer(0, item.vertices.slice(..));
+                pass.set_vertex_buffer(1, item.instances.slice(..));
                 pass.set_index_buffer(item.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..item.index_count, 0, 0..1);
+                pass.draw_indexed(0..item.index_count, 0, 0..item.instance_count);
             }
         }
     }

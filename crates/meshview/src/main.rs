@@ -21,7 +21,7 @@
 use fnv_install::{Install, InstallPaths};
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
-use fnv_render::{png, Gpu, Lighting, Model, OrbitCamera, Renderer, Target};
+use fnv_render::{png, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer, Target};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -111,7 +111,10 @@ fn parse_args() -> Result<Args, String> {
 
 /// Everything needed to (re)build the model on any device.
 struct Source {
+    /// Geometry drawn once (a single mesh, or terrain).
     batches: Vec<fnv_nif::Batch>,
+    /// Cell references grouped by mesh, drawn with GPU instancing.
+    instanced: Vec<fnv_world::scene::Instanced>,
     vfs: fnv_vfs::Vfs,
 }
 
@@ -120,119 +123,146 @@ fn load_source(args: &Args) -> Result<Source, String> {
         data: args.data.clone(),
         ..Default::default()
     });
-    let batches = match &args.view {
-        View::Mesh(mesh) => {
-            let on_disk = std::path::Path::new(mesh);
-            // A loose file needs no install; textures then come from the install if found.
-            let vfs = match &install {
-                Ok(i) => i.vfs()?,
-                Err(_) => fnv_vfs::Vfs::new(),
-            };
-            let bytes = if on_disk.is_file() {
-                std::fs::read(on_disk).map_err(|e| format!("{}: {e}", on_disk.display()))?
-            } else {
-                if let Err(e) = &install {
-                    return Err(e.clone());
-                }
-                vfs.read(mesh)
-                    .map_err(|e| e.to_string())?
-                    .ok_or(format!("{mesh}: not found in the game's files"))?
-            };
-            let nif = fnv_nif::Nif::parse(&bytes).map_err(|e| format!("{mesh}: {e}"))?;
-            return Ok(Source {
-                batches: fnv_nif::flatten(&nif),
-                vfs,
-            });
-        }
-        View::Cell(_) | View::Exterior { .. } => {
-            let install = install?;
-            let t = Instant::now();
-            let lo = install.load_order()?;
-            let vfs = install.vfs()?;
-            let index = fnv_world::CellIndex::build(&lo).map_err(|e| e.to_string())?;
-            let edids = lo.editor_id_index().map_err(|e| e.to_string())?;
-            let find = |e: &str| {
-                edids
-                    .get(&e.to_ascii_lowercase())
-                    .copied()
-                    .ok_or(format!("{e}: no such EditorID"))
-            };
-            let cells: Vec<(fnv_esm::GlobalFormId, Option<(i32, i32)>)> = match &args.view {
-                View::Cell(e) => {
-                    let id = find(e)?;
-                    let (o, r) = lo
-                        .get(id)
-                        .map_err(|e| e.to_string())?
-                        .ok_or("cell not defined")?;
-                    let c = fnv_records::Cell::parse(&r, o).map_err(|e| e.to_string())?;
-                    vec![(id, c.grid.filter(|_| !c.is_interior()))]
-                }
-                View::Exterior {
-                    world,
-                    x,
-                    y,
-                    radius,
-                } => {
-                    let w = find(world)?;
-                    let mut v = Vec::new();
-                    for cy in y - radius..=y + radius {
-                        for cx in x - radius..=x + radius {
-                            if let Some(c) = index.exterior(w, cx, cy) {
-                                v.push((c, Some((cx, cy))));
-                            }
-                        }
-                    }
-                    v
-                }
-                // Handled above; meshes never reach cell assembly.
-                View::Mesh(_) => Vec::new(),
-            };
-            if cells.is_empty() {
-                return Err("no cells found there".into());
+    if let View::Mesh(mesh) = &args.view {
+        let on_disk = std::path::Path::new(mesh);
+        // A loose file needs no install; textures then come from the install if found.
+        let vfs = match &install {
+            Ok(i) => i.vfs()?,
+            Err(_) => fnv_vfs::Vfs::new(),
+        };
+        let bytes = if on_disk.is_file() {
+            std::fs::read(on_disk).map_err(|e| format!("{}: {e}", on_disk.display()))?
+        } else {
+            if let Err(e) = &install {
+                return Err(e.clone());
             }
-            let mut cache = fnv_world::scene::MeshCache::default();
-            let mut batches = Vec::new();
-            for (cell, grid) in &cells {
-                let (b, stats) = fnv_world::scene::assemble(&lo, &index, &vfs, &mut cache, *cell)
-                    .map_err(|e| e.to_string())?;
-                eprintln!(
-                    "cell {cell}: {} references, {} placed, {} missing meshes",
-                    stats.references,
-                    stats.placed,
-                    stats.missing_meshes.len()
-                );
-                batches.extend(b);
-                if let (Some((gx, gy)), Some(loc)) = (grid, index.land(*cell)) {
-                    let (o, r) = lo.record_at(loc).map_err(|e| e.to_string())?;
-                    let land = fnv_records::Land::parse(&r, o).map_err(|e| e.to_string())?;
-                    batches.extend(fnv_world::terrain::land_batches(
-                        &land,
-                        *gx,
-                        *gy,
-                        0.0,
-                        &mut |t| t.and_then(|t| fnv_world::scene::land_texture_path(&lo, t)),
-                    ));
-                }
-            }
-            eprintln!(
-                "loaded {} cells, {} batches in {:.2?}",
-                cells.len(),
-                batches.len(),
-                t.elapsed()
-            );
-            batches
-        }
+            vfs.read(mesh)
+                .map_err(|e| e.to_string())?
+                .ok_or(format!("{mesh}: not found in the game's files"))?
+        };
+        let nif = fnv_nif::Nif::parse(&bytes).map_err(|e| format!("{mesh}: {e}"))?;
+        return Ok(Source {
+            batches: fnv_nif::flatten(&nif),
+            instanced: Vec::new(),
+            vfs,
+        });
+    }
+
+    let install = install?;
+    let t = Instant::now();
+    let lo = install.load_order()?;
+    let vfs = install.vfs()?;
+    let index = fnv_world::CellIndex::build(&lo).map_err(|e| e.to_string())?;
+    let edids = lo.editor_id_index().map_err(|e| e.to_string())?;
+    let find = |e: &str| {
+        edids
+            .get(&e.to_ascii_lowercase())
+            .copied()
+            .ok_or(format!("{e}: no such EditorID"))
     };
-    let vfs = Install::locate(&InstallPaths {
-        data: args.data.clone(),
-        ..Default::default()
-    })?
-    .vfs()?;
-    Ok(Source { batches, vfs })
+    let mut cells: Vec<(fnv_esm::GlobalFormId, Option<(i32, i32)>)> = Vec::new();
+    match &args.view {
+        View::Cell(e) => {
+            let id = find(e)?;
+            let (o, r) = lo
+                .get(id)
+                .map_err(|e| e.to_string())?
+                .ok_or("cell not defined")?;
+            let c = fnv_records::Cell::parse(&r, o).map_err(|e| e.to_string())?;
+            cells.push((id, c.grid.filter(|_| !c.is_interior())));
+        }
+        View::Exterior {
+            world,
+            x,
+            y,
+            radius,
+        } => {
+            let w = find(world)?;
+            for cy in y - radius..=y + radius {
+                for cx in x - radius..=x + radius {
+                    if let Some(c) = index.exterior(w, cx, cy) {
+                        cells.push((c, Some((cx, cy))));
+                    }
+                }
+            }
+        }
+        View::Mesh(_) => {}
+    }
+    if cells.is_empty() {
+        return Err("no cells found there".into());
+    }
+    let mut cache = fnv_world::scene::MeshCache::default();
+    let mut terrain = Vec::new();
+    let mut groups: std::collections::BTreeMap<String, fnv_world::scene::Instanced> =
+        Default::default();
+    for (cell, grid) in &cells {
+        let (found, stats) =
+            fnv_world::scene::assemble_instanced(&lo, &index, &vfs, &mut cache, *cell)
+                .map_err(|e| e.to_string())?;
+        eprintln!(
+            "cell {cell}: {} references, {} placed, {} missing meshes",
+            stats.references,
+            stats.placed,
+            stats.missing_meshes.len()
+        );
+        for g in found {
+            match groups.get_mut(&g.path) {
+                Some(existing) => existing.placements.extend(g.placements),
+                None => {
+                    groups.insert(g.path.clone(), g);
+                }
+            }
+        }
+        if let (Some((gx, gy)), Some(loc)) = (grid, index.land(*cell)) {
+            let (o, r) = lo.record_at(loc).map_err(|e| e.to_string())?;
+            let land = fnv_records::Land::parse(&r, o).map_err(|e| e.to_string())?;
+            terrain.extend(fnv_world::terrain::land_batches(
+                &land,
+                *gx,
+                *gy,
+                0.0,
+                &mut |t| t.and_then(|t| fnv_world::scene::land_texture_path(&lo, t)),
+            ));
+        }
+    }
+    let copies: usize = groups.values().map(|g| g.placements.len()).sum();
+    eprintln!(
+        "loaded {} cells: {} unique meshes drawn {copies} times, {} terrain batches, in {:.2?}",
+        cells.len(),
+        groups.len(),
+        terrain.len(),
+        t.elapsed()
+    );
+    Ok(Source {
+        batches: terrain,
+        instanced: groups.into_values().collect(),
+        vfs,
+    })
 }
 
 fn build_model(r: &Renderer, src: &Source) -> Model {
-    r.load_model(&src.batches, &mut |tex| {
+    let identity = [fnv_render::camera::Mat4::IDENTITY];
+    let transforms: Vec<Vec<fnv_render::camera::Mat4>> = src
+        .instanced
+        .iter()
+        .map(|g| {
+            g.placements
+                .iter()
+                .map(|p| fnv_render::camera::Mat4::from_cols_array(&p.to_cols_array()))
+                .collect()
+        })
+        .collect();
+    let mut meshes = vec![MeshInstances {
+        batches: &src.batches,
+        transforms: &identity,
+    }];
+    for (g, t) in src.instanced.iter().zip(&transforms) {
+        meshes.push(MeshInstances {
+            batches: &g.batches,
+            transforms: t,
+        });
+    }
+    r.load_instanced(&meshes, &mut |tex| {
         let lower = tex.to_ascii_lowercase();
         let path = if lower.starts_with("textures\\") {
             lower

@@ -14,7 +14,7 @@ pub mod texture;
 
 pub use camera::OrbitCamera;
 pub use gpu::{Gpu, GpuError};
-pub use renderer::{Lighting, Model, Renderer, Target};
+pub use renderer::{Lighting, MeshInstances, Model, Renderer, Target};
 
 #[cfg(test)]
 mod tests;

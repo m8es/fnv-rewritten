@@ -50,6 +50,32 @@ impl Placement {
         })
     }
 
+    /// Column-major 4×4 matrix (mesh space to world space), the layout GPU
+    /// instance buffers use.
+    pub fn to_cols_array(&self) -> [f32; 16] {
+        let m = &self.rotation;
+        let s = self.scale;
+        let t = self.translation;
+        [
+            m[0][0] * s,
+            m[1][0] * s,
+            m[2][0] * s,
+            0.0,
+            m[0][1] * s,
+            m[1][1] * s,
+            m[2][1] * s,
+            0.0,
+            m[0][2] * s,
+            m[1][2] * s,
+            m[2][2] * s,
+            0.0,
+            t[0],
+            t[1],
+            t[2],
+            1.0,
+        ]
+    }
+
     /// Rotate a direction (normals, tangents); scale is uniform so no
     /// renormalisation is needed.
     pub fn dir(&self, v: [f32; 3]) -> [f32; 3] {
@@ -94,6 +120,16 @@ mod tests {
             ),
         );
         assert!(close(step(r, v), manual));
+    }
+
+    #[test]
+    fn matrix_form_matches_point_transform() {
+        let p = Placement::new([5.0, -3.0, 2.0], [0.4, -1.2, 2.5], 1.5, false);
+        let m = p.to_cols_array();
+        let v = [0.7, -0.2, 3.0];
+        let by_matrix: [f32; 3] =
+            std::array::from_fn(|i| m[i] * v[0] + m[4 + i] * v[1] + m[8 + i] * v[2] + m[12 + i]);
+        assert!(close(by_matrix, p.point(v)));
     }
 
     #[test]

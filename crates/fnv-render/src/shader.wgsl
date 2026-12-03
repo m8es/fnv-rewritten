@@ -27,6 +27,13 @@ struct VsIn {
     @location(3) color: vec4<f32>,
 };
 
+struct Instance {
+    @location(4) c0: vec4<f32>,
+    @location(5) c1: vec4<f32>,
+    @location(6) c2: vec4<f32>,
+    @location(7) c3: vec4<f32>,
+};
+
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
@@ -35,10 +42,12 @@ struct VsOut {
 };
 
 @vertex
-fn vs_main(v: VsIn) -> VsOut {
+fn vs_main(v: VsIn, inst: Instance) -> VsOut {
     var o: VsOut;
-    o.clip = frame.view_proj * vec4<f32>(v.position, 1.0);
-    o.normal = v.normal;
+    let model = mat4x4<f32>(inst.c0, inst.c1, inst.c2, inst.c3);
+    o.clip = frame.view_proj * model * vec4<f32>(v.position, 1.0);
+    // Scales are uniform, so the model matrix rotates normals correctly.
+    o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
     o.uv = v.uv;
     o.color = v.color;
     return o;
