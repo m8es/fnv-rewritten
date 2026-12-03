@@ -202,6 +202,15 @@ to reach them.
       `tick` runs, after the quests, the `GameMode` blocks of the references in those cells (disabled
       ones too, as in the original), then the player's script. Real data: with all 4,372 cells loaded at
       once, 1,160 scripted references run ten frames at 2.5 ms a frame without a halt.
+- [x] Script events (`fnv_game::script_events`): the whole family of event blocks (OnDeath, OnLoad,
+      OnHit, OnAdd, OnTrigger... 27 kinds with the original's event bits), optional form filter, cleared
+      after the script's run. Sent so far: Death and Load.
+- [x] Actor life: GetDead, GetDeadCount, KillActor, ResurrectActor; essential actors do not die; deaths
+      counted per base; `Event::Died`. Real data: of 6,385 placed actors the player's kills take 6,311
+      (74 essential), and the OnDeath scripts run without a halt. Coverage: 61.5%.
+- [ ] Life follow-ups: how a corpse is placed dead (no placed actor in FalloutNV.esm carries a record
+      flag for it, so nobody starts dead yet); unconsciousness of essentials; XP for the player's kills;
+      KillActor's limb arguments; OnMurder; whether resurrection changes the death count.
 - [ ] Reference script follow-ups: connect `Travel`'s loaded cells to `set_loaded_cells` in the viewer;
       persistent references of a worldspace by position; references moved between cells; a script that
       ends the frame's script pass (cell change); other block types (OnLoad, OnDeath, OnAdd, OnHit...).
@@ -655,3 +664,7 @@ to reach them.
   from one plugin can run on a reference from any other.
 - 2026-12-03: Per-frame order learned: quests, then the interior or each loaded exterior cell's
   references, then the player; a disabled reference's script still runs.
+- 2026-12-03: Script events and actor life. Learned: an event is stored under the form it is about and
+  under "anything", and every bit is cleared once the script has run; event blocks therefore run on the
+  script's next turn, not at once. A guess that placed actors use record flag 0x200 for "starts dead"
+  was wrong: the real-data test found no such flag on any of the 6,385 placed actors, and it was removed.

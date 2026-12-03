@@ -43,6 +43,7 @@ pub mod location;
 pub mod references;
 pub mod reputation;
 pub mod schedule;
+pub mod script_events;
 
 use fnv_esm::script::{EmbeddedScript, ScriptHeader, ScriptRef, ScriptType};
 use fnv_esm::{FormId, GlobalFormId, GroupKind, LoadOrder, RecordType};
@@ -239,6 +240,14 @@ pub struct Game<'a> {
     /// Script variables of the references scripts have asked about
     /// (`None` for a reference without a script).
     ref_locals: HashMap<GlobalFormId, Option<Locals>>,
+    /// What happened to scripted references since their script last ran.
+    ref_events: HashMap<GlobalFormId, script_events::Pending>,
+    /// The block types that run on an event.
+    event_blocks: Vec<script_events::EventBlock>,
+    /// Reused each run: which blocks of a script run now.
+    selected_blocks: Vec<bool>,
+    /// How many actors of each base have died.
+    dead_counts: HashMap<GlobalFormId, i16>,
     /// The scripts of the references that have run one, decoded once
     /// (`None` for a reference without a script that decodes).
     ref_scripts: HashMap<GlobalFormId, Option<Rc<QuestScript>>>,
@@ -299,6 +308,10 @@ impl<'a> Game<'a> {
             quests: HashMap::new(),
             refs: HashMap::new(),
             ref_locals: HashMap::new(),
+            ref_events: HashMap::new(),
+            event_blocks: script_events::event_blocks(tables),
+            selected_blocks: Vec::new(),
+            dead_counts: HashMap::new(),
             ref_scripts: HashMap::new(),
             activating: Default::default(),
             on_activate: fnv_script::program::block_type(tables, "OnActivate"),
@@ -791,6 +804,32 @@ impl<'a> Game<'a> {
         });
         self.ref_scripts.insert(id, decoded.clone());
         decoded
+    }
+
+    /// One run of a placed reference's script: its `GameMode` blocks and
+    /// the blocks of the events waiting for it, which are then cleared.
+    /// `None` if it has no script or no block to run now.
+    pub fn run_reference_script(&mut self, id: GlobalFormId) -> Option<Outcome> {
+        let rs = self.reference_program(id)?;
+        self.script_locals(id)?;
+        let mut selected = std::mem::take(&mut self.selected_blocks);
+        let outcome = if self.select_blocks(id, &rs, &mut selected) {
+            let frame = Frame {
+                plugin: rs.plugin,
+                vars: Vars::Reference(id),
+                this: Some(id),
+            };
+            Some(self.run_frame(frame, &rs.script, &|m| {
+                rs.program.run_selected(&selected, m)
+            }))
+        } else {
+            None
+        };
+        self.selected_blocks = selected;
+        if let Some(pending) = self.ref_events.get_mut(&id) {
+            pending.clear();
+        }
+        outcome
     }
 
     /// Run the blocks of type `kind` of a placed reference's script, on

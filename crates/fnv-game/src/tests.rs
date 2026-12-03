@@ -39,6 +39,10 @@ const HAS_PERK: u16 = 0x1020;
 const ACTIVATE: u16 = 0x1021;
 const IS_ACTION_REF: u16 = 0x1022;
 const GET_ACTION_REF: u16 = 0x1023;
+const GET_DEAD: u16 = 0x1024;
+const GET_DEAD_COUNT: u16 = 0x1025;
+const KILL_ACTOR: u16 = 0x1026;
+const RESURRECT_ACTOR: u16 = 0x1027;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -130,6 +134,10 @@ fn tables() -> ExeTables {
         (ACTIVATE, "Activate", &[0, 1]),
         (IS_ACTION_REF, "IsActionRef", &[0]),
         (GET_ACTION_REF, "GetActionRef", &[]),
+        (GET_DEAD, "GetDead", &[]),
+        (GET_DEAD_COUNT, "GetDeadCount", &[0]),
+        (KILL_ACTOR, "KillActor", &[0]),
+        (RESURRECT_ACTOR, "ResurrectActor", &[1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -148,7 +156,12 @@ fn tables() -> ExeTables {
                 is_reference: false,
             },
         ],
-        blocks: vec![cmd(0, "GameMode", &[]), cmd(1, "OnActivate", &[])],
+        blocks: vec![
+            cmd(0, "GameMode", &[]),
+            cmd(1, "OnActivate", &[]),
+            cmd(2, "OnDeath", &[0]),
+            cmd(3, "OnLoad", &[]),
+        ],
         script,
         ..Default::default()
     }
@@ -570,7 +583,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 34, "every named command the table has");
+    assert_eq!(g.command_count(), 38, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -1350,6 +1363,11 @@ const GATE_KEY: u32 = 0xB16;
 const OFF_SWITCH: u32 = 0xB17;
 const TICKER: u32 = 0xB18;
 const OFF_TICKER: u32 = 0xB19;
+const VICTIM: u32 = 0xB40;
+const CORPSE: u32 = 0xB41;
+const ESSENTIAL: u32 = 0xB42;
+const MORTAL_BASE: u32 = 0xB30;
+const ASSASSIN: u32 = 0xB43;
 
 /// A world for activation: scripted activators whose scripts have the
 /// variables `count`, `byPlayer` and `who`, each with one `OnActivate`
@@ -1402,7 +1420,28 @@ fn activation_world() -> LoadOrder {
         body.extend(stmt(0x15, &who));
         block(&body)
     };
-    let scripts: [(u32, Vec<u8>, Vec<u32>); 5] = [
+    // The mortal's script: `begin OnDeath` counts, `begin OnDeath player`
+    // sets byPlayer, `begin OnLoad` sets who to 7.
+    let mortal = {
+        let set_to = |var: u8, value: &[u8]| {
+            let mut set = vec![b'f', var, 0];
+            set.extend(expr(value));
+            stmt(0x15, &set)
+        };
+        let mut code = block_of(2, &[]);
+        code.extend(stmt(0x10, &[2, 0, 0, 0, 0, 0, 1, 0, b'r', 1, 0]));
+        code.extend(set_to(2, b" 1"));
+        code.extend(stmt(0x11, &[]));
+        code.extend(stmt(0x10, &[3, 0, 0, 0, 0, 0]));
+        code.extend(set_to(3, b" 7"));
+        code.extend(stmt(0x11, &[]));
+        code
+    };
+    // The assassin's GameMode block: `Victim.KillActor player`, counted.
+    let assassin = block_of(0, &call_on_with(1, KILL_ACTOR, 2, &[]));
+    let scripts: [(u32, Vec<u8>, Vec<u32>); 7] = [
+        (0xB05, mortal, vec![PLAYER_REF.0]),
+        (0xB06, assassin, vec![VICTIM, PLAYER_REF.0]),
         // The ticker: a GameMode block that only counts.
         (0xB04, block_of(0, &[]), vec![]),
         (0xB00, switch, vec![PLAYER_REF.0]),
@@ -1469,6 +1508,24 @@ fn activation_world() -> LoadOrder {
         OFF_SWITCH,
         &off,
     ));
+    // People: a mortal base with the script above (placed twice), and an
+    // essential base.
+    file.extend(record(
+        b"NPC_",
+        MORTAL_BASE,
+        &sub(b"SCRI", &0xB05u32.to_le_bytes()),
+    ));
+    let mut acbs = 2u32.to_le_bytes().to_vec();
+    acbs.extend_from_slice(&[0; 20]);
+    file.extend(record(b"NPC_", 0xB31, &sub(b"ACBS", &acbs)));
+    let person = |id: u32, base: u32, flags: u32| {
+        flagged(b"ACHR", flags, id, &sub(b"NAME", &base.to_le_bytes()))
+    };
+    let mut people = person(VICTIM, MORTAL_BASE, 0);
+    people.extend(person(CORPSE, MORTAL_BASE, 0));
+    people.extend(person(ESSENTIAL, 0xB31, 0));
+    people.extend(place(ASSASSIN, 0xB0E, &[]));
+    file.extend(cell(0xB21, b"Arena\0", &people));
     file.extend(cell(0xB20, b"Lab\0", &refs));
     let mut lo = LoadOrder::new();
     lo.add("Act.esm", Plugin::from_bytes(file).unwrap())
@@ -1586,7 +1643,7 @@ fn reference_scripts_run_every_frame_in_loaded_cells() {
     // With the cell loaded, the scripts with a GameMode block run each
     // frame, the disabled reference's too; OnActivate-only scripts do not.
     g.set_loaded_cells(&[id(0xB20)]);
-    assert_eq!(g.active_reference_count(), 2);
+    assert_eq!(g.active_reference_count(), 7, "every scripted reference");
     for _ in 0..3 {
         assert_eq!(g.tick(0.016), 2);
     }
@@ -1601,4 +1658,67 @@ fn reference_scripts_run_every_frame_in_loaded_cells() {
     assert_eq!(g.tick(0.016), 0);
     assert_eq!(count(&mut g, TICKER), 3.0);
     assert!(g.halts.is_empty());
+}
+
+#[test]
+fn actors_die_once_and_their_scripts_hear_of_it() {
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    let vars = |g: &mut Game<'_>, r: u32| {
+        let l = g.script_locals(id(r)).unwrap();
+        [l.get(1).unwrap(), l.get(2).unwrap(), l.get(3).unwrap()]
+    };
+
+    // Nobody is dead at the start; what is not an actor cannot die, and
+    // the dead cannot die again.
+    assert!(!g.is_dead(id(VICTIM)) && !g.is_dead(id(CORPSE)));
+    assert!(!g.is_dead(id(BOX)) && !g.kill(id(BOX), None));
+    assert!(g.kill(id(CORPSE), None) && g.is_dead(id(CORPSE)));
+    assert!(!g.kill(id(CORPSE), None), "already dead");
+    g.drain_events();
+    assert!(!g.kill(id(ESSENTIAL), Some(PLAYER_REF)), "essential");
+    assert!(!g.is_dead(id(ESSENTIAL)));
+    assert_eq!(g.dead_count(id(MORTAL_BASE)), 1);
+
+    // Entering the arena: the scripts hear they were loaded, once.
+    g.set_loaded_cells(&[id(0xB21)]);
+    assert_eq!(g.active_reference_count(), 3);
+    // The assassin's script kills the victim in the player's name in the
+    // same frame; the victim's script ran before it and hears next frame.
+    g.tick(0.016);
+    assert_eq!(vars(&mut g, VICTIM), [0.0, 0.0, 7.0]);
+    assert!(g.is_dead(id(VICTIM)));
+    assert_eq!(g.dead_count(id(MORTAL_BASE)), 2);
+    assert!(g.event_pending(
+        id(VICTIM),
+        script_events::ScriptEvent::Death,
+        Some(PLAYER_REF)
+    ));
+    assert_eq!(
+        g.drain_events().collect::<Vec<_>>(),
+        [events::Event::Died {
+            actor: id(VICTIM),
+            killer: Some(PLAYER_REF)
+        }]
+    );
+    g.tick(0.016);
+    assert_eq!(vars(&mut g, VICTIM), [1.0, 1.0, 7.0], "both OnDeath blocks");
+    // Later frames: the death is not reported again, and killing the dead
+    // changes nothing.
+    g.script_locals(id(VICTIM)).unwrap().set(3, 0.0);
+    g.tick(0.016);
+    assert_eq!(vars(&mut g, VICTIM), [1.0, 1.0, 0.0]);
+    assert_eq!(g.dead_count(id(MORTAL_BASE)), 2);
+    assert!(g.pending_events().is_empty());
+
+    // Killed by nobody in particular: only the plain OnDeath block runs.
+    assert!(g.resurrect(id(CORPSE)) && !g.resurrect(id(CORPSE)));
+    assert!(g.kill(id(CORPSE), None));
+    g.tick(0.016);
+    // (Its first death, before the cell was loaded, was heard when its
+    // script first ran.)
+    assert_eq!(vars(&mut g, CORPSE)[..2], [2.0, 0.0]);
+    assert_eq!(g.dead_count(id(MORTAL_BASE)), 3);
+    assert!(g.halts.is_empty() && g.missing.is_empty());
 }

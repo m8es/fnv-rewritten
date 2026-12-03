@@ -78,7 +78,15 @@ pub struct ActorCommon {
 /// `ACBS` flag: the level is a multiplier of the player's level.
 pub const ACTOR_PC_LEVEL_MULT: u32 = 0x80;
 
+/// `ACBS` flag: the actor cannot be killed, only knocked out.
+pub const ACTOR_ESSENTIAL: u32 = 0x2;
+
 impl ActorCommon {
+    /// Whether the actor cannot be killed.
+    pub fn essential(&self) -> bool {
+        self.flags & ACTOR_ESSENTIAL != 0
+    }
+
     /// Whether `level` is a multiplier of the player's level.
     pub fn levels_with_player(&self) -> bool {
         self.flags & ACTOR_PC_LEVEL_MULT != 0

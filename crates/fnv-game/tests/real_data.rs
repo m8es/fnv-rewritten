@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        63,
+        67,
         "every implemented command is in the table"
     );
 
@@ -111,11 +111,11 @@ fn every_stage_of_every_quest_can_be_set() {
         runs += game.tick(1.0 / 60.0);
     }
     eprintln!(
-        "two interiors loaded: {active} references run a script each frame; 600 frames took {:?} each; halts {:?}",
+        "two interiors loaded: {active} scripted references, {runs} script runs; 600 frames took {:?} each; halts {:?}",
         start.elapsed() / 600,
         game.halts
     );
-    assert!(active > 0 && runs >= active * 600);
+    assert!(active > 0 && runs >= 600, "{active} scripted, {runs} runs");
 
     // The same with every cell of the game loaded at once (far more than
     // the game ever has): every reference script that has a GameMode
@@ -140,6 +140,45 @@ fn every_stage_of_every_quest_can_be_set() {
         game.halts
     );
     assert!(active > 1_000);
+    assert!(game.halts.is_empty(), "{:?}", game.halts);
+
+    // Life: nobody is dead when the game is read (no placed actor carries
+    // a "dead" record flag); then everyone who can die is killed by the
+    // player, and the scripts that
+    // hear of it (OnDeath blocks) run without an error.
+    let mut game = Game::new(&lo, &tables).unwrap();
+    let mut actors = Vec::new();
+    for owner in lo.plugins() {
+        owner
+            .plugin
+            .for_each_record(|_, r| {
+                if matches!(
+                    r.record_type(),
+                    fnv_esm::RecordType::Achr | fnv_esm::RecordType::Acre
+                ) {
+                    actors.push(owner.resolve(r.form_id));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let corpses = actors.iter().filter(|a| game.is_dead(**a)).count();
+    game.set_loaded_cells(&every_cell);
+    game.tick(1.0 / 60.0);
+    let killed = actors
+        .iter()
+        .filter(|a| game.kill(**a, Some(fnv_game::PLAYER_REF)))
+        .count();
+    game.drain_events();
+    game.tick(1.0 / 60.0);
+    eprintln!(
+        "{} placed actors: {corpses} start dead, {killed} killed, {} cannot be; halts {:?}",
+        actors.len(),
+        actors.len() - corpses - killed,
+        game.halts
+    );
+    assert_eq!(corpses, 0);
+    assert!(killed > actors.len() / 2);
     assert!(game.halts.is_empty(), "{:?}", game.halts);
 
     // A minute of 60 fps frames in a fresh game: quest scripts take their

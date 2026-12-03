@@ -158,6 +158,29 @@ impl Program {
         Outcome::Finished
     }
 
+    /// Run the blocks picked in `selected` (one entry per block of
+    /// [`Program::blocks`]), in script order, as one run of the script:
+    /// a `return` or an error in one block ends the whole run.
+    pub fn run_selected<H: Host>(
+        &self,
+        selected: &[bool],
+        machine: &mut Machine<'_, H>,
+    ) -> Outcome {
+        for (block, _) in self.blocks.iter().zip(selected).filter(|(_, on)| **on) {
+            match machine.run(&self.statements[block.body.clone()]) {
+                Outcome::Finished => {}
+                Outcome::Halted { line, error } => {
+                    return Outcome::Halted {
+                        line: block.body.start + line,
+                        error,
+                    }
+                }
+                stopped => return stopped,
+            }
+        }
+        Outcome::Finished
+    }
+
     /// Run a script without blocks (a quest stage or dialogue result)
     /// from its first statement.
     pub fn run_result<H: Host>(&self, machine: &mut Machine<'_, H>) -> Outcome {

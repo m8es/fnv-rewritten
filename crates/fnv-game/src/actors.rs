@@ -17,11 +17,26 @@
 //!   perk is already at its last rank, and answers with the rank the actor
 //!   then has. `HasPerk` is 1 for any rank above 0.
 //!
-//! Not handled yet: `RemovePerk` (whether it takes one rank or all is not
+//! * Life: an actor is alive or dead. Killing a dead actor does nothing. An
+//!   *essential* actor (a flag of its base) cannot be killed: the
+//!   original knocks it out instead, which is not modelled, so it simply
+//!   stays alive. A death is counted for the actor's base (`GetDeadCount`),
+//!   tells the actor's script (`OnDeath`, with the killer), and is
+//!   reported as [`Event::Died`]. `KillActor [killer]` kills the actor it
+//!   is called on; `ResurrectActor` brings it back (the death stays
+//!   counted). `GetDead` is 1 for a dead actor, 0 for anything else.
+//!
+//! Not handled yet: actors placed dead (how the data marks a corpse is
+//! not established: no placed actor of the game uses a record flag for
+//! it), experience for a kill credited to the player, limb
+//! damage arguments of `KillActor`, unconsciousness, leveled actors'
+//! death counts, `RemovePerk` (whether it takes one rank or all is not
 //! established), perk effects, actors that take their factions from a template, and
 //! the original's one-entry `GetInFaction` cache (which can return a stale
 //! answer for the same actor and faction asked twice in a row).
 
+use crate::events::Event;
+use crate::script_events::ScriptEvent;
 use crate::Game;
 use fnv_esm::{GlobalFormId, RecordType};
 use fnv_records::{Creature, Npc, Perk};
@@ -34,6 +49,9 @@ pub struct ActorState {
     /// Perks and the actor's rank in each: its own list, then the
     /// alternate list.
     pub perks: [Vec<(GlobalFormId, u8)>; 2],
+    pub dead: bool,
+    /// Its base is flagged essential: it cannot be killed.
+    pub essential: bool,
 }
 
 impl ActorState {
@@ -60,13 +78,56 @@ impl Game<'_> {
                 _ => return None,
             }
             .unwrap_or_default();
-            let mut state = ActorState::default();
+            let mut state = ActorState {
+                essential: common.essential(),
+                ..Default::default()
+            };
             for (faction, rank) in common.factions {
                 state.set_rank(faction, rank as i8);
             }
             self.actors.insert(id, state);
         }
         self.actors.get_mut(&id)
+    }
+
+    /// `GetDead`: whether `id` is a dead actor.
+    pub fn is_dead(&mut self, id: GlobalFormId) -> bool {
+        self.actor(id).is_some_and(|a| a.dead)
+    }
+
+    /// Kill the actor `id`, by `killer` if there is one. False if `id` is
+    /// not an actor, is dead already, or is essential.
+    pub fn kill(&mut self, id: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
+        let Some(actor) = self.actor(id) else {
+            return false;
+        };
+        if actor.dead || actor.essential {
+            return false;
+        }
+        actor.dead = true;
+        if let Some(base) = self.reference(id).and_then(|r| r.base) {
+            let count = self.dead_counts.entry(base).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+        self.signal(id, ScriptEvent::Death, killer);
+        self.emit(Event::Died { actor: id, killer });
+        true
+    }
+
+    /// `ResurrectActor`. False if `id` is not a dead actor.
+    pub fn resurrect(&mut self, id: GlobalFormId) -> bool {
+        match self.actor(id) {
+            Some(actor) if actor.dead => {
+                actor.dead = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `GetDeadCount`: how many actors of this base have died.
+    pub fn dead_count(&self, base: GlobalFormId) -> i16 {
+        self.dead_counts.get(&base).copied().unwrap_or(0)
     }
 
     /// The actor's rank in a perk (0 without it, or if `id` is not an

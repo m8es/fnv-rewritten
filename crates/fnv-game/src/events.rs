@@ -57,6 +57,11 @@ pub enum Event {
         /// Who activated it.
         by: GlobalFormId,
     },
+    /// An actor died (see [`crate::actors`]).
+    Died {
+        actor: GlobalFormId,
+        killer: Option<GlobalFormId>,
+    },
     /// The player tried a locked reference they cannot open.
     Locked {
         target: GlobalFormId,

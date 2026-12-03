@@ -16,8 +16,9 @@
 //! one moved in from elsewhere, or a persistent reference kept in its
 //! worldspace's persistent cell, is not picked up yet.
 //!
-//! Only `GameMode` blocks run here; the other block types wait for the
-//! events they belong to.
+//! A script's run is its `GameMode` blocks plus the blocks of the events
+//! waiting for it ([`crate::script_events`]). A reference coming into
+//! the loaded cells gets the `Load` event.
 //!
 //! A quest script holds a countdown:
 //!
@@ -76,10 +77,8 @@ impl Game<'_> {
     /// run. The scripted references in them get their turn every frame
     /// from the next [`Game::tick`] on.
     pub fn set_loaded_cells(&mut self, cells: &[GlobalFormId]) {
-        self.active_refs.clear();
-        let Some(game_mode) = self.game_mode else {
-            return;
-        };
+        let mut was = std::mem::take(&mut self.active_refs);
+        was.sort_unstable();
         for cell in cells {
             let count = self.cell_refs.get(cell).map_or(0, Vec::len);
             for i in 0..count {
@@ -87,17 +86,25 @@ impl Game<'_> {
                     break;
                 };
                 let reference = *reference;
-                let runs = self
+                // Any script with blocks may have something to run.
+                let scripted = self
                     .reference_program(reference)
-                    .is_some_and(|s| s.program.has_block(game_mode));
-                if runs {
+                    .is_some_and(|s| !s.program.blocks.is_empty());
+                if scripted {
                     self.active_refs.push(reference);
                 }
             }
         }
+        // What was not loaded a moment ago has just been loaded.
+        for i in 0..self.active_refs.len() {
+            let reference = self.active_refs[i];
+            if was.binary_search(&reference).is_err() {
+                self.signal(reference, crate::script_events::ScriptEvent::Load, None);
+            }
+        }
     }
 
-    /// Number of references whose script runs every frame now.
+    /// Number of scripted references in the loaded cells.
     pub fn active_reference_count(&self) -> usize {
         self.active_refs.len()
     }
@@ -137,18 +144,11 @@ impl Game<'_> {
             if self.reference(reference).is_none_or(|r| r.cell != here) {
                 continue;
             }
-            if self.run_reference_blocks(reference, game_mode).is_some() {
+            if self.run_reference_script(reference).is_some() {
                 ran += 1;
             }
         }
-        let player_runs = self
-            .reference_program(crate::PLAYER_REF)
-            .is_some_and(|s| s.program.has_block(game_mode));
-        if player_runs
-            && self
-                .run_reference_blocks(crate::PLAYER_REF, game_mode)
-                .is_some()
-        {
+        if self.run_reference_script(crate::PLAYER_REF).is_some() {
             ran += 1;
         }
         ran

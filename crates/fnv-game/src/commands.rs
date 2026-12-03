@@ -72,7 +72,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 63] {
+fn table<'a>() -> [Command<'a>; 67] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -122,6 +122,10 @@ fn table<'a>() -> [Command<'a>; 63] {
         ("GetDisabled", get_disabled, Some(c_get_disabled)),
         ("SetDestroyed", set_destroyed, None),
         ("GetDestroyed", get_destroyed, Some(c_get_destroyed)),
+        ("GetDead", get_dead, Some(c_get_dead)),
+        ("GetDeadCount", get_dead_count, Some(c_get_dead_count)),
+        ("KillActor", kill_actor, None),
+        ("ResurrectActor", resurrect_actor, None),
         ("Activate", activate, None),
         ("IsActionRef", is_action_ref, None),
         ("GetActionRef", get_action_ref, None),
@@ -421,6 +425,39 @@ fn c_get_destroyed(g: &mut Game<'_>, on: Subject, _: [u32; 2]) -> f64 {
 }
 
 /// `Lock` and `UnLock` fail (stopping the script) without a reference.
+fn get_dead(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    Some(flag(id.is_some_and(|id| g.is_dead(id))))
+}
+
+fn c_get_dead(g: &mut Game<'_>, on: Subject, _: [u32; 2]) -> f64 {
+    flag(on.reference.is_some_and(|id| g.is_dead(id)))
+}
+
+fn get_dead_count(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let base = g.arg_form(call.script, call.args.first())?;
+    Some(g.dead_count(base) as f64)
+}
+
+fn c_get_dead_count(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let base = param_form(g, on.plugin, p[0]);
+    g.dead_count(base) as f64
+}
+
+fn kill_actor(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on)?;
+    // The killer is optional; the limb arguments after it are not used yet.
+    let killer = g.arg_form(call.script, call.args.first());
+    g.kill(id, killer);
+    Some(0.0)
+}
+
+fn resurrect_actor(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on)?;
+    g.resurrect(id);
+    Some(0.0)
+}
+
 fn activate(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let target = g.target(call.on)?;
     // Both arguments are optional: who activates, then whether the
