@@ -185,6 +185,7 @@ fn sky_runs_from_horizon_to_zenith_with_the_sun_in_front() {
         horizon: glam::Vec3::new(1.0, 0.0, 0.0),
         sun: glam::Vec3::ZERO,
         to_sun: glam::Vec3::X,
+        clouds: Default::default(),
     };
     let light = Lighting {
         sky: Some(sky),
@@ -292,4 +293,64 @@ fn unlit_falloff_fades_surfaces_seen_edge_on() {
     let edge_on = shot(82f32.to_radians());
     assert!(face_on > 180, "face-on {face_on}");
     assert!(edge_on < 10, "edge-on {edge_on}");
+}
+
+#[test]
+fn cloud_layers_follow_the_camera_and_take_the_layer_colour() {
+    let Some(r) = renderer() else { return };
+    // One layer: a ceiling 100 units above the eye, opaque white vertices.
+    let mut ceiling = Batch::default();
+    for (x, y) in [
+        (-1000.0, -1000.0),
+        (1000.0, -1000.0),
+        (1000.0, 1000.0),
+        (-1000.0, 1000.0),
+    ] {
+        ceiling.positions.push([x, y, 100.0]);
+        ceiling.uvs.push([0.0, 0.0]);
+        // Red vertices, as in the game's mesh: only their alpha counts.
+        ceiling.colors.push([1.0, 0.0, 0.0, 1.0]);
+    }
+    ceiling.indices.extend([0, 1, 2, 0, 2, 3]);
+    r.set_clouds(&[ceiling], &mut |_| None);
+    let green = CloudLayer {
+        color: glam::Vec3::Y,
+        scroll: glam::Vec2::ZERO,
+    };
+    let sky = |clouds| Lighting {
+        sky: Some(Sky {
+            upper: glam::Vec3::Z,
+            lower: glam::Vec3::Z,
+            horizon: glam::Vec3::Z,
+            sun: glam::Vec3::ZERO,
+            to_sun: glam::Vec3::Z,
+            clouds,
+        }),
+        // Fog right at the eye: clouds must ignore it.
+        fog: Some((glam::Vec3::ONE, 0.0, 1.0)),
+        ..Lighting::default()
+    };
+    let model = r.load_model(&[], &mut |_| None);
+    // Far from the origin and looking straight up: the layer moved along.
+    let cam = FlyCamera {
+        position: glam::Vec3::new(50_000.0, -20_000.0, 9_000.0),
+        yaw: 0.0,
+        pitch: 1.5,
+        fov_y: 0.5,
+    };
+    let centre = |light: &Lighting| {
+        r.render_to_rgba(&model, &cam, 16, 16, light)[(8 * 16 + 8) * 4..][..3].to_vec()
+    };
+    assert_eq!(
+        centre(&sky([
+            green,
+            CloudLayer::default(),
+            CloudLayer::default(),
+            CloudLayer::default()
+        ])),
+        [0, 255, 0]
+    );
+    // A black layer colour hides the layer: the sky shows through.
+    assert_eq!(centre(&sky(Default::default())), [0, 0, 255]);
+    r.set_clouds(&[], &mut |_| None);
 }

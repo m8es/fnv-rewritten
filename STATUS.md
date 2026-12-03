@@ -80,7 +80,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       windows, sun arc east→south→west, fog distances; interiors use cell lighting. Renderer: distance
       fog, sky colour as background. meshview `--hour`, `--weather`.
 - [x] Sky dome: horizon -> sky lower -> sky upper gradient by view elevation, sun disc and glow.
-- [ ] Sky clouds (WTHR cloud textures, layer speeds).
+- [x] Sky clouds: Clouds.nif geometry with the weather's four cloud textures and PNAM colours.
+- [ ] Cloud scrolling: the game's ONAM speed to UV formula (Weather::GetCloudLayerSpeed is not in the decomp yet).
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
 ## Verified against real data
@@ -229,3 +230,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   view angle; unlit colour scales by the material emissive; material alpha scales opacity; untextured
   materials sample white (missing files keep the grey stand-in). Terrain layers had used flags 1 (= one/one,
   additive) by mistake; now 0xED. Unlit materials are fogged too.
+- 2026-12-03: Clouds. meshes\sky\clouds.nif has four geometry children (CloudDome, HorizonLayerClear,
+  HorizonLayerOvercast, LowerLayer) matched in order to WTHR DNAM/CNAM/ANAM/BNAM; drawn after the sky
+  dome around the eye, depth off, unfogged, colour = texture x PNAM colour for the time of day x vertex
+  alpha. The mesh's vertex RGB is red and unused (the sky shader takes only alpha). Unused layers in
+  NVWastelandClear point at sky\alpha.dds (transparent) with junk colours. Material uniform gained a
+  uv offset + no-fog vector, visible to the vertex stage.

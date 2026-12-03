@@ -29,7 +29,8 @@ use fnv_install::{Install, InstallPaths};
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
 use fnv_render::{
-    png, Camera, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer, Sky, Target,
+    png, Camera, CloudLayer, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer,
+    Sky, Target,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -171,6 +172,8 @@ struct Source {
     sky: Option<fnv_world::sky::SkyState>,
     /// Draw the sky dome (exteriors only).
     open_sky: bool,
+    /// The weather's cloud layer textures.
+    cloud_textures: [Option<String>; 4],
     vfs: fnv_vfs::Vfs,
 }
 
@@ -202,6 +205,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             instanced: Vec::new(),
             sky: None,
             open_sky: false,
+            cloud_textures: Default::default(),
             vfs,
         });
     }
@@ -298,27 +302,31 @@ fn load_source(args: &Args) -> Result<Source, String> {
         t.elapsed()
     );
     let open_sky = interior_light.is_none();
-    let sky = match interior_light {
-        Some(l) => Some(fnv_world::sky::SkyState::from_cell(&l)),
+    let (sky, cloud_textures) = match interior_light {
+        Some(l) => (
+            Some(fnv_world::sky::SkyState::from_cell(&l)),
+            Default::default(),
+        ),
         None => exterior_sky(&lo, world_id, args, &find)?,
     };
     Ok(Source {
         batches: terrain,
         instanced: groups.into_values().collect(),
         open_sky,
+        cloud_textures,
         sky,
         vfs,
     })
 }
 
 /// The sky for an exterior: the worldspace climate's most likely weather (or
-/// `--weather`), at `--hour`.
+/// `--weather`), at `--hour`, and that weather's cloud textures.
 fn exterior_sky(
     lo: &fnv_esm::LoadOrder,
     world: Option<fnv_esm::GlobalFormId>,
     args: &Args,
     find: &dyn Fn(&str) -> Result<fnv_esm::GlobalFormId, String>,
-) -> Result<Option<fnv_world::sky::SkyState>, String> {
+) -> Result<(Option<fnv_world::sky::SkyState>, [Option<String>; 4]), String> {
     let get = |id: fnv_esm::GlobalFormId| lo.get(id).ok().flatten();
     let climate = world
         .and_then(get)
@@ -336,7 +344,7 @@ fn exterior_sky(
         }),
     };
     let Some((o, r)) = weather_id.and_then(get) else {
-        return Ok(None);
+        return Ok((None, Default::default()));
     };
     let weather = fnv_records::Weather::parse(&r, o).map_err(|e| e.to_string())?;
     let sun = climate.map_or([6.0, 8.0, 18.0, 20.0], |c| c.sun_times);
@@ -345,9 +353,12 @@ fn exterior_sky(
         weather.editor_id.as_deref().unwrap_or("?"),
         args.hour
     );
-    Ok(Some(fnv_world::sky::SkyState::from_weather(
-        &weather, sun, args.hour,
-    )))
+    Ok((
+        Some(fnv_world::sky::SkyState::from_weather(
+            &weather, sun, args.hour,
+        )),
+        weather.cloud_textures,
+    ))
 }
 
 fn build_model(r: &Renderer, src: &Source) -> Model {
@@ -372,15 +383,39 @@ fn build_model(r: &Renderer, src: &Source) -> Model {
             transforms: t,
         });
     }
-    r.load_instanced(&meshes, &mut |tex| {
-        let lower = tex.to_ascii_lowercase();
-        let path = if lower.starts_with("textures\\") {
-            lower
-        } else {
-            format!("textures\\{lower}")
-        };
-        src.vfs.read(&path).ok().flatten()
-    })
+    load_clouds(r, src);
+    r.load_instanced(&meshes, &mut |tex| read_texture(src, tex))
+}
+
+/// A texture by its path, with or without the `textures\\` prefix.
+fn read_texture(src: &Source, tex: &str) -> Option<Vec<u8>> {
+    let lower = tex.to_ascii_lowercase();
+    let path = if lower.starts_with("textures\\") {
+        lower
+    } else {
+        format!("textures\\{lower}")
+    };
+    src.vfs.read(&path).ok().flatten()
+}
+
+/// The game's cloud dome (`meshes\\sky\\clouds.nif`), its geometry in order
+/// carrying the weather's four cloud textures. Skipped when the mesh is
+/// missing or the scene has no open sky.
+fn load_clouds(r: &Renderer, src: &Source) {
+    let nif = src
+        .open_sky
+        .then(|| src.vfs.read("meshes\\sky\\clouds.nif").ok().flatten())
+        .flatten()
+        .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok());
+    let Some(nif) = nif else {
+        r.set_clouds(&[], &mut |_| None);
+        return;
+    };
+    let mut layers: Vec<_> = fnv_nif::flatten(&nif).into_iter().take(4).collect();
+    for (layer, texture) in layers.iter_mut().zip(&src.cloud_textures) {
+        layer.material.textures[0] = texture.clone();
+    }
+    r.set_clouds(&layers, &mut |tex| read_texture(src, tex));
 }
 
 /// Lighting (including the background colour) for a source.
@@ -401,6 +436,11 @@ fn lighting(src: &Source) -> Lighting {
             horizon: v(sky.horizon),
             sun: v(sky.sun),
             to_sun: v(sky.to_sun),
+            // Scrolling waits on the game's speed formula; still for now.
+            clouds: sky.clouds.map(|c| CloudLayer {
+                color: v(c),
+                scroll: Default::default(),
+            }),
         }),
     }
 }

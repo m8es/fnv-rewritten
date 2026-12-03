@@ -42,6 +42,18 @@ pub struct Sky {
     pub sun: Vec3,
     /// Unit vector towards the sun.
     pub to_sun: Vec3,
+    /// Cloud layers, lowest first (drawn only once `set_clouds` has given
+    /// the geometry).
+    pub clouds: [CloudLayer; 4],
+}
+
+/// Per-frame state of one cloud layer.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CloudLayer {
+    /// Linear colour multiplied into the layer's texture; black hides it.
+    pub color: Vec3,
+    /// Texture coordinate offset, for scrolling.
+    pub scroll: glam::Vec2,
 }
 
 impl Default for Lighting {
@@ -74,6 +86,9 @@ struct DrawItem {
     instances: std::rc::Rc<wgpu::Buffer>,
     instance_count: u32,
     material: wgpu::BindGroup,
+    /// The material uniform and the values written to it at load.
+    material_buffer: wgpu::Buffer,
+    params: [f32; MATERIAL_FLOATS],
     /// Blended pipeline; `None` draws opaque.
     blend: Option<Rc<wgpu::RenderPipeline>>,
 }
@@ -99,6 +114,9 @@ pub type TextureSource<'a> = dyn FnMut(&str) -> Option<Vec<u8>> + 'a;
 pub struct Renderer {
     pub gpu: Gpu,
     opaque: wgpu::RenderPipeline,
+    cloud_pipeline: wgpu::RenderPipeline,
+    /// Cloud layer geometry (`meshes\\sky\\clouds.nif`), one item per layer.
+    clouds: RefCell<Option<Model>>,
     /// Alpha-blended pipelines, built on first use per blend mode.
     blend_pipelines: RefCell<HashMap<(BlendFactor, BlendFactor), Rc<wgpu::RenderPipeline>>>,
     mesh_shader: wgpu::ShaderModule,
@@ -162,7 +180,8 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    // The vertex stage reads the texture coordinate offset.
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -219,7 +238,23 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-        let opaque = mesh_pipeline(device, &layout, &shader, color_format, None);
+        let opaque = mesh_pipeline(
+            device,
+            &layout,
+            &shader,
+            color_format,
+            None,
+            wgpu::CompareFunction::LessEqual,
+        );
+        // Sky objects sit behind everything: no depth test or write.
+        let cloud_pipeline = mesh_pipeline(
+            device,
+            &layout,
+            &shader,
+            color_format,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::CompareFunction::Always,
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("diffuse"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -248,6 +283,8 @@ impl Renderer {
         Self {
             gpu,
             opaque,
+            cloud_pipeline,
+            clouds: RefCell::new(None),
             blend_pipelines: Default::default(),
             mesh_shader: shader,
             mesh_layout: layout,
@@ -274,6 +311,7 @@ impl Renderer {
                     &self.mesh_shader,
                     self.color_format,
                     Some(blend_state(src, dst)),
+                    wgpu::CompareFunction::LessEqual,
                 ))
             })
             .clone()
@@ -319,7 +357,7 @@ impl Renderer {
                 &wgpu::util::BufferInitDescriptor {
                     label: Some("instances"),
                     contents: &matrices,
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 },
             ));
             for b in m.batches {
@@ -367,46 +405,12 @@ impl Renderer {
                     None => &self.white.view,
                 };
                 let alpha = b.material.alpha;
-                let threshold = alpha
-                    .filter(|a| a.test())
-                    .map_or(0.0, |a| a.threshold as f32 / 255.0);
-                let falloff = b.material.falloff.unwrap_or([1.0, 0.0, 1.0, 1.0]);
-                // Unlit effects take their colour from the material's
-                // emissive (black meaning no material property at all), and
-                // every material's alpha scales its opacity.
-                let e = b.material.emissive;
-                let tint = if b.material.unlit && e != [0.0; 3] {
-                    e
-                } else {
-                    [1.0; 3]
-                };
-                let tint = [
-                    tint[0],
-                    tint[1],
-                    tint[2],
-                    b.material.alpha_multiplier.clamp(0.0, 1.0),
-                ];
-                let params: Vec<u8> = [
-                    threshold,
-                    if b.colors.is_empty() { 0.0 } else { 1.0 },
-                    if b.material.unlit { 1.0 } else { 0.0 },
-                    // Additive blends fade to nothing in fog, not to the fog colour.
-                    if alpha.is_some_and(|a| a.blend() && a.dst() == BlendFactor::One) {
-                        1.0
-                    } else {
-                        0.0
-                    },
-                ]
-                .iter()
-                .chain(&falloff)
-                .chain(&tint)
-                .flat_map(|v| v.to_le_bytes())
-                .collect();
+                let params = material_params(b);
                 let material_buffer =
                     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("material"),
-                        contents: &params,
-                        usage: wgpu::BufferUsages::UNIFORM,
+                        contents: &floats_to_bytes(&params),
+                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     });
                 let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("material"),
@@ -441,6 +445,8 @@ impl Renderer {
                     instances: instances.clone(),
                     instance_count: m.transforms.len() as u32,
                     material,
+                    material_buffer,
+                    params,
                     blend: alpha
                         .filter(|a| a.blend())
                         .map(|a| self.blend_pipeline(a.src(), a.dst())),
@@ -454,6 +460,77 @@ impl Renderer {
             items,
             bounds_min: lo,
             bounds_max: hi,
+        }
+    }
+
+    /// Set the cloud layer geometry: `layers[i]` is layer `i`, carrying its
+    /// texture in the diffuse slot. The game's `Clouds.nif` has the cloud
+    /// dome, two horizon layers and a lower layer as its geometry children,
+    /// matched to the weather's four cloud textures in order. An empty
+    /// slice removes the clouds.
+    pub fn set_clouds(&self, layers: &[Batch], textures: &mut TextureSource<'_>) {
+        // The sky shader uses only the vertex alpha (the fade towards the
+        // edges); the shipped mesh's vertex colours are red, unused.
+        let layers: Vec<Batch> = layers
+            .iter()
+            .map(|b| {
+                let mut b = b.clone();
+                for c in &mut b.colors {
+                    c[..3].fill(1.0);
+                }
+                b
+            })
+            .collect();
+        let mut model = (!layers.is_empty()).then(|| self.load_model(&layers, textures));
+        if let Some(m) = &mut model {
+            for item in &mut m.items {
+                // Unlit, no fog, colour from the layer each frame.
+                item.params[2] = 1.0;
+                item.params[14] = 1.0;
+            }
+        }
+        *self.clouds.borrow_mut() = model;
+    }
+
+    /// Draw the cloud layers around the camera, behind the scene.
+    fn draw_clouds(&self, pass: &mut wgpu::RenderPass<'_>, camera: &dyn Camera, sky: &Sky) {
+        let clouds = self.clouds.borrow();
+        let Some(model) = clouds.as_ref() else {
+            return;
+        };
+        // The dome is centred on the eye; its size does not matter with
+        // depth off, as long as it stays inside the far plane.
+        let follow = glam::Mat4::from_translation(camera.position());
+        let mut matrix = [0u8; 64];
+        for (dst, v) in matrix
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(follow.to_cols_array())
+        {
+            *dst = v.to_le_bytes();
+        }
+        pass.set_pipeline(&self.cloud_pipeline);
+        for (item, layer) in model.items.iter().zip(&sky.clouds) {
+            if layer.color == Vec3::ZERO {
+                continue;
+            }
+            let mut params = item.params;
+            params[8..11].copy_from_slice(&layer.color.to_array());
+            params[12..14].copy_from_slice(&layer.scroll.to_array());
+            let mut bytes = [0u8; MATERIAL_FLOATS * 4];
+            for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params) {
+                *dst = v.to_le_bytes();
+            }
+            self.gpu
+                .queue
+                .write_buffer(&item.material_buffer, 0, &bytes);
+            self.gpu.queue.write_buffer(&item.instances, 0, &matrix);
+            pass.set_bind_group(1, &item.material, &[]);
+            pass.set_vertex_buffer(0, item.vertices.slice(..));
+            pass.set_vertex_buffer(1, item.instances.slice(..));
+            pass.set_index_buffer(item.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..item.index_count, 0, 0..1);
         }
     }
 
@@ -472,6 +549,7 @@ impl Renderer {
                     horizon: Vec3::ZERO,
                     sun: Vec3::ZERO,
                     to_sun: Vec3::Z,
+                    clouds: Default::default(),
                 },
                 0.0,
             ),
@@ -538,9 +616,10 @@ impl Renderer {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &self.frame_group, &[]);
-        if light.sky.is_some() {
+        if let Some(sky) = &light.sky {
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
+            self.draw_clouds(&mut pass, camera, sky);
         }
         // Opaque first, then blended on top in model order.
         pass.set_pipeline(&self.opaque);
@@ -683,6 +762,7 @@ fn mesh_pipeline(
     shader: &wgpu::ShaderModule,
     color_format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
+    depth_compare: wgpu::CompareFunction,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if blend.is_some() {
@@ -707,7 +787,7 @@ fn mesh_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(blend.is_none()),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_compare: Some(depth_compare),
             stencil: Default::default(),
             bias: Default::default(),
         }),
@@ -753,4 +833,49 @@ fn blend_state(src: BlendFactor, dst: BlendFactor) -> wgpu::BlendState {
         operation: wgpu::BlendOperation::Add,
     };
     wgpu::BlendState { color: c, alpha: c }
+}
+
+/// Floats in `Material` (shader.wgsl): four vectors.
+const MATERIAL_FLOATS: usize = 16;
+
+/// The material uniform for a batch: params, falloff, tint, uv.
+fn material_params(b: &Batch) -> [f32; MATERIAL_FLOATS] {
+    let alpha = b.material.alpha;
+    let threshold = alpha
+        .filter(|a| a.test())
+        .map_or(0.0, |a| a.threshold as f32 / 255.0);
+    let [f0, f1, f2, f3] = b.material.falloff.unwrap_or([1.0, 0.0, 1.0, 1.0]);
+    // Unlit effects take their colour from the material's emissive (black
+    // meaning no material property at all), and every material's alpha
+    // scales its opacity.
+    let e = b.material.emissive;
+    let [t0, t1, t2] = if b.material.unlit && e != [0.0; 3] {
+        e
+    } else {
+        [1.0; 3]
+    };
+    let additive = alpha.is_some_and(|a| a.blend() && a.dst() == BlendFactor::One);
+    [
+        threshold,
+        if b.colors.is_empty() { 0.0 } else { 1.0 },
+        if b.material.unlit { 1.0 } else { 0.0 },
+        // Additive blends fade to nothing in fog, not to the fog colour.
+        if additive { 1.0 } else { 0.0 },
+        f0,
+        f1,
+        f2,
+        f3,
+        t0,
+        t1,
+        t2,
+        b.material.alpha_multiplier.clamp(0.0, 1.0),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+}
+
+fn floats_to_bytes<const N: usize>(v: &[f32; N]) -> Vec<u8> {
+    v.iter().flat_map(|f| f.to_le_bytes()).collect()
 }

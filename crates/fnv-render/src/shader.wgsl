@@ -11,6 +11,8 @@ struct Material {
     falloff: vec4<f32>,
     // rgb: colour scale (unlit effects' emissive), a: material alpha
     tint: vec4<f32>,
+    // xy: texture coordinate offset (scrolling cloud layers), z: 1 = no fog
+    uv: vec4<f32>,
 };
 
 @group(1) @binding(0) var diffuse_tex: texture_2d<f32>;
@@ -48,7 +50,7 @@ fn vs_main(v: VsIn, inst: Instance) -> VsOut {
     o.world = world.xyz;
     // Scales are uniform, so the model matrix rotates normals correctly.
     o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
-    o.uv = v.uv;
+    o.uv = v.uv + material.uv.xy;
     o.color = v.color;
     return o;
 }
@@ -79,7 +81,7 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         let diffuse = max(dot(n, -frame.light_dir.xyz), 0.0);
         lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
     }
-    if (frame.fog_color.a > 0.5) {
+    if (frame.fog_color.a > 0.5 && material.uv.z < 0.5) {
         let d = distance(i.world, frame.camera_pos.xyz);
         let f = clamp((d - frame.fog_params.x) / max(frame.fog_params.y - frame.fog_params.x, 1.0), 0.0, 1.0);
         let fog_target = select(frame.fog_color.rgb, vec3<f32>(0.0), material.params.w > 0.5);

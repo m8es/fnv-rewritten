@@ -20,6 +20,10 @@ pub struct SkyState {
     /// Unit vector towards the sun along its daily arc (below the horizon
     /// at night).
     pub to_sun: [f32; 3],
+    /// Linear colours of the four cloud layers.
+    pub clouds: [[f32; 3]; 4],
+    /// Cloud layer speeds as stored in the weather (0–255).
+    pub cloud_speeds: [f32; 4],
     pub fog_color: [f32; 3],
     pub ambient: [f32; 3],
     pub sunlight: [f32; 3],
@@ -79,16 +83,17 @@ impl SkyState {
             TimeOfDay::Day,
             TimeOfDay::Sunset,
         ];
-        let blend = |c: SkyColor| -> [f32; 3] {
+        let blend_table = |table: &[[u8; 3]; 6]| -> [f32; 3] {
             let mut out = [0.0; 3];
             for (t, k) in times.iter().zip(wt) {
-                let v = srgb_to_linear(w.color(c, *t));
+                let v = srgb_to_linear(table[*t as usize]);
                 for i in 0..3 {
                     out[i] += v[i] * k;
                 }
             }
             out
         };
+        let blend = |c: SkyColor| blend_table(&w.colors[c as usize]);
         // Sun position: up between mid-sunrise and mid-sunset, east to west
         // through the south; below the horizon at night (moonlight then
         // comes from the night sunlight colour, from above).
@@ -124,6 +129,8 @@ impl SkyState {
             horizon: blend(SkyColor::Horizon),
             sun: blend(SkyColor::Sun).map(|c| c * (1.0 - night)),
             to_sun: arc(disc_elevation),
+            clouds: w.cloud_colors.each_ref().map(blend_table),
+            cloud_speeds: w.cloud_speeds.map(f32::from),
             fog_color: blend(SkyColor::Fog),
             ambient: blend(SkyColor::Ambient),
             sunlight: blend(SkyColor::Sunlight),
@@ -151,6 +158,8 @@ impl SkyState {
             horizon: fog,
             sun: [0.0; 3],
             to_sun: [0.0, 0.0, 1.0],
+            clouds: [[0.0; 3]; 4],
+            cloud_speeds: [0.0; 4],
             fog_color: fog,
             ambient: srgb_to_linear(l.ambient),
             sunlight: srgb_to_linear(l.directional),
@@ -168,6 +177,8 @@ impl SkyState {
             horizon: mix(self.horizon, other.horizon, t),
             sun: mix(self.sun, other.sun, t),
             to_sun: other.to_sun,
+            clouds: std::array::from_fn(|i| mix(self.clouds[i], other.clouds[i], t)),
+            cloud_speeds: other.cloud_speeds,
             fog_color: mix(self.fog_color, other.fog_color, t),
             ambient: mix(self.ambient, other.ambient, t),
             sunlight: mix(self.sunlight, other.sunlight, t),
@@ -253,5 +264,18 @@ mod tests {
         let night = SkyState::from_weather(&w, SUN, 2.0);
         assert!(night.to_sun[2] < 0.0, "below the horizon");
         assert_eq!(night.sun, [0.0; 3]);
+    }
+
+    #[test]
+    fn cloud_layers_take_their_time_of_day_colour() {
+        let mut w = weather();
+        w.cloud_colors[2][TimeOfDay::Day as usize] = [255, 0, 0];
+        w.cloud_colors[2][TimeOfDay::Night as usize] = [0, 0, 255];
+        w.cloud_speeds = [0, 0, 51, 0];
+        let noon = SkyState::from_weather(&w, SUN, 13.0);
+        assert_eq!(noon.clouds[2], [1.0, 0.0, 0.0]);
+        assert_eq!(noon.cloud_speeds[2], 51.0);
+        let night = SkyState::from_weather(&w, SUN, 2.0);
+        assert_eq!(night.clouds[2], [0.0, 0.0, 1.0]);
     }
 }
