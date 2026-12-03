@@ -464,24 +464,24 @@ mod tests {
     #[test]
     fn decodes_if_with_call_and_comparison() {
         let t = tables();
-        // if C1069 ref#1 ... == 0, jump 0x96   (shape taken from real data)
-        let d = hex("96 00 09 00 20 73 0d 00 20 30 20 3d 3d");
+        // Hand-written: `if local_7 == 0`, jump 0x20 lines.
+        let d = hex("20 00 09 00 20 73 07 00 20 30 20 3d 3d");
         let s = decode_stmt(&t, 0x16, None, &d).unwrap();
         let Stmt::If { jump, expr } = s else { panic!() };
-        assert_eq!(jump, 0x96);
+        assert_eq!(jump, 0x20);
         assert_eq!(
             expr.tokens,
             vec![
                 Token::Value(Value::Local {
                     kind: b's',
-                    index: 13
+                    index: 7
                 }),
                 Token::Number(0.0),
                 Token::Op(Op::Eq)
             ]
         );
         let text = to_infix(&expr, &|v| format!("{v:?}"));
-        assert_eq!(text, "Local { kind: 115, index: 13 } == 0");
+        assert_eq!(text, "Local { kind: 115, index: 7 } == 0");
 
         let d = hex("01 00 0b 00 20 58 69 10 05 00 01 00 72 01 00");
         let Stmt::If { expr, .. } = decode_stmt(&t, 0x16, None, &d).unwrap() else {
@@ -567,7 +567,7 @@ mod tests {
     fn corrupted_statements_never_panic() {
         let t = tables();
         let bases = vec![
-            hex("96 00 09 00 20 73 0d 00 20 30 20 3d 3d"),
+            hex("20 00 09 00 20 73 07 00 20 30 20 3d 3d"),
             hex("01 00 0b 00 20 58 69 10 05 00 01 00 72 01 00"),
             hex("72 02 00 73 01 00 02 00 20 30"),
             hex("1a 00 4c 00 00 00 01 00 72 03 00"),
