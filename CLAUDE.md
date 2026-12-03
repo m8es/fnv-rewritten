@@ -38,6 +38,11 @@ optimised, stable, organised engine. The target machine is the owner's PC (RTX 5
 tuned later, once the owner is satisfied. Design every system so it can meet them; never trade them away
 for a quicker feature.
 
+Mods (docs/mods.md): any mod from Nexus Mods must install and work unmodified, and stay editable
+with the community's tools (GECK, FNVEdit, NifSkope, Blender, Mod Organizer 2...). So the engine reads
+the game's own formats as those tools write them, never requires converted or engine-only files, and
+never writes into a mod or the Data folder (derived data goes to the engine's own cache).
+
 Performance and stability come before features. No blocking I/O on the main thread, no per-frame
 allocations in hot paths, data-oriented layouts for anything iterated per frame, and a benchmark
 for every system that runs per frame. Default behaviour and look are faithful to the original;

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod camera;
+mod driven;
 pub mod gpu;
 pub mod mesh;
 pub mod png;

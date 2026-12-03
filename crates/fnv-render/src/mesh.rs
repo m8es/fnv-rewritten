@@ -35,6 +35,19 @@ pub fn instance_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
+/// The GPU-driven path's instance: the matrix, then a material ID at
+/// location 10 (68 bytes).
+pub fn driven_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+        4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 10 => Uint32
+    ];
+    wgpu::VertexBufferLayout {
+        array_stride: crate::driven::INSTANCE_STRIDE,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &ATTRS,
+    }
+}
+
 /// Pack a batch's vertices. Missing normals, UVs or colours get neutral
 /// defaults so every batch uses the same pipeline.
 pub fn pack_vertices(b: &Batch) -> Vec<u8> {

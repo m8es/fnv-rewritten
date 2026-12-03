@@ -7,6 +7,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 4K textures, realistic lighting and shadows, hundreds of NPCs in one area, no LOD pop-in, no loading
 screens (seamless interiors; only DLC travel may load) with quests intact, stable 60 fps minimum; optimised, stable, quality, organised (stated 2026-12-03; acceptance scenes in docs/rendering.md).
 Target machine: the owner's PC (RTX 5090, 32 GB VRAM); other hardware later.
+Mods: any Nexus mod installs and works unmodified and stays editable with community tools (docs/mods.md).
 Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
 streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
 to reach them.
@@ -19,12 +20,16 @@ to reach them.
       adapter); in-window timing overlay (CPU and GPU time per pass).
 - [x] Frustum culling per instance on the CPU: each mesh's instances in view are packed to the front of
       its instance buffer every frame (no per-frame allocation); meshes with nothing in view cost no draw.
-- [ ] GPU-driven drawing, designed for the target GPU: material textures in one binding array (bindless)
-      so batches that differ only by texture share a draw; one shared instance buffer; culling in a compute
-      pass (frustum + Hi-Z occlusion); indirect draws. Terrain becomes one draw per cell with a splat shader
-      reading its layers from the binding array (now 1,099 terrain draws for 49 cells). The software
-      renderer used in CI has no binding arrays, so the current per-batch path stays as the fallback and
-      both are tested.
+- [x] GPU-driven drawing, step 1: one vertex, index, material and instance buffer per model, textures in
+      one binding array, one indirect command per batch, one multi-draw per run of batches sharing a
+      pipeline. Picture identical to the per-draw path (kept as fallback and tested against it).
+      Goodsprings flight on lavapipe: CPU time per frame 13.1 ms -> 0.87 ms.
+- [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
+      on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding; terrain as
+      one draw per cell with a splat shader (now 1,099 terrain batches for 49 cells).
+- [ ] Mod compatibility track (docs/mods.md): engine cache folder for derived data; start-up report of
+      plugins/NVSE plugin requirements a load order needs; a compatibility list over the owner's MO2
+      mods; tolerance tests with real mod files.
 - [ ] Async streaming: cells, meshes and textures loaded on the job system with distance/view priority;
       uploads split across frames with a per-frame byte budget.
 - [ ] Texture streaming: mip residency by screen coverage under a VRAM budget; verified with 4096² textures.
@@ -507,3 +512,9 @@ to reach them.
   Also: the renderer's shader is split into shared shading plus a "material source", and the device now
   reports whether the GPU-driven path's features are present (yes on lavapipe; `FNV_RENDER_PATH=classic`
   forces the per-draw path).
+- 2026-12-03: GPU-driven drawing path (`fnv-render::driven`, `material_bindless.wgsl`). wgpu needs
+  `enable wgpu_binding_array;` at the top of the shader, a full texture array in the bind group (unused
+  places hold the white texture), and the INDIRECT_FIRST_INSTANCE feature for per-batch instance ranges.
+  Both paths render Goodsprings bit-for-bit the same. CPU cost per frame on lavapipe falls from 13.1 ms to
+  0.87 ms for the same 1,406 batches. The owner added a goal: any Nexus mod works unmodified and stays
+  editable with community tools (docs/mods.md).

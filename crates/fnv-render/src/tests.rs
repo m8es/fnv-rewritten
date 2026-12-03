@@ -581,3 +581,69 @@ fn instances_out_of_view_are_not_drawn() {
     let b = r.render_to_rgba(&fresh, &between, 64, 64, &light);
     assert_eq!(a, b);
 }
+
+/// The two drawing paths must produce the same picture.
+#[test]
+fn both_drawing_paths_draw_the_same_picture() {
+    let (Ok(a), Ok(b)) = (Gpu::headless(), Gpu::headless()) else {
+        eprintln!("no adapter, skipping");
+        return;
+    };
+    let supported = a.texture_array_size.is_some();
+    let per_draw = Renderer::with_path(a, renderer::COLOR_FORMAT, false);
+    let best = Renderer::with_path(b, renderer::COLOR_FORMAT, true);
+
+    // Three meshes: a row of opaque cubes, a blended cube among them, and
+    // an alpha-tested one, with vertex colours telling them apart.
+    let tinted = |rgba: [f32; 4]| {
+        let mut b = cube();
+        b.colors = vec![rgba; b.positions.len()];
+        b
+    };
+    let opaque = [tinted([1.0, 0.3, 0.2, 1.0]), tinted([0.2, 0.4, 1.0, 1.0])];
+    let mut glass = tinted([0.3, 1.0, 0.4, 0.5]);
+    glass.material.alpha = Some(fnv_nif::Alpha {
+        flags: 0xED,
+        threshold: 0,
+    });
+    let glass = [glass];
+    let row: Vec<glam::Mat4> = (0..5)
+        .map(|i| glam::Mat4::from_translation(glam::Vec3::new(0.0, i as f32 * 300.0, 0.0)))
+        .collect();
+    let front = [glam::Mat4::from_translation(glam::Vec3::new(
+        -300.0, 600.0, 50.0,
+    ))];
+    let meshes = [
+        MeshInstances {
+            batches: &opaque,
+            transforms: &row,
+        },
+        MeshInstances {
+            batches: &glass,
+            transforms: &front,
+        },
+    ];
+    let cam = FlyCamera {
+        position: glam::Vec3::new(-1500.0, 600.0, 200.0),
+        yaw: 0.0,
+        pitch: -0.1,
+        fov_y: 50f32.to_radians(),
+    };
+    let light = Lighting::default();
+    let (ma, mb) = (
+        per_draw.load_instanced(&meshes, &mut |_| None),
+        best.load_instanced(&meshes, &mut |_| None),
+    );
+    assert!(!ma.is_gpu_driven());
+    assert_eq!(mb.is_gpu_driven(), supported);
+    assert_eq!(ma.stats(), mb.stats());
+    let (ia, ib) = (
+        per_draw.render_to_rgba(&ma, &cam, 160, 120, &light),
+        best.render_to_rgba(&mb, &cam, 160, 120, &light),
+    );
+    assert_eq!(ma.drawn(), mb.drawn());
+    assert!(ia == ib, "the paths drew different pictures");
+    // And the picture is not empty: the blended cube shows over the row.
+    let distinct: std::collections::HashSet<&[u8]> = ia.chunks_exact(4).collect();
+    assert!(distinct.len() > 4);
+}

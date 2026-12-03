@@ -2,6 +2,7 @@
 //! their materials, and a draw call per batch.
 
 use crate::camera::Camera;
+use crate::driven::{self, DrivenBatch, DrivenModel, DrivenPath, Run};
 use crate::gpu::Gpu;
 use crate::mesh;
 use crate::texture::{self, GpuTexture};
@@ -84,7 +85,6 @@ struct DrawItem {
     index_count: u32,
     /// Per-instance model matrices, shared by every batch of one mesh.
     instances: std::rc::Rc<wgpu::Buffer>,
-    instance_count: u32,
     /// Index of the mesh's [`InstanceSet`] in the model.
     set: usize,
     material: wgpu::BindGroup,
@@ -104,20 +104,39 @@ pub struct MeshInstances<'a> {
 
 /// Every place one mesh is drawn, kept on the CPU for culling.
 struct InstanceSet {
-    buffer: Rc<wgpu::Buffer>,
+    /// Per-draw path: this mesh's instance buffer.
+    buffer: Option<Rc<wgpu::Buffer>>,
     /// Model matrices, in the order they were given.
     matrices: Vec<[f32; 16]>,
     /// World-space bounding sphere of each instance (centre, radius).
     spheres: Vec<[f32; 4]>,
-    /// Instances in view this frame; they are the first ones in `buffer`.
+    /// Where this mesh's instances in view start in the frame's list.
+    first_visible: Cell<u32>,
+    /// Instances in view this frame; on the per-draw path they are the
+    /// first ones in `buffer`.
     visible: Cell<u32>,
     /// `buffer` holds every instance in the given order.
     holds_all: Cell<bool>,
 }
 
+/// A batch read and packed, before it goes to the GPU on either path.
+struct Prepared {
+    set: usize,
+    vertices: Vec<u8>,
+    indices: Vec<u8>,
+    params: [f32; MATERIAL_FLOATS],
+    /// Cache keys of the diffuse texture and normal map, if named.
+    diffuse: Option<(String, bool)>,
+    normal: Option<(String, bool)>,
+    blend: Option<(BlendFactor, BlendFactor)>,
+}
+
 /// GPU resources for one loaded model.
 pub struct Model {
+    /// Per-draw path: one item per batch. Empty on the GPU-driven path.
     items: Vec<DrawItem>,
+    /// GPU-driven path: the model's shared buffers and batches.
+    driven: Option<DrivenModel>,
     sets: Vec<InstanceSet>,
     /// What the last frame drew after culling.
     drawn: Cell<ModelStats>,
@@ -138,15 +157,30 @@ pub struct ModelStats {
 
 impl Model {
     pub fn stats(&self) -> ModelStats {
+        let batches = self.batch_sizes();
         let mut stats = ModelStats {
-            draws: self.items.len(),
+            draws: batches.len(),
             ..Default::default()
         };
-        for item in &self.items {
-            stats.instances += item.instance_count as u64;
-            stats.triangles += item.index_count as u64 / 3 * item.instance_count as u64;
+        for (set, index_count) in batches {
+            let instances = self.sets[set].matrices.len() as u64;
+            stats.instances += instances;
+            stats.triangles += index_count as u64 / 3 * instances;
         }
         stats
+    }
+
+    /// Every batch on either path: its instance set and index count.
+    fn batch_sizes(&self) -> Vec<(usize, u32)> {
+        match &self.driven {
+            Some(d) => d.batches.iter().map(|b| (b.set, b.index_count)).collect(),
+            None => self.items.iter().map(|i| (i.set, i.index_count)).collect(),
+        }
+    }
+
+    /// Whether this model is drawn by the GPU-driven path.
+    pub fn is_gpu_driven(&self) -> bool {
+        self.driven.is_some()
     }
 
     /// What the last frame actually drew, after culling what was out of
@@ -154,6 +188,20 @@ impl Model {
     pub fn drawn(&self) -> ModelStats {
         self.drawn.get()
     }
+}
+
+/// The place of `view` in `views`, adding it if it is new. Views are told
+/// apart by where they live, so one texture used by many batches takes
+/// one place.
+fn view_slot<'a>(
+    view: &'a wgpu::TextureView,
+    views: &mut Vec<&'a wgpu::TextureView>,
+    slots: &mut HashMap<*const wgpu::TextureView, u32>,
+) -> u32 {
+    *slots.entry(view as *const _).or_insert_with(|| {
+        views.push(view);
+        views.len() as u32 - 1
+    })
 }
 
 /// The six planes of a view-projection matrix's frustum, normalised,
@@ -199,8 +247,14 @@ pub struct Renderer {
     opaque: wgpu::RenderPipeline,
     cloud_pipeline: wgpu::RenderPipeline,
     /// Cloud layer geometry (`meshes\\sky\\clouds.nif`), one item per layer.
-    /// Reused each frame for the instance matrices that are in view.
+    /// Reused each frame for the instance data that is in view.
     cull_scratch: RefCell<Vec<u8>>,
+    /// Reused each frame for the GPU-driven path's draw commands.
+    indirect_scratch: RefCell<Vec<u8>>,
+    /// Reused each frame: which instances of each mesh are in view.
+    cull_indices: RefCell<Vec<u32>>,
+    /// The GPU-driven path, where the device supports it.
+    driven: Option<DrivenPath>,
     clouds: RefCell<Option<Model>>,
     /// Sky dome geometry (`meshes\\sky\\atmosphere.nif`).
     sky_dome: RefCell<Option<Model>>,
@@ -229,7 +283,14 @@ pub struct Renderer {
 const FRAME_BYTES: usize = 64 * 2 + 16 * 11;
 
 impl Renderer {
+    /// A renderer on the best drawing path the device supports.
     pub fn new(gpu: Gpu, color_format: wgpu::TextureFormat) -> Self {
+        Self::with_path(gpu, color_format, true)
+    }
+
+    /// A renderer that uses the GPU-driven path only if `gpu_driven` is
+    /// set and the device supports it; otherwise the per-draw path.
+    pub fn with_path(gpu: Gpu, color_format: wgpu::TextureFormat, gpu_driven: bool) -> Self {
         let device = &gpu.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("static mesh"),
@@ -367,6 +428,7 @@ impl Renderer {
             color_format,
             None,
             wgpu::CompareFunction::LessEqual,
+            mesh::instance_layout(),
         );
         // Sky objects sit behind everything: no depth test or write.
         let cloud_pipeline = mesh_pipeline(
@@ -376,7 +438,50 @@ impl Renderer {
             color_format,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             wgpu::CompareFunction::Always,
+            mesh::instance_layout(),
         );
+        // The GPU-driven path, where the device has what it needs.
+        let driven = gpu
+            .texture_array_size
+            .filter(|_| gpu_driven)
+            .map(|array_size| {
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("static mesh, GPU-driven"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        // The extension must be enabled before anything else.
+                        concat!(
+                            "enable wgpu_binding_array;\n",
+                            include_str!("frame.wgsl"),
+                            include_str!("shader.wgsl"),
+                            include_str!("material_bindless.wgsl")
+                        )
+                        .into(),
+                    ),
+                });
+                let group_layout = driven::group_layout(device, array_size);
+                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("static mesh, GPU-driven"),
+                    bind_group_layouts: &[Some(&frame_layout), Some(&group_layout)],
+                    immediate_size: 0,
+                });
+                let opaque = mesh_pipeline(
+                    device,
+                    &layout,
+                    &shader,
+                    color_format,
+                    None,
+                    wgpu::CompareFunction::LessEqual,
+                    mesh::driven_instance_layout(),
+                );
+                DrivenPath {
+                    shader,
+                    layout,
+                    group_layout,
+                    opaque,
+                    blend: Default::default(),
+                    array_size,
+                }
+            });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("diffuse"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -416,6 +521,9 @@ impl Renderer {
             opaque,
             cloud_pipeline,
             cull_scratch: RefCell::new(Vec::new()),
+            indirect_scratch: RefCell::new(Vec::new()),
+            cull_indices: RefCell::new(Vec::new()),
+            driven,
             clouds: RefCell::new(None),
             sky_dome: RefCell::new(None),
             sun,
@@ -447,6 +555,7 @@ impl Renderer {
                     self.color_format,
                     Some(blend_state(src, dst)),
                     wgpu::CompareFunction::LessEqual,
+                    mesh::instance_layout(),
                 ))
             })
             .clone()
@@ -464,18 +573,40 @@ impl Renderer {
     }
 
     /// Upload meshes that are each drawn at many transforms. Every unique
-    /// mesh's vertices go to the GPU once with one buffer of instance
-    /// matrices, so a cell with hundreds of copies of a rock costs one draw
-    /// call per batch of the rock. Textures are uploaded once per path.
-    /// Missing or unreadable textures fall back to a neutral grey.
+    /// mesh's vertices go to the GPU once, so a cell with hundreds of
+    /// copies of a rock stores the rock once. Textures are uploaded once
+    /// per path. Missing or unreadable textures fall back to a neutral
+    /// grey. Uses the GPU-driven path where the device supports it.
     pub fn load_instanced(
         &self,
         meshes: &[MeshInstances<'_>],
         textures: &mut TextureSource<'_>,
     ) -> Model {
+        self.load(meshes, textures, self.driven.is_some())
+    }
+
+    /// As [`Renderer::load_instanced`], always on the per-draw path (which
+    /// the sky's own drawing uses).
+    fn load_per_draw(&self, batches: &[Batch], textures: &mut TextureSource<'_>) -> Model {
+        self.load(
+            &[MeshInstances {
+                batches,
+                transforms: &[glam::Mat4::IDENTITY],
+            }],
+            textures,
+            false,
+        )
+    }
+
+    fn load(
+        &self,
+        meshes: &[MeshInstances<'_>],
+        textures: &mut TextureSource<'_>,
+        gpu_driven: bool,
+    ) -> Model {
         let device = &self.gpu.device;
-        let mut items = Vec::new();
         let mut sets: Vec<InstanceSet> = Vec::new();
+        let mut prepared: Vec<Prepared> = Vec::new();
         // Keyed by lowercase path and colour space.
         let mut cache: HashMap<(String, bool), Option<GpuTexture>> = HashMap::new();
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -483,19 +614,6 @@ impl Renderer {
             if m.transforms.is_empty() {
                 continue;
             }
-            let matrices: Vec<u8> = m
-                .transforms
-                .iter()
-                .flat_map(|t| t.to_cols_array())
-                .flat_map(f32::to_le_bytes)
-                .collect();
-            let instances = std::rc::Rc::new(device.create_buffer_init(
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("instances"),
-                    contents: &matrices,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                },
-            ));
             // The mesh's bounding sphere, placed at every instance.
             let (mut mlo, mut mhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
             for p in m.batches.iter().flat_map(|b| &b.positions) {
@@ -514,7 +632,7 @@ impl Renderer {
                 .map(|p| Vec3::from(*p).distance(centre))
                 .fold(0.0f32, f32::max);
             sets.push(InstanceSet {
-                buffer: instances.clone(),
+                buffer: None,
                 matrices: m.transforms.iter().map(|t| t.to_cols_array()).collect(),
                 spheres: m
                     .transforms
@@ -530,6 +648,7 @@ impl Renderer {
                         [c.x, c.y, c.z, radius * scale]
                     })
                     .collect(),
+                first_visible: Cell::new(0),
                 visible: Cell::new(m.transforms.len() as u32),
                 holds_all: Cell::new(true),
             });
@@ -574,81 +693,288 @@ impl Renderer {
                     });
                     Some(key)
                 };
-                let (diffuse_key, normal_key) = (load(0, true), load(1, false));
-                let lookup =
-                    |k: &Option<(String, bool)>| k.as_ref().and_then(|k| cache.get(k)?.as_ref());
-                let view = match (&diffuse_key, lookup(&diffuse_key)) {
-                    (_, Some(t)) => &t.view,
-                    (Some(_), None) => &self.fallback.view,
-                    // No texture at all (untextured effects, vertex-coloured
-                    // shapes): plain white, so vertex colours show as authored.
-                    (None, None) => &self.white.view,
-                };
-                let normal_view = lookup(&normal_key).map_or(&self.flat_normal.view, |t| &t.view);
-                let alpha = b.material.alpha;
-                let params = material_params(b);
-                let material_buffer =
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("material"),
-                        contents: &floats_to_bytes(&params),
-                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    });
-                let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("material"),
-                    layout: &self.material_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: material_buffer.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::TextureView(normal_view),
-                        },
-                    ],
-                });
-                items.push(DrawItem {
-                    vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("vertices"),
-                        contents: &mesh::pack_vertices(b),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-                    index_count: (indices.len() / 4) as u32,
-                    indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("indices"),
-                        contents: &indices,
-                        usage: wgpu::BufferUsages::INDEX,
-                    }),
-                    instances: instances.clone(),
-                    instance_count: m.transforms.len() as u32,
+                let (diffuse, normal) = (load(0, true), load(1, false));
+                prepared.push(Prepared {
                     set: sets.len() - 1,
-                    material,
-                    material_buffer,
-                    params,
-                    blend: alpha
+                    vertices: mesh::pack_vertices(b),
+                    indices,
+                    params: material_params(b),
+                    diffuse,
+                    normal,
+                    blend: b
+                        .material
+                        .alpha
                         .filter(|a| a.blend())
-                        .map(|a| self.blend_pipeline(a.src(), a.dst())),
+                        .map(|a| (a.src(), a.dst())),
                 });
             }
         }
-        if items.is_empty() {
+        if prepared.is_empty() {
             (lo, hi) = (Vec3::ZERO, Vec3::ZERO);
         }
+        let driven = match &self.driven {
+            Some(path) if gpu_driven => self.finish_driven(path, &sets, &prepared, &cache),
+            _ => None,
+        };
+        let items = if driven.is_some() {
+            Vec::new()
+        } else {
+            self.finish_per_draw(&mut sets, &prepared, &cache)
+        };
         Model {
             items,
+            driven,
             sets,
             drawn: Cell::new(ModelStats::default()),
             bounds_min: lo,
             bounds_max: hi,
         }
+    }
+
+    /// The texture view a batch's diffuse slot uses.
+    fn diffuse_view<'a>(
+        &'a self,
+        key: &Option<(String, bool)>,
+        cache: &'a HashMap<(String, bool), Option<GpuTexture>>,
+    ) -> &'a wgpu::TextureView {
+        match (key, key.as_ref().and_then(|k| cache.get(k)?.as_ref())) {
+            (_, Some(t)) => &t.view,
+            (Some(_), None) => &self.fallback.view,
+            // No texture at all (untextured effects, vertex-coloured
+            // shapes): plain white, so vertex colours show as authored.
+            (None, None) => &self.white.view,
+        }
+    }
+
+    /// The texture view a batch's normal map slot uses.
+    fn normal_view<'a>(
+        &'a self,
+        key: &Option<(String, bool)>,
+        cache: &'a HashMap<(String, bool), Option<GpuTexture>>,
+    ) -> &'a wgpu::TextureView {
+        key.as_ref()
+            .and_then(|k| cache.get(k)?.as_ref())
+            .map_or(&self.flat_normal.view, |t| &t.view)
+    }
+
+    /// Per-draw path: buffers and a bind group for every batch, and an
+    /// instance buffer for every mesh.
+    fn finish_per_draw(
+        &self,
+        sets: &mut [InstanceSet],
+        prepared: &[Prepared],
+        cache: &HashMap<(String, bool), Option<GpuTexture>>,
+    ) -> Vec<DrawItem> {
+        let device = &self.gpu.device;
+        for set in sets.iter_mut() {
+            let matrices: Vec<u8> = set
+                .matrices
+                .iter()
+                .flatten()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            set.buffer = Some(Rc::new(device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("instances"),
+                    contents: &matrices,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                },
+            )));
+        }
+        let mut items = Vec::with_capacity(prepared.len());
+        for p in prepared {
+            let Some(instances) = sets[p.set].buffer.clone() else {
+                continue;
+            };
+            let material_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("material"),
+                contents: &floats_to_bytes(&p.params),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("material"),
+                layout: &self.material_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(
+                            self.diffuse_view(&p.diffuse, cache),
+                        ),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: material_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(
+                            self.normal_view(&p.normal, cache),
+                        ),
+                    },
+                ],
+            });
+            items.push(DrawItem {
+                vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("vertices"),
+                    contents: &p.vertices,
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+                index_count: (p.indices.len() / 4) as u32,
+                indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("indices"),
+                    contents: &p.indices,
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+                instances,
+                set: p.set,
+                material,
+                material_buffer,
+                params: p.params,
+                blend: p.blend.map(|(src, dst)| self.blend_pipeline(src, dst)),
+            });
+        }
+        items
+    }
+
+    /// GPU-driven path: one vertex, index, material, instance and command
+    /// buffer for the whole model. `None` (use the per-draw path) if the
+    /// model has more textures than the device's array holds.
+    fn finish_driven(
+        &self,
+        path: &DrivenPath,
+        sets: &[InstanceSet],
+        prepared: &[Prepared],
+        cache: &HashMap<(String, bool), Option<GpuTexture>>,
+    ) -> Option<DrivenModel> {
+        let device = &self.gpu.device;
+        // Every distinct view once, by the address it lives at.
+        let mut views: Vec<&wgpu::TextureView> = Vec::new();
+        let mut slots: HashMap<*const wgpu::TextureView, u32> = HashMap::new();
+        // Opaque batches first, then blended ones, each in model order: the
+        // order the per-draw path draws in.
+        let order = (0..prepared.len())
+            .filter(|i| prepared[*i].blend.is_none())
+            .chain((0..prepared.len()).filter(|i| prepared[*i].blend.is_some()));
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+        let mut materials = Vec::with_capacity(prepared.len() * driven::MATERIAL_BYTES);
+        let mut batches = Vec::with_capacity(prepared.len());
+        let mut runs: Vec<Run> = Vec::new();
+        let mut last_blend = None;
+        let mut total_instances = 0u64;
+        for i in order {
+            let p = &prepared[i];
+            let textures = [
+                view_slot(self.diffuse_view(&p.diffuse, cache), &mut views, &mut slots),
+                view_slot(self.normal_view(&p.normal, cache), &mut views, &mut slots),
+            ];
+            materials.extend_from_slice(&floats_to_bytes(&p.params));
+            for index in [textures[0], textures[1], 0, 0] {
+                materials.extend_from_slice(&index.to_le_bytes());
+            }
+            batches.push(DrivenBatch {
+                set: p.set,
+                index_count: (p.indices.len() / 4) as u32,
+                first_index: (indices.len() / 4) as u32,
+                base_vertex: (vertices.len() as u64 / mesh::VERTEX_STRIDE) as i32,
+                material: batches.len() as u32,
+            });
+            vertices.extend_from_slice(&p.vertices);
+            indices.extend_from_slice(&p.indices);
+            total_instances += sets[p.set].matrices.len() as u64;
+            match runs.last_mut() {
+                Some(run) if last_blend == Some(p.blend) => run.count += 1,
+                _ => runs.push(Run {
+                    pipeline: p
+                        .blend
+                        .map(|(src, dst)| self.driven_blend_pipeline(path, src, dst)),
+                    first: batches.len() as u32 - 1,
+                    count: 1,
+                }),
+            }
+            last_blend = Some(p.blend);
+        }
+        if batches.is_empty() || views.len() > path.array_size as usize {
+            return None;
+        }
+        // The array must be full: unused places hold the white texture.
+        views.resize(path.array_size as usize, &self.white.view);
+        let material_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("materials"),
+            contents: &materials,
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("materials"),
+            layout: &path.group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureViewArray(&views),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: material_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        Some(DrivenModel {
+            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("vertices"),
+                contents: &vertices,
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("indices"),
+                contents: &indices,
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            instances: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("instances in view"),
+                size: total_instances.max(1) * driven::INSTANCE_STRIDE,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            indirect: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("draw commands"),
+                size: batches.len() as u64 * driven::INDIRECT_BYTES,
+                usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            group,
+            batches,
+            runs,
+        })
+    }
+
+    fn driven_blend_pipeline(
+        &self,
+        path: &DrivenPath,
+        src: BlendFactor,
+        dst: BlendFactor,
+    ) -> Rc<wgpu::RenderPipeline> {
+        path.blend
+            .borrow_mut()
+            .entry((src, dst))
+            .or_insert_with(|| {
+                Rc::new(mesh_pipeline(
+                    &self.gpu.device,
+                    &path.layout,
+                    &path.shader,
+                    self.color_format,
+                    Some(blend_state(src, dst)),
+                    wgpu::CompareFunction::LessEqual,
+                    mesh::driven_instance_layout(),
+                ))
+            })
+            .clone()
     }
 
     /// Set the cloud layer geometry: `layers[i]` is layer `i`, carrying its
@@ -669,7 +995,7 @@ impl Renderer {
                 b
             })
             .collect();
-        let mut model = (!layers.is_empty()).then(|| self.load_model(&layers, textures));
+        let mut model = (!layers.is_empty()).then(|| self.load_per_draw(&layers, textures));
         if let Some(m) = &mut model {
             for item in &mut m.items {
                 // Unlit, no fog, colour from the layer each frame.
@@ -687,7 +1013,7 @@ impl Renderer {
     /// the dome out below the horizon, where the background shows. With no
     /// dome set, the sky is an analytic gradient. An empty slice removes it.
     pub fn set_sky_dome(&self, dome: &[Batch]) {
-        let mut model = (!dome.is_empty()).then(|| self.load_model(dome, &mut |_| None));
+        let mut model = (!dome.is_empty()).then(|| self.load_per_draw(dome, &mut |_| None));
         if let Some(m) = &mut model {
             for item in &mut m.items {
                 // Unlit, no fog, colour from the frame's sky colours.
@@ -789,34 +1115,91 @@ impl Renderer {
         self.gpu.queue.write_buffer(&self.frame_buffer, 0, &bytes);
     }
 
-    /// Work out which instances of `model` are in view and put them at
-    /// the front of each mesh's instance buffer. A mesh whose instances
-    /// are all in view keeps its buffer as it is.
+    /// Work out which instances of `model` are in view and send them to
+    /// the GPU. Per-draw path: each mesh's instances in view go to the
+    /// front of its instance buffer (a mesh that is wholly in view keeps
+    /// its buffer as it is). GPU-driven path: the instances in view of
+    /// every batch go into the model's one instance buffer, with one draw
+    /// command per batch.
     fn cull(&self, model: &Model, view_projection: &glam::Mat4) {
         let planes = frustum_planes(view_projection);
-        let mut scratch = self.cull_scratch.borrow_mut();
+        let mut in_view = self.cull_indices.borrow_mut();
+        in_view.clear();
         for set in &model.sets {
-            scratch.clear();
-            let mut visible = 0u32;
-            for (matrix, sphere) in set.matrices.iter().zip(&set.spheres) {
+            set.first_visible.set(in_view.len() as u32);
+            for (i, sphere) in set.spheres.iter().enumerate() {
                 if sphere_in_frustum(&planes, sphere) {
-                    visible += 1;
-                    scratch.extend(matrix.iter().flat_map(|v| v.to_le_bytes()));
+                    in_view.push(i as u32);
                 }
             }
-            let all = visible as usize == set.matrices.len();
-            if visible > 0 && !(all && set.holds_all.get()) {
-                self.gpu.queue.write_buffer(&set.buffer, 0, &scratch);
-                set.holds_all.set(all);
+            set.visible
+                .set(in_view.len() as u32 - set.first_visible.get());
+        }
+        let visible_of = |set: &InstanceSet| {
+            let first = set.first_visible.get() as usize;
+            &in_view[first..first + set.visible.get() as usize]
+        };
+        let mut scratch = self.cull_scratch.borrow_mut();
+        match &model.driven {
+            None => {
+                for set in &model.sets {
+                    let visible = visible_of(set);
+                    let all = visible.len() == set.matrices.len();
+                    let Some(buffer) = &set.buffer else { continue };
+                    if visible.is_empty() || (all && set.holds_all.get()) {
+                        continue;
+                    }
+                    scratch.clear();
+                    for &i in visible {
+                        scratch.extend(
+                            set.matrices[i as usize]
+                                .iter()
+                                .flat_map(|v| v.to_le_bytes()),
+                        );
+                    }
+                    self.gpu.queue.write_buffer(buffer, 0, &scratch);
+                    set.holds_all.set(all);
+                }
             }
-            set.visible.set(visible);
+            Some(d) => {
+                let mut commands = self.indirect_scratch.borrow_mut();
+                scratch.clear();
+                commands.clear();
+                let mut first_instance = 0u32;
+                for batch in &d.batches {
+                    let set = &model.sets[batch.set];
+                    let visible = visible_of(set);
+                    for &i in visible {
+                        scratch.extend(
+                            set.matrices[i as usize]
+                                .iter()
+                                .flat_map(|v| v.to_le_bytes()),
+                        );
+                        scratch.extend_from_slice(&batch.material.to_le_bytes());
+                    }
+                    for word in [
+                        batch.index_count,
+                        visible.len() as u32,
+                        batch.first_index,
+                        batch.base_vertex as u32,
+                        first_instance,
+                    ] {
+                        commands.extend_from_slice(&word.to_le_bytes());
+                    }
+                    first_instance += visible.len() as u32;
+                }
+                if !scratch.is_empty() {
+                    self.gpu.queue.write_buffer(&d.instances, 0, &scratch);
+                }
+                self.gpu.queue.write_buffer(&d.indirect, 0, &commands);
+            }
         }
         let mut drawn = ModelStats::default();
-        for item in &model.items {
-            let visible = model.sets[item.set].visible.get() as u64;
+        for (set, index_count) in model.batch_sizes() {
+            let visible = model.sets[set].visible.get() as u64;
             drawn.draws += (visible > 0) as usize;
             drawn.instances += visible;
-            drawn.triangles += item.index_count as u64 / 3 * visible;
+            drawn.triangles += index_count as u64 / 3 * visible;
         }
         model.drawn.set(drawn);
     }
@@ -880,6 +1263,23 @@ impl Renderer {
                     true
                 });
             }
+        }
+        if let (Some(d), Some(path)) = (&model.driven, &self.driven) {
+            // Everything is bound once; each run of batches that share a
+            // pipeline is one multi-draw.
+            pass.set_bind_group(1, &d.group, &[]);
+            pass.set_vertex_buffer(0, d.vertices.slice(..));
+            pass.set_vertex_buffer(1, d.instances.slice(..));
+            pass.set_index_buffer(d.indices.slice(..), wgpu::IndexFormat::Uint32);
+            for run in &d.runs {
+                pass.set_pipeline(run.pipeline.as_deref().unwrap_or(&path.opaque));
+                pass.multi_draw_indexed_indirect(
+                    &d.indirect,
+                    run.first as u64 * driven::INDIRECT_BYTES,
+                    run.count,
+                );
+            }
+            return;
         }
         // Opaque first, then blended on top in model order.
         pass.set_pipeline(&self.opaque);
@@ -1071,6 +1471,7 @@ fn mesh_pipeline(
     color_format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
     depth_compare: wgpu::CompareFunction,
+    instances: wgpu::VertexBufferLayout<'static>,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if blend.is_some() {
@@ -1082,7 +1483,7 @@ fn mesh_pipeline(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some("vs_main"),
-            buffers: &[Some(mesh::vertex_layout()), Some(mesh::instance_layout())],
+            buffers: &[Some(mesh::vertex_layout()), Some(instances)],
             compilation_options: Default::default(),
         },
         primitive: wgpu::PrimitiveState {
