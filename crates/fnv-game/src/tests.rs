@@ -30,6 +30,8 @@ const REMOVE_FROM_FACTION: u16 = 0x1017;
 const GET_FACTION_RANK: u16 = 0x1018;
 const ADD_FORM_TO_FORM_LIST: u16 = 0x1019;
 const IS_IN_LIST: u16 = 0x101A;
+const PLAY_SOUND: u16 = 0x101B;
+const APPLY_IMAGE_SPACE_MODIFIER: u16 = 0x101C;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -47,6 +49,8 @@ const KEY: u32 = 0x8B1;
 const ITEM_LIST: u32 = 0x8C0;
 const CHEST_REF: u32 = 0x8D0;
 const LOOSE_CAPS_REF: u32 = 0x8D8;
+const SOUND: u32 = 0x910;
+const BLUR: u32 = 0x911;
 const GUARD_BASE: u32 = 0x8E0;
 const GUARD_REF: u32 = 0x8E8;
 const TOWN_FACTION: u32 = 0x8F0;
@@ -98,6 +102,8 @@ fn tables() -> ExeTables {
         (GET_FACTION_RANK, "GetFactionRank", &[0]),
         (ADD_FORM_TO_FORM_LIST, "AddFormToFormList", &[0, 0]),
         (IS_IN_LIST, "IsInList", &[0]),
+        (PLAY_SOUND, "PlaySound", &[0, 1]),
+        (APPLY_IMAGE_SPACE_MODIFIER, "ApplyImageSpaceModifier", &[0]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -374,6 +380,12 @@ fn load_order() -> LoadOrder {
     b.extend(sub(b"INDX", &110i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[0]));
     b.extend(script_subs(&result110, &[ITEM_LIST, CHEST_BASE]));
+    // Stage 120: PlaySound sound 1, ApplyImageSpaceModifier blur.
+    let mut result120 = call(PLAY_SOUND, &[1], &[1]);
+    result120.extend(call(APPLY_IMAGE_SPACE_MODIFIER, &[2], &[]));
+    b.extend(sub(b"INDX", &120i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&result120, &[SOUND, BLUR]));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -461,7 +473,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 25, "every named command the table has");
+    assert_eq!(g.command_count(), 27, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -1062,4 +1074,38 @@ fn form_lists_links_and_random_numbers() {
     g.seed_random(7);
     assert!((0..1000).map(|_| g.random_below(100)).eq(rolls));
     assert_eq!(g.random_below(0), 0);
+}
+
+#[test]
+fn presentation_requests_become_events() {
+    use crate::events::{Event, MAX_PENDING_EVENTS};
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    assert!(g.set_stage(B, 120));
+    assert_eq!(
+        g.pending_events(),
+        [
+            Event::Sound {
+                sound: GlobalFormId(SOUND),
+                system: true
+            },
+            Event::ImageSpaceModifier {
+                modifier: GlobalFormId(BLUR),
+                strength: 1.0
+            },
+        ]
+    );
+    assert_eq!(g.drain_events().count(), 2);
+    assert!(g.pending_events().is_empty());
+
+    // Left untaken, the queue stops at its limit and counts the rest.
+    for _ in 0..MAX_PENDING_EVENTS + 3 {
+        g.emit(Event::ImageSpaceModifierRemoved {
+            modifier: GlobalFormId(BLUR),
+        });
+    }
+    assert_eq!(
+        (g.pending_events().len(), g.dropped_events()),
+        (MAX_PENDING_EVENTS, 3)
+    );
 }

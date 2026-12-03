@@ -36,6 +36,7 @@
 
 pub mod actors;
 pub mod commands;
+pub mod events;
 pub mod inventory;
 pub mod references;
 pub mod reputation;
@@ -232,6 +233,9 @@ pub struct Game<'a> {
     /// Script variables of the references scripts have asked about
     /// (`None` for a reference without a script).
     ref_locals: HashMap<GlobalFormId, Option<Locals>>,
+    /// Requests for the presentation layers, until they are taken.
+    events: Vec<events::Event>,
+    dropped_events: u64,
     /// Form lists scripts have read or added to.
     form_lists: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     /// State of the random number generator (never zero).
@@ -273,6 +277,8 @@ impl<'a> Game<'a> {
             quests: HashMap::new(),
             refs: HashMap::new(),
             ref_locals: HashMap::new(),
+            events: Vec::new(),
+            dropped_events: 0,
             form_lists: HashMap::new(),
             rng: 0x9E37_79B9_7F4A_7C15,
             actors: HashMap::new(),

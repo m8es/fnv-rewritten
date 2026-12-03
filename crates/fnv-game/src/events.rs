@@ -1,0 +1,73 @@
+//! What scripts ask the presentation layers to do.
+//!
+//! Commands such as `ShowMessage` or `PlaySound` change nothing in the
+//! game's state; they ask the interface, audio or renderer for something.
+//! The game records each request as an [`Event`] and the layer that owns
+//! it takes them with [`Game::drain_events`], normally once a frame.
+//!
+//! * `ShowMessage message [variables…] [seconds]`: the message record
+//!   decides whether it is a corner message or a message box; the
+//!   variables fill its number placeholders.
+//! * `PlaySound sound [flag]`: a sound not placed in the world. A flag
+//!   above 0 plays it as an interface ("system") sound.
+//! * `ApplyImageSpaceModifier modifier [strength]` (strength 1 if left
+//!   out) and `RemoveImageSpaceModifier modifier`.
+//!
+//! If nothing takes the events, the queue stops growing at
+//! [`MAX_PENDING_EVENTS`] and later requests are counted as dropped.
+
+use crate::Game;
+use fnv_esm::GlobalFormId;
+
+/// Most events kept while nobody drains them.
+pub const MAX_PENDING_EVENTS: usize = 4096;
+
+/// A request from a script to a presentation layer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Message {
+        message: GlobalFormId,
+        /// Values for the message's number placeholders, in order.
+        values: Vec<f64>,
+        /// How long to show it, if the script said.
+        seconds: Option<i32>,
+    },
+    Sound {
+        sound: GlobalFormId,
+        /// Played as an interface sound.
+        system: bool,
+    },
+    ImageSpaceModifier {
+        modifier: GlobalFormId,
+        strength: f32,
+    },
+    ImageSpaceModifierRemoved {
+        modifier: GlobalFormId,
+    },
+}
+
+impl Game<'_> {
+    /// Record a request for the presentation layers.
+    pub(crate) fn emit(&mut self, event: Event) {
+        if self.events.len() < MAX_PENDING_EVENTS {
+            self.events.push(event);
+        } else {
+            self.dropped_events += 1;
+        }
+    }
+
+    /// Take the requests recorded since the last call, oldest first.
+    pub fn drain_events(&mut self) -> std::vec::Drain<'_, Event> {
+        self.events.drain(..)
+    }
+
+    /// Requests recorded and not yet taken.
+    pub fn pending_events(&self) -> &[Event] {
+        &self.events
+    }
+
+    /// Requests thrown away because the queue was full.
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events
+    }
+}

@@ -41,6 +41,7 @@
 //! | `ref.GetSelf` / `ref.GetLinkedRef` | the reference itself / the one it is linked to (0 for none) |
 //! | `AddFormToFormList list form` | adds to a form list (no duplicates) |
 //! | `ref.IsInList list` | 1 if the reference's base object is in the list |
+//! | `ShowMessage`, `PlaySound`, `ApplyImageSpaceModifier`, `RemoveImageSpaceModifier` | recorded as [`crate::events`] |
 //! | `GetSecondsPassed` | time since the script last ran (see [`crate::schedule`]) |
 //!
 //! The faction commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
@@ -49,13 +50,14 @@
 //! reference and inventory commands answer for the reference the
 //! condition runs on.
 
+use crate::events::Event;
 use crate::inventory::Items;
 use crate::reputation::Standing;
 use crate::{ConditionFn, Game, Subject};
 use fnv_esm::{FormId, GlobalFormId};
 use fnv_script::registry::{Executor, Registry};
 use fnv_script::vm::CallSite;
-use fnv_script::ExeTables;
+use fnv_script::{Arg, ExeTables};
 use std::collections::HashMap;
 
 /// Name of the provider these commands are registered under.
@@ -64,12 +66,20 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 46] {
+fn table<'a>() -> [Command<'a>; 50] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
         ("AddReputationExact", add_reputation_exact, None),
         ("RemoveReputationExact", remove_reputation_exact, None),
+        ("ShowMessage", show_message, None),
+        ("PlaySound", play_sound, None),
+        ("ApplyImageSpaceModifier", apply_image_space_modifier, None),
+        (
+            "RemoveImageSpaceModifier",
+            remove_image_space_modifier,
+            None,
+        ),
         ("GetSecondsPassed", get_seconds_passed, None),
         (
             "GetRandomPercent",
@@ -646,4 +656,53 @@ fn is_in_list(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
 fn c_is_in_list(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
     let list = param_form(g, on.plugin, p[0]);
     base_in_list(g, on.reference, list)
+}
+
+fn show_message(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let message = g.arg_form(call.script, call.args.first())?;
+    let (mut values, mut seconds) = (Vec::new(), None);
+    for arg in call.args.iter().skip(1) {
+        match arg {
+            Arg::FormatVars(vars) => {
+                for v in vars {
+                    let value = g.arg_number(call.script, Some(&Arg::Value(v.clone())));
+                    values.push(value.unwrap_or(0.0));
+                }
+            }
+            Arg::Duration(s) => seconds = Some(*s),
+            _ => {}
+        }
+    }
+    g.emit(Event::Message {
+        message,
+        values,
+        seconds,
+    });
+    Some(0.0)
+}
+
+fn play_sound(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let sound = g.arg_form(call.script, call.args.first())?;
+    let system = match call.args.get(1) {
+        Some(arg) => g.arg_number(call.script, Some(arg))? > 0.0,
+        None => false,
+    };
+    g.emit(Event::Sound { sound, system });
+    Some(0.0)
+}
+
+fn apply_image_space_modifier(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let modifier = g.arg_form(call.script, call.args.first())?;
+    let strength = match call.args.get(1) {
+        Some(arg) => g.arg_number(call.script, Some(arg))? as f32,
+        None => 1.0,
+    };
+    g.emit(Event::ImageSpaceModifier { modifier, strength });
+    Some(0.0)
+}
+
+fn remove_image_space_modifier(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let modifier = g.arg_form(call.script, call.args.first())?;
+    g.emit(Event::ImageSpaceModifierRemoved { modifier });
+    Some(0.0)
 }

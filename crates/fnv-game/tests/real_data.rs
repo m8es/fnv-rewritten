@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        46,
+        50,
         "every implemented command is in the table"
     );
 
@@ -127,6 +127,18 @@ fn every_stage_of_every_quest_can_be_set() {
     );
     assert!(game.reference_count() > 100);
     assert!(game.halts.is_empty(), "no stage result stops early");
+    // Stage results asked for messages, with their duration where given.
+    let messages = game
+        .pending_events()
+        .iter()
+        .filter(|e| matches!(e, fnv_game::events::Event::Message { .. }))
+        .count();
+    eprintln!(
+        "{} presentation events pending ({messages} messages), {} dropped",
+        game.pending_events().len(),
+        game.dropped_events()
+    );
+    assert!(messages >= 20);
     assert!(game.missing_conditions.is_empty());
     // The player is a holder; quest rewards paid caps into its inventory.
     let caps = game.item_count(fnv_game::PLAYER_REF, ids["caps001"]);

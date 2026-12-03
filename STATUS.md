@@ -60,6 +60,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Factions per actor (`fnv_game::actors`): AddToFaction, RemoveFromFaction, GetInFaction, GetFactionRank.
 - [x] GetRandomPercent (seedable generator in `Game`), GetSelf, GetLinkedRef (`XLKR`), run-time form lists
       (AddFormToFormList, IsInList), GetSecondsPassed. Coverage of all script calls: 46.0%.
+- [x] Presentation events (`fnv_game::events`): ShowMessage, PlaySound, ApplyImageSpaceModifier and
+      RemoveImageSpaceModifier are recorded for the interface/audio/render layers to drain. Coverage: 49.9%.
+- [ ] More presentation requests as events: PlayGroup, PlaySound3D, Say/SayTo (they return a duration scripts
+      wait on: needs the voice file length), ShowMap, AddAchievement; then layers that consume them.
 - [ ] Next by use across all scripts: actor life state (GetDead/KillActor/ResurrectActor: essential actors,
       "starts dead"), actor values, SetFactionRank/ModFactionRank (rules to verify), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
       GetLinkedRef, MarkForDelete, GetSelf/GetActionRef/IsActionRef (needs activation events), messages
@@ -419,3 +423,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   masters). AddFormToFormList adds at the head and skips a form already listed. IsInList tests the
   reference's base object. GetRandomPercent is a uniform integer 0-99. Reference values travel through
   script doubles as the form ID's bits in the original; here they are the ID as a number.
+- 2026-12-03: Presentation commands become events. PlaySound's second argument above 0 selects the
+  interface-sound flag; ApplyImageSpaceModifier's strength defaults to 1; RemoveImageSpaceModifier ignores
+  its strength argument. The all-stages run leaves 22 messages among 41 events.
