@@ -24,7 +24,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
-- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH` done): `NPC_`,
+- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH`, `NPC_`, `CLAS`, `FACT`, `RACE` done):
       `CREA`, `RACE`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`, `FACT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
@@ -262,3 +262,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: AMMO (DATA 13; DAT2 20, or 12 in 11 records: read what is there), ARMO (BMDT 8, DATA 12, DNAM 12
   or 4 in 21 older records), ALCH (DATA 4, ENIT 20, EFID/EFIT 20 pairs). 145 ammo, 485 armour, 251
   consumables in the large masters; Stimpak value 75, Leather Armor DT 6 / 15 lb.
+- 2026-12-03: NPC_ (ACBS 24, DATA 11, DNAM 28, AIDT 20, SNAM/CNTO 8), CLAS (DATA 28, ATTR 7), FACT (DATA 4 or
+  1, XNAM 12, RNAM + MNAM/FNAM rank titles), RACE (DATA 36, unused skill boost slots are -1). 4222 NPCs, 101
+  classes, 772 factions, 31 races in the large masters. Doc Mitchell: level 1, 50 HP, SPECIAL 4/6/4/6/7/5/4,
+  karma 500. Quirk: ~8% of untemplated NPCs carry a stray Charisma byte (43, 169, ...); kept as read.

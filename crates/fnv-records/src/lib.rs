@@ -10,11 +10,13 @@
 use fnv_esm::load_order::LoadedPlugin;
 use fnv_esm::{Error, FormId, GlobalFormId, Record, RecordType, Result, SubReader, Subrecord};
 
+pub mod actors;
 pub mod items;
 pub mod land;
 pub mod settings;
 pub mod weapon;
 pub mod weather;
+pub use actors::{AiData, Class, Faction, FactionRelation, Npc, Race, Rank, Special};
 pub use items::{Ammo, Armor, Effect, Ingestible};
 pub use land::{Land, LandLayer, LAND_GRID};
 pub use settings::{GameSetting, Global, GlobalKind, SettingValue};

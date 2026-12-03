@@ -360,3 +360,104 @@ fn every_item_parses() {
     assert_eq!(stim.value, 75);
     assert!(leather.damage_threshold > 0.0);
 }
+
+/// Every character, class, faction and race in the large masters parses.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn every_actor_record_parses() {
+    use fnv_records::{Class, Faction, Npc, Race};
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    for name in [
+        "FalloutNV.esm",
+        "DeadMoney.esm",
+        "HonestHearts.esm",
+        "OldWorldBlues.esm",
+        "LonesomeRoad.esm",
+        "GunRunnersArsenal.esm",
+    ] {
+        if let Ok(Ok(p)) = Plugin::open(dir.join(name)) {
+            lo.add(name, p).unwrap();
+        }
+    }
+    let (mut npcs, mut classes, mut factions, mut races) = (Vec::new(), 0, Vec::new(), Vec::new());
+    for p in lo.plugins() {
+        p.plugin
+            .for_each_record(|_, r| {
+                match r.record_type() {
+                    RecordType::Npc => npcs.push(Npc::parse(r, p)?),
+                    RecordType::Clas => {
+                        Class::parse(r, p)?;
+                        classes += 1;
+                    }
+                    RecordType::Fact => factions.push(Faction::parse(r, p)?),
+                    RecordType::Race => races.push(Race::parse(r, p)?),
+                    _ => {}
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    eprintln!(
+        "{} NPCs, {classes} classes, {} factions, {} races",
+        npcs.len(),
+        factions.len(),
+        races.len()
+    );
+    let named = |id: &str| {
+        npcs.iter()
+            .rev()
+            .find(|n| n.editor_id.as_deref() == Some(id))
+    };
+    if let Some(doc) = named("DocMitchell") {
+        eprintln!(
+            "Doc Mitchell: {:?} level {} health {} SPECIAL {:?} karma {}",
+            doc.name, doc.level, doc.base_health, doc.special, doc.karma
+        );
+    }
+    let ncr = factions
+        .iter()
+        .find(|f| f.editor_id.as_deref() == Some("NCRFactionNV"))
+        .unwrap();
+    eprintln!(
+        "NCR: {} ranks, {} relations, first {:?}",
+        ncr.ranks.len(),
+        ncr.relations.len(),
+        ncr.ranks.first()
+    );
+    assert!(npcs.len() > 3000 && factions.len() > 500 && races.len() > 20);
+    // Without a template supplying them, S.P.E.C.I.A.L. values are 1..=10,
+    // except Charisma, which holds stray values in about 8% of records
+    // (e.g. VESMojaveDwellerFMb has 43): an authoring quirk kept as read.
+    let plain: Vec<_> = npcs
+        .iter()
+        .filter(|n| n.template.is_none() && n.special != [0; 7])
+        .collect();
+    for n in &plain {
+        let mut others = n.special;
+        others[3] = 5;
+        assert!(
+            others.iter().all(|v| (1..=10).contains(v)),
+            "{:?} {:?}",
+            n.editor_id,
+            n.special
+        );
+    }
+    // Unused boost slots are -1 (dropped), so every kept boost is a skill.
+    for r in &races {
+        assert!(
+            r.skill_boosts
+                .iter()
+                .all(|&(av, _)| (32..=45).contains(&av)),
+            "{:?} {:?}",
+            r.editor_id,
+            r.skill_boosts
+        );
+    }
+    assert!(races
+        .iter()
+        .any(|r| r.editor_id.as_deref() == Some("Caucasian") && r.height[0] > 0.9));
+}

@@ -266,6 +266,15 @@ fn fuzz_parsers_never_panic() {
     items.extend(sub(b"ENIT", &[5; 20]));
     items.extend(sub(b"EFID", &[6; 4]));
     items.extend(sub(b"EFIT", &[7; 20]));
+    let mut actor = sub(b"ACBS", &[1; 24]);
+    actor.extend(sub(b"DATA", &[2; 11]));
+    actor.extend(sub(b"DNAM", &[3; 28]));
+    actor.extend(sub(b"AIDT", &[4; 20]));
+    actor.extend(sub(b"SNAM", &[5; 8]));
+    actor.extend(sub(b"CNTO", &[6; 8]));
+    actor.extend(sub(b"XNAM", &[7; 12]));
+    actor.extend(sub(b"RNAM", &[8; 4]));
+    actor.extend(sub(b"MNAM", b"Title\0"));
     let mut wrld = sub(b"EDID", b"World\0");
     wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
@@ -284,6 +293,10 @@ fn fuzz_parsers_never_panic() {
         (b"AMMO", items.clone()),
         (b"ARMO", items.clone()),
         (b"ALCH", items),
+        (b"NPC_", actor.clone()),
+        (b"FACT", actor.clone()),
+        (b"CLAS", actor.clone()),
+        (b"RACE", actor),
     ];
     let bodies: Vec<Vec<u8>> = bases.iter().map(|(_, b)| b.clone()).collect();
     let mut n = 0usize;
@@ -309,6 +322,10 @@ fn fuzz_parsers_never_panic() {
             let _ = Ammo::parse(r, p);
             let _ = Armor::parse(r, p);
             let _ = Ingestible::parse(r, p);
+            let _ = Npc::parse(r, p);
+            let _ = Class::parse(r, p);
+            let _ = Faction::parse(r, p);
+            let _ = Race::parse(r, p);
             Ok(())
         });
     });
@@ -545,4 +562,122 @@ fn ammo_armour_and_consumables() {
     let lo = load(&[record(b"ALCH", 0, 0x0100_0804, &orphan)]);
     let (p, r) = first(&lo);
     assert!(Ingestible::parse(&r, p).is_err());
+}
+
+#[test]
+fn npcs_classes_factions_and_races() {
+    let mut acbs = 0x80u32.to_le_bytes().to_vec(); // levels with the player
+    acbs.extend_from_slice(&50u16.to_le_bytes());
+    acbs.extend_from_slice(&100u16.to_le_bytes());
+    acbs.extend_from_slice(&1500i16.to_le_bytes());
+    acbs.extend_from_slice(&1u16.to_le_bytes());
+    acbs.extend_from_slice(&30u16.to_le_bytes());
+    acbs.extend_from_slice(&100u16.to_le_bytes());
+    acbs.extend_from_slice(&(-250.0f32).to_le_bytes());
+    acbs.extend_from_slice(&35i16.to_le_bytes());
+    acbs.extend_from_slice(&0u16.to_le_bytes());
+    let mut data = 120i32.to_le_bytes().to_vec();
+    data.extend_from_slice(&[5, 6, 7, 3, 4, 8, 2]);
+    let mut aidt = vec![1, 2, 50, 50, 0, 0, 0, 0];
+    aidt.extend_from_slice(&0x400u32.to_le_bytes());
+    aidt.extend_from_slice(&[41u8, 50, 1, 1]);
+    aidt.extend_from_slice(&500i32.to_le_bytes());
+    let mut npc = sub(b"EDID", b"Raider\0");
+    npc.extend(sub(b"ACBS", &acbs));
+    npc.extend(sub(b"DATA", &data));
+    npc.extend(sub(b"DNAM", &(0..28).collect::<Vec<u8>>()));
+    npc.extend(sub(b"AIDT", &aidt));
+    npc.extend(sub(b"SNAM", &[0x11, 0, 0, 0, 2, 0, 0, 0]));
+    npc.extend(sub(b"CNTO", &[0x22, 0, 0, 0, 3, 0, 0, 0]));
+    npc.extend(sub(b"PKID", &0x33u32.to_le_bytes()));
+    npc.extend(sub(b"RNAM", &0x44u32.to_le_bytes()));
+    let mut clas = vec![];
+    for av in [41i32, 38, -1, 44] {
+        clas.extend_from_slice(&av.to_le_bytes());
+    }
+    clas.extend_from_slice(&[0; 8]);
+    clas.extend_from_slice(&[(-1i8) as u8, 0, 0, 0]);
+    let mut class = sub(b"DATA", &clas);
+    class.extend(sub(b"ATTR", &[1, 2, 3, 4, 5, 6, 7]));
+    let mut fact = sub(b"DATA", &[1]);
+    fact.extend(sub(
+        b"XNAM",
+        &[0x55, 0, 0, 0, 0xF6, 0xFF, 0xFF, 0xFF, 1, 0, 0, 0],
+    ));
+    fact.extend(sub(b"RNAM", &0i32.to_le_bytes()));
+    fact.extend(sub(b"MNAM", b"Recruit\0"));
+    fact.extend(sub(b"RNAM", &1i32.to_le_bytes()));
+    fact.extend(sub(b"FNAM", b"Sergeant\0"));
+    let mut race_data = vec![41u8, 5];
+    for _ in 0..6 {
+        race_data.extend_from_slice(&[(-1i8) as u8, 0]);
+    }
+    race_data.extend_from_slice(&[0, 0]);
+    for v in [1.0f32, 0.95, 1.0, 0.9] {
+        race_data.extend_from_slice(&v.to_le_bytes());
+    }
+    race_data.extend_from_slice(&1u32.to_le_bytes());
+    let race = sub(b"DATA", &race_data);
+    let lo = load(&[
+        record(b"NPC_", 0, 0x0100_0800, &npc),
+        record(b"CLAS", 0, 0x0100_0801, &class),
+        record(b"FACT", 0, 0x0100_0802, &fact),
+        record(b"RACE", 0, 0x0100_0803, &race),
+    ]);
+    let p = lo.plugin(1).unwrap();
+    let mut recs = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            recs.push(r.offset);
+            Ok(())
+        })
+        .unwrap();
+    let rec = |i: usize| p.plugin.record_at(recs[i]).unwrap();
+    let n = Npc::parse(&rec(0), p).unwrap();
+    assert!(n.levels_with_player());
+    assert_eq!(
+        (n.level, n.calc_level, n.karma, n.disposition_base),
+        (1500, (1, 30), -250.0, 35)
+    );
+    assert_eq!((n.base_health, n.special), (120, [5, 6, 7, 3, 4, 8, 2]));
+    assert_eq!((n.skill_values[0], n.skill_offsets[13]), (0, 27));
+    assert_eq!(
+        (
+            n.ai.aggression,
+            n.ai.services,
+            n.ai.teaches,
+            n.ai.aggro_radius
+        ),
+        (1, 0x400, Some(41), 500)
+    );
+    assert_eq!(n.factions, vec![(GlobalFormId(0x11), 2)]);
+    assert_eq!(n.inventory, vec![(GlobalFormId(0x22), 3)]);
+    assert_eq!((n.packages.len(), n.race), (1, Some(GlobalFormId(0x44))));
+    let c = Class::parse(&rec(1), p).unwrap();
+    assert_eq!(
+        (c.tag_skills, c.teaches, c.attribute_weights),
+        (vec![41, 38, 44], None, [1, 2, 3, 4, 5, 6, 7])
+    );
+    let f = Faction::parse(&rec(2), p).unwrap();
+    assert_eq!(f.flags, [1, 0]);
+    assert_eq!(f.relations[0].modifier, -10);
+    assert_eq!(f.ranks.len(), 2);
+    assert_eq!(
+        (
+            f.ranks[0].male_title.as_deref(),
+            f.ranks[1].female_title.as_deref()
+        ),
+        (Some("Recruit"), Some("Sergeant"))
+    );
+    let r = Race::parse(&rec(3), p).unwrap();
+    assert_eq!(
+        (r.skill_boosts, r.height, r.flags),
+        (vec![(41, 5)], [1.0, 0.95], 1)
+    );
+
+    // A rank title before any rank is an error.
+    let orphan = sub(b"MNAM", b"Nobody\0");
+    let lo = load(&[record(b"FACT", 0, 0x0100_0804, &orphan)]);
+    let (p, r) = first(&lo);
+    assert!(Faction::parse(&r, p).is_err());
 }
