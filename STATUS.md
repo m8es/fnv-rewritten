@@ -14,9 +14,12 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       GECK wiki (geckwiki.com, Category:Functions, per-extender subcategories) for cross-checks.
 - [x] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
       a global index; overrides resolve last-loaded-wins).
-- [ ] Parameter decoding: map the game's parameter type numbers to a `ParamType` enum and decode
+- [x] Parameter decoding: map the game's parameter type numbers to a `ParamType` enum and decode
       command arguments in bytecode (literals, locals, globals, refs, quest vars), so the disassembler
       prints full calls like `Disable` / `SetStage VMS01 10`.
+- [ ] Expression decoding for `set`/`if`/`elseif`/`while` payloads (infix token stream with operators
+      0x00–0x0F, reusing the value tokens), then a full source-like disassembler with names for refs
+      (EditorIDs via the load order) and locals; compare against SCTX for every vanilla script.
 - [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
       `ARMO`, `MISC`, `ALCH`, `NPC_`, `CREA`, `RACE`, `CELL`, `REFR`, `ACHR`, `WRLD`, `LAND`, `STAT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
@@ -73,3 +76,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   tables from the owner's FalloutNV.exe at runtime (PE parse, 1.4.0.525 timestamp check, opcode-per-
   slot validation). Steam wrapper only encrypts .text. 375 commands take params, 250 work as
   conditions. `esmdump --scripts` names commands when FNV_EXE is set. Nothing from the exe committed.
+- 2026-12-03: Argument decoder (`fnv_script::decode_call`) + param-kind table (70 kinds) read from the exe.
+  All 51,586 command calls in the 6 masters decode exactly. ShowMessage/ShowWarning use custom
+  parsers (0x5B3C70/0x5B3CA0) that append `u16` count + format-variable tokens (+ `i32` duration for
+  ShowMessage) after the declared args.

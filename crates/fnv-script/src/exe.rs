@@ -22,6 +22,9 @@ const CONSOLE_COUNT: usize = 206;
 const SCRIPT_VA: u32 = 0x0119_0910;
 const SCRIPT_COUNT: usize = 0x27C; // 0x1000..=0x127B
 
+const PARAM_KINDS_VA: u32 = 0x0118_CDD0;
+const PARAM_KIND_COUNT: usize = 70;
+
 const ENTRY_SIZE: u32 = 40;
 const PARAM_SIZE: u32 = 12;
 
@@ -80,11 +83,25 @@ pub struct RawCommand {
     pub params: Vec<RawParam>,
     /// The game has a condition-function implementation (usable in CTDA).
     pub has_condition_eval: bool,
+    /// Address of the command's compile-time parser in the original game.
+    /// Commands with custom parsers append extra data to their arguments.
+    pub parse_fn: u32,
     pub flags: u32,
+}
+
+/// How the game encodes one parameter type, from its parameter-kind table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ParamKind {
+    /// Takes a numeric value token (literal, variable, global or call).
+    pub numeric: bool,
+    /// Takes a form: `'r'` and a reference-list index.
+    pub is_reference: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ExeTables {
+    /// Indexed by parameter type number.
+    pub param_kinds: Vec<ParamKind>,
     /// Indexed by block-type number (the `u16` after a `begin` opcode).
     pub blocks: Vec<RawCommand>,
     /// Opcodes 0x0100..0x01CE.
@@ -189,6 +206,7 @@ impl<'a> Image<'a> {
         let needs_ref = self.u16(va + 16)? != 0;
         let count = self.u16(va + 18)? as u32;
         let params_va = self.u32(va + 20)?;
+        let parse_fn = self.u32(va + 28)?;
         let has_condition_eval = self.u32(va + 32)? != 0;
         let flags = self.u32(va + 36)?;
         let mut params = Vec::with_capacity(count as usize);
@@ -209,6 +227,7 @@ impl<'a> Image<'a> {
             needs_ref,
             params,
             has_condition_eval,
+            parse_fn,
             flags,
         })
     }
@@ -250,7 +269,26 @@ impl ExeTables {
     }
 
     fn read(img: &Image<'_>) -> Result<Self, ExeError> {
+        let param_kinds = (0..PARAM_KIND_COUNT as u32)
+            .map(|i| {
+                let va = PARAM_KINDS_VA + 8 * i;
+                let id = img.u32(va)?;
+                if id != i {
+                    return Err(ExeError::TableMismatch {
+                        table: "param kind",
+                        index: i as usize,
+                        opcode: id,
+                    });
+                }
+                let flags = img.u16(va + 4)?;
+                Ok(ParamKind {
+                    numeric: flags & 0xFF != 0,
+                    is_reference: flags >> 8 != 0,
+                })
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Self {
+            param_kinds,
             blocks: img.table(BLOCKS_VA, BLOCK_COUNT, None, "block")?,
             console: img.table(CONSOLE_VA, CONSOLE_COUNT, Some(0x100), "console")?,
             script: img.table(SCRIPT_VA, SCRIPT_COUNT, Some(0x1000), "script")?,
@@ -264,6 +302,10 @@ impl ExeTables {
             0x1000..=0x127B => self.script.get((opcode - 0x1000) as usize),
             _ => None,
         }
+    }
+
+    pub fn param_kind(&self, type_id: u32) -> Option<ParamKind> {
+        self.param_kinds.get(type_id as usize).copied()
     }
 
     pub fn block(&self, id: u16) -> Option<&RawCommand> {
@@ -315,6 +357,12 @@ mod tests {
         put(&mut d, params_va + 4, 4);
         put(&mut d, params_va + 8, 1);
 
+        for i in 0..PARAM_KIND_COUNT as u32 {
+            let va = PARAM_KINDS_VA + 8 * i;
+            put(&mut d, va, i);
+            d[off(va + 4)] = matches!(i, 1 | 2 | 23) as u8;
+            d[off(va + 5)] = matches!(i, 4 | 3) as u8;
+        }
         for (va, count, first) in [
             (BLOCKS_VA, BLOCK_COUNT, 0u32),
             (CONSOLE_VA, CONSOLE_COUNT, 0x100),
@@ -361,6 +409,21 @@ mod tests {
         assert_eq!(t.command(0x105).unwrap().name, "Cmd105");
         assert!(t.command(0x127C).is_none());
         assert_eq!(t.block(37).unwrap().name, "Cmd25");
+        assert_eq!(t.param_kinds.len(), 70);
+        assert_eq!(
+            t.param_kind(1),
+            Some(ParamKind {
+                numeric: true,
+                is_reference: false
+            })
+        );
+        assert_eq!(
+            t.param_kind(4),
+            Some(ParamKind {
+                numeric: false,
+                is_reference: true
+            })
+        );
     }
 
     #[test]
