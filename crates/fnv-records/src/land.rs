@@ -71,7 +71,7 @@ fn triplets(data: &[u8], what: &'static str) -> Result<Vec<[u8; 3]>> {
     if data.len() != VERTS * 3 {
         return Err(Error::BadSize { offset: 0, what });
     }
-    Ok(data.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    Ok(data.as_chunks::<3>().0.to_vec())
 }
 
 impl Land {

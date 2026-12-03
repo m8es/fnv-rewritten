@@ -51,7 +51,9 @@ The owner wants this extremely organised, efficient, stable, optimised and bug-f
 - **Performance.** Hot paths get a benchmark before optimisation and a regression gate after.
   Prefer flat arrays, no per-frame allocation, positioned reads, and work on worker threads.
 - **CI is the gate.** fmt, clippy `-D warnings`, tests and a release build on Linux and Windows must
-  all pass before moving on.
+  all pass before moving on. Check the run after every push (`gh run list`), not just local results.
+- **Pinned toolchain.** `rust-toolchain.toml` fixes the compiler; upgrade it deliberately in its own
+  commit. In cloud sessions (no access to rust-lang.org) prefix cargo with `RUSTUP_TOOLCHAIN=stable`.
 
 ## Hard rules
 

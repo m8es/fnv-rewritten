@@ -1,0 +1,5 @@
+# One compiler for everyone (CI, cloud sessions, the owner's PC), so builds
+# and lints are reproducible. Upgrade deliberately, in its own commit.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]

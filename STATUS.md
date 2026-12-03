@@ -141,3 +141,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   the queue. 7 tests incl. a 4×2000-job stress test; 30/30 repeated runs clean.
 - 2026-12-03: `fnv-profile`: fixed-size per-scope rings (no per-frame allocation after first use),
   percentile summaries and a regression gate function for benchmarks.
+- 2026-12-03: CI broke from the hardening commit on: GitHub's newer stable clippy added
+  `chunks_exact_to_as_chunks`. Fixed the code and pinned the toolchain (`rust-toolchain.toml`,
+  1.97.0) so CI, cloud sessions and the owner's PC use the same compiler and lints. Cloud sessions
+  can't reach rust-lang.org, so run cargo with `RUSTUP_TOOLCHAIN=stable` there (same 1.97.0).
