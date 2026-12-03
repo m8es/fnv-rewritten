@@ -251,6 +251,10 @@ fn fuzz_parsers_never_panic() {
     let mut txst = sub(b"TX00", b"landscape\\dirt.dds\0");
     txst.extend(sub(b"TX01", b"landscape\\dirt_n.dds\0"));
     txst.extend(sub(b"DNAM", &[1, 0]));
+    let mut gmst = sub(b"EDID", b"fValue\0");
+    gmst.extend(sub(b"DATA", &1.0f32.to_le_bytes()));
+    let mut glob = sub(b"FNAM", b"s");
+    glob.extend(sub(b"FLTV", &3.0f32.to_le_bytes()));
     let mut wrld = sub(b"EDID", b"World\0");
     wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
@@ -263,6 +267,8 @@ fn fuzz_parsers_never_panic() {
         (b"LTEX", ltex),
         (b"TXST", txst),
         (b"WRLD", wrld),
+        (b"GMST", gmst),
+        (b"GLOB", glob),
     ];
     let bodies: Vec<Vec<u8>> = bases.iter().map(|(_, b)| b.clone()).collect();
     let mut n = 0usize;
@@ -282,7 +288,64 @@ fn fuzz_parsers_never_panic() {
             let _ = TextureSet::parse(r, p);
             let _ = Weather::parse(r, p);
             let _ = Climate::parse(r, p);
+            let _ = GameSetting::parse(r, p);
+            let _ = Global::parse(r, p);
             Ok(())
         });
     });
+}
+
+#[test]
+fn game_settings_take_their_type_from_the_editor_id() {
+    let gmst = |id: &[u8], data: &[u8]| {
+        let mut b = sub(b"EDID", id);
+        b.extend(sub(b"DATA", data));
+        record(b"GMST", 0, 0x0100_0800, &b)
+    };
+    let parse = |r: Vec<u8>| {
+        let lo = load(&[r]);
+        let (p, r) = first(&lo);
+        GameSetting::parse(&r, p)
+    };
+    let f = parse(gmst(b"fJumpHeightMin\0", &64.0f32.to_le_bytes())).unwrap();
+    assert_eq!(
+        (f.editor_id.as_str(), f.value.clone()),
+        ("fJumpHeightMin", SettingValue::Float(64.0))
+    );
+    assert_eq!(f.as_f32(), Some(64.0));
+    assert_eq!(
+        parse(gmst(b"iLevel\0", &(-3i32).to_le_bytes()))
+            .unwrap()
+            .value,
+        SettingValue::Int(-3)
+    );
+    assert_eq!(
+        parse(gmst(b"bFlag\0", &[1, 0, 0, 0])).unwrap().value,
+        SettingValue::Bool(true)
+    );
+    assert_eq!(
+        parse(gmst(b"sName\0", b"Courier\0")).unwrap().value,
+        SettingValue::String("Courier".into())
+    );
+    assert!(parse(gmst(b"fShort\0", &[0, 0])).is_err(), "wrong size");
+    assert!(
+        parse(gmst(b"xOdd\0", &[0; 4])).is_err(),
+        "unknown type letter"
+    );
+}
+
+#[test]
+fn globals_store_floats_with_a_declared_type() {
+    let mut b = sub(b"EDID", b"GameHour\0");
+    b.extend(sub(b"FNAM", b"f"));
+    b.extend(sub(b"FLTV", &8.5f32.to_le_bytes()));
+    let lo = load(&[record(b"GLOB", 0, 0x0100_0800, &b)]);
+    let (p, r) = first(&lo);
+    let g = Global::parse(&r, p).unwrap();
+    assert_eq!((g.kind, g.value), (GlobalKind::Float, 8.5));
+    let mut bad = sub(b"FNAM", b"q");
+    bad.extend(sub(b"FLTV", &[0; 4]));
+    let lo = load(&[record(b"GLOB", 0, 0x0100_0801, &bad)]);
+    let (p, r) = first(&lo);
+    assert!(Global::parse(&r, p).is_err());
 }

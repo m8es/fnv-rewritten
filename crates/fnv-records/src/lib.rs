@@ -11,8 +11,10 @@ use fnv_esm::load_order::LoadedPlugin;
 use fnv_esm::{Error, FormId, GlobalFormId, Record, RecordType, Result, SubReader, Subrecord};
 
 pub mod land;
+pub mod settings;
 pub mod weather;
 pub use land::{Land, LandLayer, LAND_GRID};
+pub use settings::{GameSetting, Global, GlobalKind, SettingValue};
 pub use weather::{Climate, ClimateWeather, SkyColor, TimeOfDay, Weather};
 
 fn sized<'a>(s: &'a Subrecord<'_>, what: &'static str, len: usize) -> Result<SubReader<'a>> {

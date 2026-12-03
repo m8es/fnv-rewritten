@@ -162,3 +162,60 @@ fn weather_and_climate_tables_are_ordered_as_expected() {
         "nearly every weather names cloud textures"
     );
 }
+
+/// Every game setting and global in the official masters parses, with the
+/// types the game expects, and a few well-known ones have their values.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn every_game_setting_and_global_parses() {
+    use fnv_records::{GameSetting, Global, SettingValue};
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    lo.add(
+        "FalloutNV.esm",
+        Plugin::open(dir.join("FalloutNV.esm")).unwrap().unwrap(),
+    )
+    .unwrap();
+    let p = lo.plugin(0).unwrap();
+    let (mut settings, mut letters, mut globals) =
+        (0, std::collections::BTreeMap::new(), Vec::new());
+    p.plugin
+        .for_each_record(|_, r| {
+            match r.record_type() {
+                RecordType::Gmst => {
+                    let g = GameSetting::parse(r, p)?;
+                    settings += 1;
+                    *letters
+                        .entry(g.editor_id.chars().next().unwrap())
+                        .or_insert(0) += 1;
+                    assert_eq!(
+                        g.editor_id.starts_with('s'),
+                        matches!(g.value, SettingValue::String(_))
+                    );
+                }
+                RecordType::Glob => globals.push(Global::parse(r, p)?),
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+    eprintln!(
+        "{settings} game settings by type letter {letters:?}, {} globals",
+        globals.len()
+    );
+    // The ESM overrides 648 of the settings; the rest live in the executable.
+    assert!(settings >= 600 && globals.len() >= 200);
+    let hour = globals
+        .iter()
+        .find(|g| g.editor_id.as_deref() == Some("GameHour"))
+        .unwrap();
+    assert!((0.0..24.0).contains(&hour.value));
+    let scale = globals
+        .iter()
+        .find(|g| g.editor_id.as_deref() == Some("TimeScale"))
+        .unwrap();
+    assert_eq!(scale.value, 30.0, "the game runs 30x real time");
+}

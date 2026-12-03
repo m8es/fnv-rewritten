@@ -24,7 +24,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
-- [ ] `fnv-records` (gameplay set): `GMST`, `GLOB`, `WEAP` (DNAM/CRDT), `AMMO`, `ARMO`, `ALCH`, `NPC_`,
+- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB` done): `WEAP` (DNAM/CRDT), `AMMO`, `ARMO`, `ALCH`, `NPC_`,
       `CREA`, `RACE`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`, `FACT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
@@ -252,3 +252,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   normal-map alpha masks a Blinn-Phong highlight (material specular colour, glossiness exponent) for shader
   flag bit 0. Textures cache per (path, colour space).
 - 2026-12-03: Milestones 2 and 3 sent to the owner for testing with the CI Windows artifact.
+- 2026-12-03: fnv-records: GMST (type from the EditorID's first letter; DATA zstring or 4 bytes) and GLOB
+  (FNAM s/l/f, FLTV always a float). FalloutNV.esm overrides 648 settings (458 f, 60 i, 130 s; no b/u),
+  218 globals, TimeScale 30. Records crate gained its fuzz test.
