@@ -1101,7 +1101,7 @@ impl App {
         let target = Target {
             color: &view,
             depth: &l.depth,
-            aspect: l.config.width as f32 / l.config.height as f32,
+            size: (l.config.width, l.config.height),
             clear: {
                 let b = self.light.background;
                 wgpu::Color {

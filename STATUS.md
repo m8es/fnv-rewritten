@@ -79,6 +79,14 @@ to reach them.
       frames; reuse per-frame lists in the streamer; blended objects sorted back to front across cells
       (the 90 pixels in which the streamed Goodsprings picture differs from the single-model one are
       Joshua tree leaves whose order between cells changed; neither order is sorted).
+- [x] HDR scene target: the scene is drawn in a 16-bit float target and a resolve pass
+      (`fnv_render::resolve`) writes it to the picture; `Target` carries its size. Goodsprings picture:
+      colours within 3/255 of before (rounding between blended layers), alpha now always opaque; frame
+      time unchanged on lavapipe (442 ms vs 439 ms at 1280x720).
+- [ ] Render groundwork for DLSS and effects, next: the game's image-space settings (`IMGS`/`IMAD`: HDR
+      adaptation, bloom, tint) in the resolve pass; previous-frame view-projection and jitter in the
+      frame uniforms; motion-vector and normal targets written by the scene pass; depth kept for later
+      passes.
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
       on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding. (Terrain
       batches are no longer a CPU cost on this path: a batch is a 20-byte command. A splat shader would
@@ -707,3 +715,5 @@ to reach them.
 - 2026-12-03: Lighting templates. `LGTM` `DATA` is 40 bytes like `XCLL`; `LNAM` bits pick per part
   (ambient 1, directional 2, fog colour 4, fog near 8, fog far 0x10, light rotation 0x20, clip distance
   0x80, fog power 0x100; 0x40 taken as the directional fade by its place in the list, not yet seen read).
+- 2026-12-03: Scene drawn in HDR and resolved. Reference picture for later comparisons is now made with
+  the resolve pass (old pictures differ by up to 3/255 and in alpha).

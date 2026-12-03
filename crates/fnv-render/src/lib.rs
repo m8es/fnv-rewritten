@@ -12,6 +12,7 @@ pub mod mesh;
 pub mod png;
 mod pool;
 pub mod renderer;
+pub mod resolve;
 pub mod texture;
 
 pub use camera::{Camera, FlyCamera, OrbitCamera};

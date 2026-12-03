@@ -6,6 +6,7 @@ use crate::driven::{self, DrivenBatch, DrivenModel, DrivenPath, Run};
 use crate::gpu::Gpu;
 use crate::mesh;
 use crate::pool::{self, Pins, Pooled, TextureIndex, TexturePool};
+use crate::resolve::{Resolve, SceneTarget, SCENE_FORMAT};
 use crate::texture::{self, GpuTexture};
 use fnv_nif::Batch;
 use fnv_nif::BlendFactor;
@@ -74,10 +75,12 @@ impl Default for Lighting {
 
 /// Where and how a frame is drawn.
 pub struct Target<'a> {
+    /// Where the finished picture goes.
     pub color: &'a wgpu::TextureView,
+    /// A depth target of the same size ([`Renderer::depth_target`]).
     pub depth: &'a wgpu::TextureView,
-    /// Width ÷ height of the target.
-    pub aspect: f32,
+    /// Width and height in pixels.
+    pub size: (u32, u32),
     pub clear: wgpu::Color,
 }
 
@@ -275,7 +278,10 @@ pub struct Renderer {
     blend_pipelines: RefCell<HashMap<(BlendFactor, BlendFactor), Rc<wgpu::RenderPipeline>>>,
     mesh_shader: wgpu::ShaderModule,
     mesh_layout: wgpu::PipelineLayout,
-    color_format: wgpu::TextureFormat,
+    /// The pass that writes the finished scene to the picture.
+    resolve: Resolve,
+    /// The target the scene is drawn in, remade when the size changes.
+    scene_target: RefCell<Option<SceneTarget>>,
     sky: wgpu::RenderPipeline,
     frame_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -592,7 +598,7 @@ impl Renderer {
                     module: &sky_shader,
                     entry_point: Some(entry),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: color_format,
+                        format: SCENE_FORMAT,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -619,7 +625,7 @@ impl Renderer {
             device,
             &layout,
             &shader,
-            color_format,
+            SCENE_FORMAT,
             None,
             wgpu::CompareFunction::LessEqual,
             mesh::instance_layout(),
@@ -629,7 +635,7 @@ impl Renderer {
             device,
             &layout,
             &shader,
-            color_format,
+            SCENE_FORMAT,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             wgpu::CompareFunction::Always,
             mesh::instance_layout(),
@@ -667,7 +673,7 @@ impl Renderer {
                     device,
                     &layout,
                     &shader,
-                    color_format,
+                    SCENE_FORMAT,
                     None,
                     wgpu::CompareFunction::LessEqual,
                     mesh::driven_instance_layout(),
@@ -717,6 +723,7 @@ impl Renderer {
                 resource: frame_buffer.as_entire_binding(),
             }],
         });
+        let resolve = Resolve::new(device, color_format);
         Self {
             gpu,
             opaque,
@@ -731,7 +738,8 @@ impl Renderer {
             blend_pipelines: Default::default(),
             mesh_shader: shader,
             mesh_layout: layout,
-            color_format,
+            resolve,
+            scene_target: RefCell::new(None),
             sky,
             frame_layout,
             material_layout,
@@ -755,7 +763,7 @@ impl Renderer {
                     &self.gpu.device,
                     &self.mesh_layout,
                     &self.mesh_shader,
-                    self.color_format,
+                    SCENE_FORMAT,
                     Some(blend_state(src, dst)),
                     wgpu::CompareFunction::LessEqual,
                     mesh::instance_layout(),
@@ -1105,7 +1113,7 @@ impl Renderer {
                     &self.gpu.device,
                     &path.layout,
                     &path.shader,
-                    self.color_format,
+                    SCENE_FORMAT,
                     Some(blend_state(src, dst)),
                     wgpu::CompareFunction::LessEqual,
                     mesh::driven_instance_layout(),
@@ -1366,8 +1374,17 @@ impl Renderer {
         camera: &dyn Camera,
         light: &Lighting,
     ) {
-        let (aspect, clear) = (target.aspect, target.clear);
-        let (target, depth) = (target.color, target.depth);
+        let size = (target.size.0.max(1), target.size.1.max(1));
+        let (aspect, clear) = (size.0 as f32 / size.1 as f32, target.clear);
+        let (output, depth) = (target.color, target.depth);
+        // The scene is drawn in its own target and resolved at the end.
+        let mut scene_target = self.scene_target.borrow_mut();
+        if scene_target.as_ref().is_none_or(|t| t.size != size) {
+            *scene_target = Some(self.resolve.target(&self.gpu.device, size));
+        }
+        let Some(scene) = scene_target.as_ref() else {
+            return;
+        };
         self.write_frame(camera, aspect, light);
         let view_projection = camera.view_projection(aspect);
         for model in models {
@@ -1378,7 +1395,7 @@ impl Renderer {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("model"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
+                view: &scene.view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -1430,6 +1447,8 @@ impl Renderer {
                 self.draw_phase(&mut pass, model, phase);
             }
         }
+        drop(pass);
+        self.resolve.draw(encoder, scene, output);
     }
 
     /// Bring the scene's texture array up to date with the pool, if a
@@ -1585,7 +1604,7 @@ impl Renderer {
         let t = Target {
             color: &target.view,
             depth: &target.depth,
-            aspect: target.width as f32 / target.height as f32,
+            size: (target.width, target.height),
             clear: wgpu::Color {
                 r: b.x as f64,
                 g: b.y as f64,

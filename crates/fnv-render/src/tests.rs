@@ -933,3 +933,41 @@ fn prepared_models_skip_and_pin_textures_already_on_the_gpu() {
     assert_eq!(r.texture_count(), before);
     assert_eq!(reads.get(), 2);
 }
+
+#[test]
+fn the_picture_is_opaque_and_bright_layers_keep_their_light() {
+    let Some(r) = renderer() else { return };
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+    let light = Lighting {
+        background: glam::Vec3::splat(0.4),
+        ..Lighting::default()
+    };
+    // Two additive white walls at 0.5 over a 0.4 background add up to
+    // 1.4 in the scene target: above white, which an 8-bit target would
+    // have cut to 1.0 after the first two terms. A half-transparent black
+    // wall in front then halves it: 0.7 (sRGB ~218), where cutting first
+    // would have given 0.5 (sRGB ~188).
+    let additive = |x: f32| {
+        let mut b = wall(0.5, 0x100D);
+        for p in &mut b.positions {
+            p[0] = x;
+        }
+        b
+    };
+    let mut shade = wall(0.5, 0x12ED & !(1 << 9));
+    shade.colors = vec![[0.0, 0.0, 0.0, 0.5]; 4];
+    for p in &mut shade.positions {
+        p[0] = 50.0;
+    }
+    let model = r.load_model(&[additive(100.0), additive(90.0), shade], &mut |_| None);
+    let img = r.render_to_rgba(&model, &cam, 16, 16, &light);
+    let centre = &img[(8 * 16 + 8) * 4..][..4];
+    assert!(centre[0].abs_diff(218) <= 3, "{centre:?}");
+    // Whatever was blended, the finished picture has no transparency.
+    assert!(img.chunks_exact(4).all(|p| p[3] == 255));
+}
