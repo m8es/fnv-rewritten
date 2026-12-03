@@ -1,0 +1,9 @@
+[package]
+name = "bsadump"
+description = "List, verify or extract files from FNV BSA archives"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-bsa = { path = "../fnv-bsa" }

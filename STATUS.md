@@ -30,7 +30,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       for behaviour; write original code.
 - [x] `fnv-esm`: `SCPT` + `SCTX`/`SCDA` parsing and a bytecode disassembler that names vanilla and
       NVSE opcodes; run it over every script in FalloutNV.esm + DLC without unknown opcodes.
-- [ ] `fnv-bsa`: BSA v104 reader (folder/file hash tables, compressed files, embedded names flag),
+- [x] `fnv-bsa`: BSA v104 reader (folder/file hash tables, compressed files, embedded names flag),
       with an `esmdump`-style `bsadump` CLI.
 - [ ] `fnv-vfs`: virtual file system: BSAs in load order, loose files override, archive invalidation.
 - [ ] 🏁 **Milestone 1 (data layer)**: `fnvtool` CLI that loads FalloutNV.esm + all DLC + BSAs and
@@ -87,3 +87,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   marker at 0x1280; OWB calls 0x127C/0x127F), not 0x127B as the decomp's enum says. 3 INFO result
   scripts in FalloutNV.esm have a stray extra argument in an `if` (leaves 2 values); the original
   evaluator flags a syntax error, warns and halts that script run, so `Expr::stack_error` marks them.
+- 2026-12-03: `fnv-bsa` + `bsadump`: BSA v104 index, per-file compression toggle (bit 30), embedded
+  names (0x100), positioned reads (no shared cursor; safe across threads; constant memory for 1.6 GB
+  archives). Empty files in compressed archives are a bare zero size with no zlib stream
+  (menus\do_not_delete.txt). Verified Fallout - Misc, Update, GunRunnersArsenal - Main (641 files).
+  Follow-up: benchmark std-only inflate against miniz_oxide for texture streaming.

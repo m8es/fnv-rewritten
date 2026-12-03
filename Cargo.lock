@@ -3,11 +3,25 @@
 version = 4
 
 [[package]]
+name = "bsadump"
+version = "0.1.0"
+dependencies = [
+ "fnv-bsa",
+]
+
+[[package]]
 name = "esmdump"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
  "fnv-script",
+]
+
+[[package]]
+name = "fnv-bsa"
+version = "0.1.0"
+dependencies = [
+ "fnv-esm",
 ]
 
 [[package]]
