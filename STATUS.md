@@ -66,7 +66,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       reference transforms (engine Euler convention), scene assembly with a mesh cache.
 - [x] Terrain: LAND to four quadrant batches (heights, normals or slope fallback, vertex colours, base
       texture via LTEX→TXST).
-- [ ] Terrain texture layers (ATXT/VTXT opacity blending) and UV tiling check on the owner's PC.
+- [x] Terrain texture layers (ATXT/VTXT opacity blending).
+- [ ] Terrain UV tiling check on the owner's PC (needs Fallout - Textures.bsa; too big to stage).
 - [x] `meshview --cell EDID` and `--exterior X Y [--radius R] [--world EDID]`: assembled cells with
       terrain (Goodsprings is `--exterior -18 0`).
 - [x] GPU instancing: each unique mesh uploaded once with a per-instance matrix buffer; textures
@@ -209,3 +210,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   publish (SeqCst counters); 60/60 stress runs clean.
 - 2026-12-03: EditorID index now parallel and deterministic (forms in ID order; on duplicate EditorIDs
   the higher form ID wins). 6 masters: 90,270 IDs, 2.74 s -> 1.61 s on this 2-core VM.
+- 2026-12-03: Terrain texture layers: one alpha-blended batch per ATXT layer over its quadrant, opacity in
+  vertex alpha, ascending layer order, only touched grid squares. FalloutNV.esm: 29,363 LAND, 63,240 layers,
+  5.95M opacity entries, positions 0..288 (17x17), layer indices up to 5, opacities all within 0..1.

@@ -4,10 +4,17 @@
 //! (128 units apart) starting at the cell's south-west corner. The 32×32
 //! quads split into four 16×16 quadrants, each with its own base texture:
 //! 0 south-west, 1 south-east, 2 north-west, 3 north-east.
+//!
+//! Texture layers (`ATXT`/`VTXT`) become extra batches over their quadrant:
+//! the same vertices, the layer's texture, and the layer's per-vertex
+//! opacity in the vertex alpha, alpha-blended in ascending layer order on
+//! top of the base. Only grid squares the layer touches are drawn. Vertex
+//! colours tint every layer alike, so blending the tinted layers equals
+//! tinting the blended textures.
 
 use fnv_esm::GlobalFormId;
-use fnv_nif::Batch;
-use fnv_records::{Land, LAND_GRID};
+use fnv_nif::{Alpha, Batch};
+use fnv_records::{Land, LandLayer, LAND_GRID};
 
 pub const CELL_SIZE: f32 = 4096.0;
 const STEP: f32 = CELL_SIZE / (LAND_GRID as f32 - 1.0);
@@ -50,13 +57,10 @@ pub fn land_batches(
         v.map(|c| c / len)
     };
 
-    let mut out = Vec::with_capacity(4);
-    for q in 0..4usize {
+    let quad_vertex = |q: usize| {
         let (qx, qy) = ((q % 2) * 16, (q / 2) * 16);
-        let mut b = Batch {
-            name: format!("land {cell_x},{cell_y} q{q}"),
-            ..Default::default()
-        };
+        let mut b = Batch::default();
+        let s = UV_REPEATS_PER_QUADRANT / 16.0;
         for y in qy..=qy + 16 {
             for x in qx..=qx + 16 {
                 b.positions.push([
@@ -65,7 +69,6 @@ pub fn land_batches(
                     height(x, y),
                 ]);
                 b.normals.push(normal(x, y));
-                let s = UV_REPEATS_PER_QUADRANT / 16.0;
                 b.uvs.push([(x - qx) as f32 * s, (y - qy) as f32 * s]);
                 let c = land
                     .colors
@@ -81,16 +84,90 @@ pub fn land_batches(
                 ]);
             }
         }
-        for y in 0..16u32 {
-            for x in 0..16u32 {
-                let i = y * 17 + x;
-                b.indices.extend([i, i + 1, i + 18, i, i + 18, i + 17]);
+        b
+    };
+
+    let mut out = Vec::with_capacity(4 + land.layers.len());
+    let mut grids = Vec::with_capacity(4);
+    for q in 0..4usize {
+        let mut b = quad_vertex(q);
+        for y in 0..QUAD as u32 - 1 {
+            for x in 0..QUAD as u32 - 1 {
+                let i = y * QUAD as u32 + x;
+                b.indices.extend(quad(i));
             }
         }
+        b.name = format!("land {cell_x},{cell_y} q{q}");
         b.material.textures[0] = texture(land.base[q]);
-        out.push(b);
+        grids.push(b);
     }
+
+    // Blended layers in ascending layer order (stable for equal indices),
+    // each drawn over its quadrant with per-vertex opacity in alpha.
+    let mut order: Vec<&LandLayer> = land.layers.iter().collect();
+    order.sort_by_key(|l| (l.quadrant, l.layer));
+    let mut layers = Vec::new();
+    for layer in order {
+        let q = layer.quadrant as usize;
+        let Some(grid) = grids.get(q) else { continue };
+        let mut alpha = [0f32; QUAD * QUAD];
+        for &(pos, a) in &layer.opacity {
+            // Mods occasionally write positions past the grid; the game
+            // ignores them, and so does this.
+            if let Some(v) = alpha.get_mut(pos as usize) {
+                *v = a.clamp(0.0, 1.0);
+            }
+        }
+        let mut indices = Vec::new();
+        for y in 0..QUAD - 1 {
+            for x in 0..QUAD - 1 {
+                let i = y * QUAD + x;
+                if [i, i + 1, i + QUAD, i + QUAD + 1]
+                    .iter()
+                    .any(|&v| alpha[v] > 0.0)
+                {
+                    indices.extend(quad(i as u32));
+                }
+            }
+        }
+        if indices.is_empty() {
+            continue;
+        }
+        let mut b = Batch {
+            name: format!("land {cell_x},{cell_y} q{q} layer {}", layer.layer),
+            positions: grid.positions.clone(),
+            normals: grid.normals.clone(),
+            uvs: grid.uvs.clone(),
+            colors: grid
+                .colors
+                .iter()
+                .zip(alpha)
+                .map(|(c, a)| [c[0], c[1], c[2], a])
+                .collect(),
+            indices,
+            ..Default::default()
+        };
+        b.material.textures[0] = texture(layer.texture);
+        b.material.alpha = Some(Alpha {
+            flags: ALPHA_BLEND,
+            threshold: 0,
+        });
+        layers.push(b);
+    }
+    out.extend(grids);
+    out.extend(layers);
     out
+}
+
+/// Vertices per quadrant side.
+const QUAD: usize = 17;
+/// `NiAlphaProperty` flag bit for source-alpha blending.
+const ALPHA_BLEND: u16 = 1;
+
+/// Two triangles for the grid square whose south-west vertex is `i`.
+fn quad(i: u32) -> [u32; 6] {
+    let row = QUAD as u32;
+    [i, i + 1, i + row + 1, i, i + row + 1, i + row]
 }
 
 #[cfg(test)]
@@ -129,6 +206,40 @@ mod tests {
             Some("landscape\\dirt.dds")
         );
         assert_eq!(asked, vec![None, None, None, Some(GlobalFormId(7))]);
+    }
+
+    #[test]
+    fn layers_blend_over_their_quadrant_in_layer_order() {
+        let mut land = flat(0.0);
+        land.colors = Some(vec![[255, 128, 0]; LAND_GRID * LAND_GRID].into_boxed_slice());
+        let layer = |tex: u32, quadrant, layer, opacity: Vec<(u16, f32)>| LandLayer {
+            texture: Some(GlobalFormId(tex)),
+            quadrant,
+            layer,
+            opacity,
+        };
+        land.layers = vec![
+            // Listed out of order; drawn by layer index.
+            layer(2, 1, 1, vec![(0, 0.5)]),
+            layer(1, 1, 0, vec![(18, 1.0), (40_000, 1.0)]),
+            // No opacity anywhere: nothing to draw.
+            layer(3, 2, 0, vec![(5, 0.0)]),
+        ];
+        let b = land_batches(&land, 0, 0, 0.0, &mut |t| t.map(|t| format!("t{}", t.0)));
+        assert_eq!(b.len(), 6);
+        assert!(b[..4].iter().all(|q| q.material.alpha.is_none()));
+        let (l0, l1) = (&b[4], &b[5]);
+        assert_eq!(l0.material.textures[0].as_deref(), Some("t1"));
+        assert_eq!(l1.material.textures[0].as_deref(), Some("t2"));
+        assert!(l0.material.alpha.is_some_and(|a| a.blend()));
+        // Same vertices as the quadrant underneath.
+        assert_eq!(l0.positions, b[1].positions);
+        // Vertex 18 (x 1, y 1) touches four grid squares; vertex 0 one.
+        assert_eq!(l0.indices.len(), 4 * 6);
+        assert_eq!(l1.indices.len(), 6);
+        assert_eq!(l0.colors[18][3], 1.0);
+        assert_eq!(l0.colors[0][3], 0.0);
+        assert_eq!(l1.colors[0], [1.0, 128.0 / 255.0, 0.0, 0.5]);
     }
 
     #[test]
