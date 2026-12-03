@@ -15,6 +15,8 @@
 //! | `GetQuestRunning quest` | 1 while the quest is running |
 //! | `GetQuestCompleted quest` | 1 once the quest is completed |
 //! | `StartQuest quest` / `StopQuest quest` | starts / stops the quest |
+//! | `CompleteQuest quest` | completes the quest |
+//! | `SetQuestDelay quest seconds` | time between runs of the quest script |
 //! | `GetGlobalValue global` | the global's value |
 //! | `SetObjectiveDisplayed quest objective flag` | shows / hides an objective |
 //! | `SetObjectiveCompleted quest objective flag` | completes / resets an objective |
@@ -50,7 +52,7 @@ pub(crate) fn register<'a>(
     conditions: &mut HashMap<u32, ConditionFn>,
     tables: &ExeTables,
 ) {
-    let commands: [Command<'a>; 26] = [
+    let commands: [Command<'a>; 28] = [
         ("Enable", enable, None),
         ("Disable", disable, None),
         ("GetDisabled", get_disabled, None),
@@ -95,6 +97,8 @@ pub(crate) fn register<'a>(
             Some(c_get_quest_completed),
         ),
         ("StartQuest", start_quest, None),
+        ("CompleteQuest", complete_quest, None),
+        ("SetQuestDelay", set_quest_delay, None),
         ("StopQuest", stop_quest, None),
         ("GetGlobalValue", get_global_value, Some(c_get_global_value)),
     ];
@@ -337,4 +341,17 @@ fn get_lock_level(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let id = g.target(call.on);
     let lock = id.and_then(|id| g.reference(id)).and_then(|r| r.lock);
     Some(lock.map_or(0.0, |l| l.level as f64))
+}
+
+fn complete_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    g.complete_quest(quest);
+    Some(0.0)
+}
+
+fn set_quest_delay(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let seconds = g.arg_number(call.script, call.args.get(1))? as f32;
+    g.set_quest_delay(quest, seconds);
+    Some(0.0)
 }

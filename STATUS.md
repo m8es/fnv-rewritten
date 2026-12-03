@@ -32,8 +32,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       CompleteAllObjectives), GetQuestVariable condition, IsWin32/IsXBox/IsPS3.
 - [x] Reference state (`fnv_game::references`): Enable/Disable/GetDisabled with enable parents,
       SetDestroyed/GetDestroyed, Lock/UnLock/GetLocked/GetLockLevel; `XLOC` and the destroyed flag on `Placed`.
+- [x] CompleteQuest, SetQuestDelay; failing a quest (stage entry flag) follows the original's rules.
 - [ ] Commands next, by use in stage results: player state (RewardXP, AddReputation, AddItem/RemoveItem/
-      GetItemCount), CompleteQuest/FailQuest, SetQuestDelay, GetScriptVariable; `fnvtool scripts --missing`
+      GetItemCount), GetScriptVariable; `fnvtool scripts --missing`
       over the load order; quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings
       per docs/fnvse64.md.
 - [ ] Conditions with a subject (run-on reference), so GetDisabled/GetLocked/GetDestroyed/GetLockLevel work
@@ -347,3 +348,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   the level only if non-zero; UnLock needs existing lock data; both fail without a reference; GetLocked is 2
   for a broken lock. FalloutNV.esm: 662 locked references, 161 keyed, 26 leveled. All-stages run: 188
   references touched, unimplemented calls 1,139 -> 762 (81 commands).
+- 2026-12-03: CompleteQuest and SetQuestDelay. There is no FailQuest command in the executable; quests fail
+  only through a log entry's flag. Failing sets both the failed and completed flags and is ignored on a
+  completed quest (so an entry flagged complete+fail completes). All-stages run: 80 commands / 741 calls left.

@@ -24,6 +24,8 @@
 //!   the quest; "displaying" one that is completed but hidden makes it
 //!   plain displayed again, and un-setting completion makes it dormant —
 //!   both as the original behaves.
+//! * Failing a quest also completes it; a completed quest cannot fail. A
+//!   log entry flagged both "complete" and "fail" therefore completes.
 //! * Conditions combine as the editor documents: consecutive conditions
 //!   joined by "or" form a group, and all groups must hold.
 //!
@@ -98,6 +100,9 @@ pub struct QuestState {
     pub failed: bool,
     /// Highest stage set so far (what `GetStage` returns).
     pub stage: u8,
+    /// Seconds between runs of the quest script, once a script has set
+    /// it (`SetQuestDelay`); otherwise the record's.
+    pub delay: Option<f32>,
     /// Per stage of `def.stages`: done, and which entries were logged.
     progress: Vec<(bool, Vec<bool>)>,
     /// State of each objective of `def.objectives`.
@@ -148,6 +153,15 @@ impl QuestState {
         self.running |= new == ObjectiveState::Displayed;
         self.objectives[i] = new;
         true
+    }
+
+    /// Fail the quest: a failed quest also counts as completed, and a
+    /// quest already completed cannot fail.
+    fn fail(&mut self) {
+        if !self.completed {
+            self.failed = true;
+            self.completed = true;
+        }
     }
 
     fn repeats(&self) -> bool {
@@ -234,6 +248,7 @@ impl<'a> Game<'a> {
                             completed: false,
                             failed: false,
                             stage: 0,
+                            delay: def.delay,
                             progress: def
                                 .stages
                                 .iter()
@@ -327,6 +342,22 @@ impl<'a> Game<'a> {
             .is_some()
     }
 
+    /// `CompleteQuest`: false if there is no such quest.
+    pub fn complete_quest(&mut self, id: GlobalFormId) -> bool {
+        self.quests
+            .get_mut(&id)
+            .map(|q| q.completed = true)
+            .is_some()
+    }
+
+    /// `SetQuestDelay`: false if there is no such quest.
+    pub fn set_quest_delay(&mut self, id: GlobalFormId, seconds: f32) -> bool {
+        self.quests
+            .get_mut(&id)
+            .map(|q| q.delay = Some(seconds))
+            .is_some()
+    }
+
     /// `SetObjectiveDisplayed`: false if the quest or objective does not
     /// exist.
     pub fn set_objective_displayed(&mut self, id: GlobalFormId, index: i32, on: bool) -> bool {
@@ -389,8 +420,12 @@ impl<'a> Game<'a> {
             }
             if let Some(q) = self.quests.get_mut(&id) {
                 q.progress[si].1[ei] = true;
-                q.completed |= flags & ENTRY_COMPLETES != 0;
-                q.failed |= flags & ENTRY_FAILS != 0;
+                if flags & ENTRY_COMPLETES != 0 {
+                    q.completed = true;
+                }
+                if flags & ENTRY_FAILS != 0 {
+                    q.fail();
+                }
             }
             if let Some(script) = result {
                 // An error stops that result script only.

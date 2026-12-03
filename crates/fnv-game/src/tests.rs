@@ -179,7 +179,8 @@ fn condition(at_least: bool, value: f32, opcode: u16, params: [u32; 2], or_next:
 ///     `SetStage B 30`;
 /// * quest B (not started): stage 20 with an entry whose result is
 ///   `SetStage A 20`; stage 30 without entries; stage 40 moving
-///   objectives 10 and 20; stage 50 changing the references below;
+///   objectives 10 and 20; stage 50 changing the references below; stage
+///   60 failing the quest;
 /// * a door reference with a level-50 lock, a parent reference that starts
 ///   disabled, its "opposite" child, and a plain crate reference.
 fn load_order() -> LoadOrder {
@@ -255,6 +256,9 @@ fn load_order() -> LoadOrder {
         &result50,
         &[DOOR_REF, PARENT_REF, CHILD_REF, CRATE_REF],
     ));
+    // Stage 60: its entry fails the quest.
+    b.extend(sub(b"INDX", &60i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[2]));
     for objective in [10i32, 20] {
         b.extend(sub(b"QOBJ", &objective.to_le_bytes()));
         b.extend(sub(b"NNAM", b"Do the thing.\0"));
@@ -542,4 +546,23 @@ fn references() {
     assert!(g.unlock(parent));
     assert_eq!(lock(&mut g, parent), None);
     assert!(g.missing.is_empty());
+}
+
+#[test]
+fn completing_and_failing() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    assert!(g.set_stage(B, 60));
+    let b = g.quest(B).unwrap();
+    assert!(b.failed && b.completed, "a failed quest is also completed");
+
+    let mut g = Game::new(&lo, &t).unwrap();
+    assert!(g.complete_quest(B) && g.set_stage(B, 60));
+    let b = g.quest(B).unwrap();
+    assert!(b.completed && !b.failed, "a completed quest cannot fail");
+
+    assert_eq!(g.quest(A).unwrap().delay, Some(0.0), "from the record");
+    assert!(g.set_quest_delay(A, 0.5));
+    assert_eq!(g.quest(A).unwrap().delay, Some(0.5));
+    assert!(!g.complete_quest(GlobalFormId(0xDEAD)));
 }
