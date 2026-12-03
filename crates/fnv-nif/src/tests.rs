@@ -98,3 +98,19 @@ fn corrupted_meshes_never_panic() {
         }
     });
 }
+
+#[test]
+fn editor_markers_are_recognised_by_name() {
+    let mut nif = Nif::parse(&tiny()).unwrap();
+    assert!(!crate::mesh::editor_only(&nif, Some(0)));
+    for (name, hidden) in [
+        ("EditorMarker", true),
+        ("editormarker01", true),
+        ("EditorMarke", false),
+        ("MyEditorMarker", false),
+    ] {
+        nif.header.strings[0] = name.into();
+        assert_eq!(crate::mesh::editor_only(&nif, Some(0)), hidden, "{name}");
+    }
+    assert!(!crate::mesh::editor_only(&nif, None));
+}

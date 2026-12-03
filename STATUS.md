@@ -217,3 +217,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Sky dome as a full-screen pass behind the scene (ray from the inverse view-projection),
   coloured from WTHR Horizon / Sky-Lower / Sky-Upper and the Sun colour (faded out at night). Frame
   uniforms now written from a fixed array (no per-frame allocation).
+- 2026-12-03: First full Goodsprings render (owner's PC linked: assets for 7x7 cells pulled from the BSAs
+  there, 592 files / 125 MB, rendered here; nothing committed). Found and fixed: `EditorMarker*` nodes
+  (wireframe guides in effect meshes) are editor-only and now skipped. meshview gained `--eye X Y Z
+  --look YAW PITCH` for fly-camera starts and screenshots. WastelandNV ground at Goodsprings is z~8300.
+  Next visual gaps: sky too saturated vs the game's haze, effect meshes (light beams, dust) need their
+  blend/shader flags, a few textures not found (4).

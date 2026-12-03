@@ -9,6 +9,9 @@
 //!                                                   (default world WastelandNV, radius 1)
 //!          --hour H                                 time of day for exteriors (default 12)
 //!          --weather EDID                           force a weather (default: the climate's most likely)
+//!          --eye X Y Z [--look YAW PITCH]           start in fly mode at a world position,
+//!                                                   heading YAW° (0 = east, 90 = north),
+//!                                                   PITCH° up (default 0 0)
 //!          --png OUT.png [--size WxH]               render once, offscreen
 //!
 //! MESH: a path inside the game's archives, e.g.
@@ -57,12 +60,22 @@ struct Args {
     weather: Option<String>,
     png: Option<PathBuf>,
     size: (u32, u32),
+    /// Starting fly camera, if given.
+    eye: Option<FlyCamera>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let (mut data, mut mesh, mut png, mut size) = (None, None, None, (1280, 720));
     let (mut hour, mut weather) = (12.0f32, None);
+    let (mut eye, mut look) = (None, [0.0f32; 2]);
+    let float = |s: Option<String>, what: &str| -> Result<f32, String> {
+        s.ok_or(format!("{what} needs a number"))?
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or(format!("bad number for {what}"))
+    };
     let (mut cell, mut exterior, mut radius, mut world) =
         (None, None, 1i32, "WastelandNV".to_string());
     let int = |s: Option<String>, what: &str| -> Result<i32, String> {
@@ -89,6 +102,19 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or("--hour needs a number")?
                     .parse()
                     .map_err(|_| "bad --hour")?;
+            }
+            "--eye" => {
+                eye = Some([
+                    float(it.next(), "--eye X")?,
+                    float(it.next(), "--eye Y")?,
+                    float(it.next(), "--eye Z")?,
+                ])
+            }
+            "--look" => {
+                look = [
+                    float(it.next(), "--look YAW")?,
+                    float(it.next(), "--look PITCH")?,
+                ]
             }
             "--weather" => weather = Some(it.next().ok_or("--weather needs an EditorID")?),
             "--size" => {
@@ -126,6 +152,12 @@ fn parse_args() -> Result<Args, String> {
         weather,
         png,
         size,
+        eye: eye.map(|p| FlyCamera {
+            position: p.into(),
+            yaw: look[0].to_radians(),
+            pitch: look[1].to_radians().clamp(-1.5, 1.5),
+            fov_y: 50f32.to_radians(),
+        }),
     })
 }
 
@@ -378,9 +410,13 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     eprintln!("rendering on {}", gpu.adapter_name());
     let r = Renderer::new(gpu, COLOR_FORMAT);
     let model = build_model(&r, src);
-    let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let orbit = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let cam: &dyn Camera = match &args.eye {
+        Some(eye) => eye,
+        None => &orbit,
+    };
     let (w, h) = args.size;
-    let img = r.render_to_rgba(&model, &cam, w, h, &lighting(src));
+    let img = r.render_to_rgba(&model, cam, w, h, &lighting(src));
     std::fs::write(out, png::encode_rgba(w, h, &img)).map_err(|e| format!("{}: {e}", out.display()))
 }
 
@@ -644,7 +680,7 @@ fn run() -> Result<(), String> {
         live: None,
         camera: home,
         home,
-        fly: None,
+        fly: args.eye,
         fly_speed: 600.0,
         held: HashSet::new(),
         last_frame: Instant::now(),

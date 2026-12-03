@@ -161,6 +161,15 @@ fn material(nif: &Nif, properties: &[u32], skinned: bool) -> MaterialInfo {
     mat
 }
 
+/// Objects named `EditorMarker…` (wireframe guides in effect and marker
+/// meshes) are shown only in the editor; the game skips them.
+pub(crate) fn editor_only(nif: &Nif, name: Option<u32>) -> bool {
+    nif.string(name).is_some_and(|n| {
+        n.get(..12)
+            .is_some_and(|p| p.eq_ignore_ascii_case("editormarker"))
+    })
+}
+
 /// All visible triangle geometry in the file, in mesh space.
 pub fn flatten(nif: &Nif) -> Vec<Batch> {
     let mut out = Vec::new();
@@ -188,7 +197,7 @@ fn walk(
     }
     *seen = true;
     match nif.block(index) {
-        Some(Block::Node(n)) if !n.av.hidden() => {
+        Some(Block::Node(n)) if !n.av.hidden() && !editor_only(nif, n.av.net.name) => {
             let xf = if is_root {
                 parent
             } else {
@@ -198,7 +207,7 @@ fn walk(
                 walk(nif, c, xf, false, out, visiting);
             }
         }
-        Some(Block::Geometry(g)) if !g.av.hidden() => {
+        Some(Block::Geometry(g)) if !g.av.hidden() && !editor_only(nif, g.av.net.name) => {
             let xf = if is_root {
                 parent
             } else {
