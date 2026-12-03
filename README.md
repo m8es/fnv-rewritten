@@ -37,6 +37,7 @@ contains no game files, and none are ever committed. Point the tools at your own
 | `fnv-dds` | working | DDS textures: BC1–BC5, uncompressed, mips, cube maps, CPU decoder |
 | `fnv-jobs` / `fnv-profile` | working | Prioritised background jobs; frame timing and regression gate |
 | `fnv-render` | early | wgpu renderer: meshes, textures, lit shading, offscreen capture |
+| `fnv-stream` | started | Streaming: cells around the camera prepared on worker threads, uploaded under a per-frame byte budget, dropped when far |
 | `fnvtool` | working | Whole-install inspector: load order, records with overrides, assets, scripts |
 
 ```sh

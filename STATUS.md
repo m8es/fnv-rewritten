@@ -33,9 +33,15 @@ to reach them.
       no longer reads texture files.
 - [x] `Renderer::draw_scene`: several models drawn in one pass as one scene (all opaque, then all
       blended), identical to drawing them as a single model. This is what lets each cell be its own model.
-- [ ] Streaming, next: one prepared model per cell made on the job system by distance and view direction;
-      uploads spread over frames under a byte budget; cells dropped under a memory budget; a scene made of
-      many per-cell models drawn together.
+- [x] `fnv-stream`: a `Streamer` keeps the cells within a radius of the camera loaded. Loads run on the
+      job system (nearer cells first), finished cells upload nearest-first under a per-frame byte budget,
+      far cells are dropped and their loads cancelled, with a one-cell margin against border flapping.
+      A frame never waits. Tested on a synthetic world.
+- [ ] Streaming, next: a real cell loader (records, meshes shared through a thread-safe cache, terrain,
+      textures) and the viewer flying through a streamed exterior; `--bench` reporting the worst frame
+      while cells arrive; a memory budget (drop least-recently-seen first); interiors behind nearby
+      teleport doors pre-loaded (the no-loading-screens goal); split uploads of one large cell across
+      frames; reuse per-frame lists in the streamer.
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
       on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding. (Terrain
       batches are no longer a CPU cost on this path: a batch is a 20-byte command. A splat shader would
@@ -570,3 +576,6 @@ to reach them.
   that the public Streamline release did not yet document it in October 2026.
 - 2026-12-03: `draw_scene` draws many models in one pass with opaque-then-blended ordering across models,
   tested against the same scene loaded as one model on both drawing paths.
+- 2026-12-03: New crate `fnv-stream` (no new external dependencies). Streamer rules: request by ring around
+  the camera's cell with job priority by ring; upload prepared cells nearest-first until the frame's byte
+  budget is used (at least one); drop beyond radius + 1.
