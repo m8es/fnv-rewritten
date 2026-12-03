@@ -987,12 +987,15 @@ fn motion_vectors_follow_the_camera() {
     };
     let centre = |r: &Renderer| r.read_motion()[8 * 16 + 8];
     let draw = |cam: &FlyCamera| r.render_to_rgba(&model, cam, 16, 16, &light);
+    // No motion, up to the rounding of projecting a point twice (far
+    // below a thousandth of a pixel).
+    let still = |m: [f32; 2]| m[0].abs() < 1e-5 && m[1].abs() < 1e-5;
 
     // The first frame has no frame before it: nothing has moved.
     r.reset_history();
     draw(&at(0.0));
     assert_eq!(r.read_motion().len(), 16 * 16);
-    assert_eq!(centre(&r), [0.0, 0.0]);
+    assert!(still(centre(&r)), "{:?}", centre(&r));
 
     // The camera steps sideways: every point of the wall (which is
     // parallel to the picture) moves the same way on screen, by the
@@ -1018,17 +1021,17 @@ fn motion_vectors_follow_the_camera() {
 
     // Standing still again, and after a change of scene: no motion.
     draw(&now);
-    assert_eq!(centre(&r), [0.0, 0.0]);
+    assert!(still(centre(&r)), "{:?}", centre(&r));
     r.reset_history();
     draw(&at(500.0));
-    assert_eq!(centre(&r), [0.0, 0.0]);
+    assert!(still(centre(&r)), "{:?}", centre(&r));
 
     // A see-through wall writes no motion of its own.
     let glass = r.load_model(&[wall(0.5, 0x12ED & !(1 << 9))], &mut |_| None);
     r.reset_history();
     r.render_to_rgba(&glass, &at(0.0), 16, 16, &light);
     r.render_to_rgba(&glass, &at(10.0), 16, 16, &light);
-    assert_eq!(centre(&r), [0.0, 0.0]);
+    assert!(still(centre(&r)), "{:?}", centre(&r));
 }
 
 #[test]
