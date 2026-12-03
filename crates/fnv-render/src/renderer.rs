@@ -19,6 +19,11 @@ pub struct Lighting {
     pub direction: Vec3,
     pub color: Vec3,
     pub ambient: Vec3,
+    /// Distance fog: colour, and the distances where it starts and is full.
+    /// `None` disables fog.
+    pub fog: Option<(Vec3, f32, f32)>,
+    /// Linear colour behind everything (the sky until there is a sky dome).
+    pub background: Vec3,
 }
 
 impl Default for Lighting {
@@ -27,6 +32,8 @@ impl Default for Lighting {
             direction: Vec3::new(-0.4, -0.3, -0.85).normalize(),
             color: Vec3::new(1.0, 0.95, 0.85),
             ambient: Vec3::new(0.35, 0.33, 0.32),
+            fog: None,
+            background: Vec3::new(0.05, 0.05, 0.06),
         }
     }
 }
@@ -81,7 +88,7 @@ pub struct Renderer {
     frame_group: wgpu::BindGroup,
 }
 
-const FRAME_BYTES: u64 = 64 + 16 * 3;
+const FRAME_BYTES: u64 = 64 + 16 * 6;
 
 impl Renderer {
     pub fn new(gpu: Gpu, color_format: wgpu::TextureFormat) -> Self {
@@ -377,10 +384,17 @@ impl Renderer {
         for v in camera.view_projection(aspect).to_cols_array() {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
+        let (fog_color, fog_near, fog_far, fog_on) = match light.fog {
+            Some((c, n, f)) => (c, n, f, 1.0),
+            None => (Vec3::ZERO, 0.0, 1.0, 0.0),
+        };
         for v in [
             light.direction.extend(0.0),
             light.color.extend(1.0),
             light.ambient.extend(1.0),
+            fog_color.extend(fog_on),
+            glam::Vec4::new(fog_near, fog_far, 0.0, 0.0),
+            camera.position().extend(1.0),
         ] {
             for c in v.to_array() {
                 bytes.extend_from_slice(&c.to_le_bytes());
@@ -492,10 +506,11 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
+        let b = light.background;
         let clear = wgpu::Color {
-            r: 0.05,
-            g: 0.05,
-            b: 0.06,
+            r: b.x as f64,
+            g: b.y as f64,
+            b: b.z as f64,
             a: 1.0,
         };
         let t = Target {

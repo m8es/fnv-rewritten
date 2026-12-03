@@ -8,6 +8,11 @@ struct Frame {
     light_dir: vec4<f32>,
     light_color: vec4<f32>,
     ambient: vec4<f32>,
+    // rgb: fog colour, a: 1 when fog is on
+    fog_color: vec4<f32>,
+    // x: fog start distance, y: full-fog distance
+    fog_params: vec4<f32>,
+    camera_pos: vec4<f32>,
 };
 
 struct Material {
@@ -39,13 +44,16 @@ struct VsOut {
     @location(0) normal: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
+    @location(3) world: vec3<f32>,
 };
 
 @vertex
 fn vs_main(v: VsIn, inst: Instance) -> VsOut {
     var o: VsOut;
     let model = mat4x4<f32>(inst.c0, inst.c1, inst.c2, inst.c3);
-    o.clip = frame.view_proj * model * vec4<f32>(v.position, 1.0);
+    let world = model * vec4<f32>(v.position, 1.0);
+    o.clip = frame.view_proj * world;
+    o.world = world.xyz;
     // Scales are uniform, so the model matrix rotates normals correctly.
     o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
     o.uv = v.uv;
@@ -68,6 +76,11 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     }
     let n = normalize(i.normal);
     let diffuse = max(dot(n, -frame.light_dir.xyz), 0.0);
-    let lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
+    var lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
+    if (frame.fog_color.a > 0.5) {
+        let d = distance(i.world, frame.camera_pos.xyz);
+        let f = clamp((d - frame.fog_params.x) / max(frame.fog_params.y - frame.fog_params.x, 1.0), 0.0, 1.0);
+        lit = mix(lit, frame.fog_color.rgb, f);
+    }
     return vec4<f32>(lit, base.a);
 }

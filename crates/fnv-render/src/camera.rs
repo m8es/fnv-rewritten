@@ -32,11 +32,16 @@ pub fn perspective_rh(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
 /// Anything that can produce a view-projection matrix for the renderer.
 pub trait Camera {
     fn view_projection(&self, aspect: f32) -> Mat4;
+    /// Eye position in world space (for fog and lighting).
+    fn position(&self) -> Vec3;
 }
 
 impl Camera for OrbitCamera {
     fn view_projection(&self, aspect: f32) -> Mat4 {
         OrbitCamera::view_projection(self, aspect)
+    }
+    fn position(&self) -> Vec3 {
+        self.eye()
     }
 }
 
@@ -85,6 +90,10 @@ impl FlyCamera {
 }
 
 impl Camera for FlyCamera {
+    fn position(&self) -> Vec3 {
+        self.position
+    }
+
     fn view_projection(&self, aspect: f32) -> Mat4 {
         // Near/far suited to walking through cells (units ~1.4 cm).
         perspective_rh(self.fov_y, aspect.max(1e-3), 5.0, 200_000.0)

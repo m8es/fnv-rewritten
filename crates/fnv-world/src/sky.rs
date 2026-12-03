@@ -1,0 +1,212 @@
+//! Sky and lighting state for a moment in time.
+//!
+//! Exteriors take their colours from the current weather, blended across
+//! the climate's sunrise and sunset windows: night until sunrise begins,
+//! night → sunrise → day through the sunrise window, day until sunset,
+//! then day → sunset → night. The sun rises in the east (+X), passes
+//! through the southern sky (-Y) and sets in the west.
+//! Interiors use the cell's own lighting record instead.
+
+use fnv_records::{CellLighting, SkyColor, TimeOfDay, Weather};
+
+/// Linear RGB in 0..1 unless noted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyState {
+    pub sky_upper: [f32; 3],
+    pub horizon: [f32; 3],
+    pub fog_color: [f32; 3],
+    pub ambient: [f32; 3],
+    pub sunlight: [f32; 3],
+    /// Unit vector the sunlight travels along (from the sun downwards).
+    pub light_direction: [f32; 3],
+    pub fog_near: f32,
+    pub fog_far: f32,
+}
+
+fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
+    c.map(|v| {
+        let x = v as f32 / 255.0;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Weights of (night, sunrise, day, sunset) for `hour`, given sunrise
+/// begin/end and sunset begin/end hours.
+pub fn time_weights(hour: f32, sun: [f32; 4]) -> [f32; 4] {
+    let h = hour.rem_euclid(24.0);
+    let [rb, re, sb, se] = sun;
+    let ramp = |a: f32, b: f32| ((h - a) / (b - a).max(1e-3)).clamp(0.0, 1.0);
+    let (rm, sm) = ((rb + re) * 0.5, (sb + se) * 0.5);
+    if h < rb || h >= se {
+        [1.0, 0.0, 0.0, 0.0]
+    } else if h < rm {
+        let t = ramp(rb, rm);
+        [1.0 - t, t, 0.0, 0.0]
+    } else if h < re {
+        let t = ramp(rm, re);
+        [0.0, 1.0 - t, t, 0.0]
+    } else if h < sb {
+        [0.0, 0.0, 1.0, 0.0]
+    } else if h < sm {
+        let t = ramp(sb, sm);
+        [0.0, 0.0, 1.0 - t, t]
+    } else {
+        let t = ramp(sm, se);
+        [t, 0.0, 0.0, 1.0 - t]
+    }
+}
+
+impl SkyState {
+    pub fn from_weather(w: &Weather, sun: [f32; 4], hour: f32) -> Self {
+        let wt = time_weights(hour, sun);
+        let times = [
+            TimeOfDay::Night,
+            TimeOfDay::Sunrise,
+            TimeOfDay::Day,
+            TimeOfDay::Sunset,
+        ];
+        let blend = |c: SkyColor| -> [f32; 3] {
+            let mut out = [0.0; 3];
+            for (t, k) in times.iter().zip(wt) {
+                let v = srgb_to_linear(w.color(c, *t));
+                for i in 0..3 {
+                    out[i] += v[i] * k;
+                }
+            }
+            out
+        };
+        // Sun position: up between mid-sunrise and mid-sunset, east to west
+        // through the south; below the horizon at night (moonlight then
+        // comes from the night sunlight colour, from above).
+        let (rise, set) = ((sun[0] + sun[1]) * 0.5, (sun[2] + sun[3]) * 0.5);
+        let day_t = ((hour.rem_euclid(24.0) - rise) / (set - rise).max(1e-3)).clamp(0.0, 1.0);
+        let angle = day_t * std::f32::consts::PI; // 0 east, π/2 noon, π west
+        let elevation = angle.sin() * 70f32.to_radians();
+        let to_sun = if wt[0] >= 0.999 {
+            [0.3f32, -0.3, 0.9] // moon-ish fill from above at night
+        } else {
+            let (se, ce) = elevation.max(0.05).sin_cos();
+            [angle.cos() * ce, -angle.sin().abs() * ce * 0.5, se]
+        };
+        let len = to_sun.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let night = wt[0];
+        let fog_near = w.fog[0] + (w.fog[2] - w.fog[0]) * night;
+        let fog_far = w.fog[1] + (w.fog[3] - w.fog[1]) * night;
+        Self {
+            sky_upper: blend(SkyColor::SkyUpper),
+            horizon: blend(SkyColor::Horizon),
+            fog_color: blend(SkyColor::Fog),
+            ambient: blend(SkyColor::Ambient),
+            sunlight: blend(SkyColor::Sunlight),
+            light_direction: to_sun.map(|v| -v / len),
+            fog_near,
+            fog_far: fog_far.max(fog_near + 1.0),
+        }
+    }
+
+    pub fn from_cell(l: &CellLighting) -> Self {
+        let (rxy, rz) = (
+            (l.directional_rotation_xy as f32).to_radians(),
+            (l.directional_rotation_z as f32).to_radians(),
+        );
+        let dir = [
+            rz.cos() * rxy.cos(),
+            rz.sin() * rxy.cos(),
+            -rxy.sin().abs().max(0.3),
+        ];
+        let len = dir.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let fog = srgb_to_linear(l.fog_color);
+        Self {
+            sky_upper: fog,
+            horizon: fog,
+            fog_color: fog,
+            ambient: srgb_to_linear(l.ambient),
+            sunlight: srgb_to_linear(l.directional),
+            light_direction: dir.map(|v| v / len),
+            fog_near: l.fog_near,
+            fog_far: l.fog_far.max(l.fog_near + 1.0),
+        }
+    }
+
+    /// Blend towards `mix` for transitions between weathers (0..1).
+    pub fn lerp(&self, other: &SkyState, t: f32) -> SkyState {
+        SkyState {
+            sky_upper: mix(self.sky_upper, other.sky_upper, t),
+            horizon: mix(self.horizon, other.horizon, t),
+            fog_color: mix(self.fog_color, other.fog_color, t),
+            ambient: mix(self.ambient, other.ambient, t),
+            sunlight: mix(self.sunlight, other.sunlight, t),
+            light_direction: other.light_direction,
+            fog_near: self.fog_near + (other.fog_near - self.fog_near) * t,
+            fog_far: self.fog_far + (other.fog_far - self.fog_far) * t,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SUN: [f32; 4] = [6.0, 8.0, 18.0, 20.0];
+
+    #[test]
+    fn weights_follow_the_day_and_always_sum_to_one() {
+        assert_eq!(time_weights(2.0, SUN), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(time_weights(7.0, SUN), [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(time_weights(12.0, SUN), [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(time_weights(19.0, SUN), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(time_weights(23.5, SUN), [1.0, 0.0, 0.0, 0.0]);
+        for i in 0..240 {
+            let w = time_weights(i as f32 / 10.0, SUN);
+            assert!(
+                (w.iter().sum::<f32>() - 1.0).abs() < 1e-5,
+                "{w:?} at {}",
+                i as f32 / 10.0
+            );
+        }
+    }
+
+    fn weather() -> Weather {
+        let mut w = Weather::default();
+        for t in 0..6 {
+            w.colors[SkyColor::SkyUpper as usize][t] = [40, 60, 200];
+            w.colors[SkyColor::Sunlight as usize][t] = [255, 240, 200];
+        }
+        w.colors[SkyColor::SkyUpper as usize][TimeOfDay::Night as usize] = [5, 5, 20];
+        w.fog = [500.0, 20_000.0, 200.0, 8_000.0, 1.0, 1.0];
+        w
+    }
+
+    #[test]
+    fn sun_is_high_at_noon_east_in_the_morning_and_night_is_dark() {
+        let noon = SkyState::from_weather(&weather(), SUN, 13.0);
+        assert!(
+            noon.light_direction[2] < -0.8,
+            "light comes from high above: {:?}",
+            noon.light_direction
+        );
+        let morning = SkyState::from_weather(&weather(), SUN, 8.5);
+        assert!(
+            morning.light_direction[0] < 0.0,
+            "morning light travels west (sun in the east)"
+        );
+        let night = SkyState::from_weather(&weather(), SUN, 1.0);
+        assert!(night.sky_upper.iter().sum::<f32>() < noon.sky_upper.iter().sum::<f32>());
+        assert_eq!((night.fog_near, night.fog_far), (200.0, 8_000.0));
+        let len = noon
+            .light_direction
+            .iter()
+            .map(|v| v * v)
+            .sum::<f32>()
+            .sqrt();
+        assert!((len - 1.0).abs() < 1e-5);
+    }
+}

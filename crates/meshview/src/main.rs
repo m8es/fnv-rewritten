@@ -7,6 +7,8 @@
 //! meshview [--data DIR] --exterior X Y [--radius R] [--world EDID]
 //!                                                   exterior cells around grid X,Y
 //!                                                   (default world WastelandNV, radius 1)
+//!          --hour H                                 time of day for exteriors (default 12)
+//!          --weather EDID                           force a weather (default: the climate's most likely)
 //!          --png OUT.png [--size WxH]               render once, offscreen
 //!
 //! MESH: a path inside the game's archives, e.g.
@@ -51,6 +53,8 @@ enum View {
 struct Args {
     data: Option<PathBuf>,
     view: View,
+    hour: f32,
+    weather: Option<String>,
     png: Option<PathBuf>,
     size: (u32, u32),
 }
@@ -58,6 +62,7 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let (mut data, mut mesh, mut png, mut size) = (None, None, None, (1280, 720));
+    let (mut hour, mut weather) = (12.0f32, None);
     let (mut cell, mut exterior, mut radius, mut world) =
         (None, None, 1i32, "WastelandNV".to_string());
     let int = |s: Option<String>, what: &str| -> Result<i32, String> {
@@ -78,6 +83,14 @@ fn parse_args() -> Result<Args, String> {
             }
             "--radius" => radius = int(it.next(), "--radius")?.clamp(0, 8),
             "--world" => world = it.next().ok_or("--world needs an EditorID")?,
+            "--hour" => {
+                hour = it
+                    .next()
+                    .ok_or("--hour needs a number")?
+                    .parse()
+                    .map_err(|_| "bad --hour")?;
+            }
+            "--weather" => weather = Some(it.next().ok_or("--weather needs an EditorID")?),
             "--size" => {
                 let v = it.next().ok_or("--size needs WxH")?;
                 let (w, h) = v.split_once('x').ok_or("--size must look like 1280x720")?;
@@ -109,6 +122,8 @@ fn parse_args() -> Result<Args, String> {
     Ok(Args {
         data,
         view,
+        hour,
+        weather,
         png,
         size,
     })
@@ -120,6 +135,8 @@ struct Source {
     batches: Vec<fnv_nif::Batch>,
     /// Cell references grouped by mesh, drawn with GPU instancing.
     instanced: Vec<fnv_world::scene::Instanced>,
+    /// Sky and lighting for cells; `None` uses neutral studio lighting.
+    sky: Option<fnv_world::sky::SkyState>,
     vfs: fnv_vfs::Vfs,
 }
 
@@ -149,6 +166,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         return Ok(Source {
             batches: fnv_nif::flatten(&nif),
             instanced: Vec::new(),
+            sky: None,
             vfs,
         });
     }
@@ -166,6 +184,8 @@ fn load_source(args: &Args) -> Result<Source, String> {
             .ok_or(format!("{e}: no such EditorID"))
     };
     let mut cells: Vec<(fnv_esm::GlobalFormId, Option<(i32, i32)>)> = Vec::new();
+    let mut interior_light = None;
+    let mut world_id = find("WastelandNV").ok();
     match &args.view {
         View::Cell(e) => {
             let id = find(e)?;
@@ -174,6 +194,9 @@ fn load_source(args: &Args) -> Result<Source, String> {
                 .map_err(|e| e.to_string())?
                 .ok_or("cell not defined")?;
             let c = fnv_records::Cell::parse(&r, o).map_err(|e| e.to_string())?;
+            if c.is_interior() {
+                interior_light = Some(c.lighting.unwrap_or_default());
+            }
             cells.push((id, c.grid.filter(|_| !c.is_interior())));
         }
         View::Exterior {
@@ -183,6 +206,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             radius,
         } => {
             let w = find(world)?;
+            world_id = Some(w);
             for cy in y - radius..=y + radius {
                 for cx in x - radius..=x + radius {
                     if let Some(c) = index.exterior(w, cx, cy) {
@@ -238,11 +262,55 @@ fn load_source(args: &Args) -> Result<Source, String> {
         terrain.len(),
         t.elapsed()
     );
+    let sky = match interior_light {
+        Some(l) => Some(fnv_world::sky::SkyState::from_cell(&l)),
+        None => exterior_sky(&lo, world_id, args, &find)?,
+    };
     Ok(Source {
         batches: terrain,
         instanced: groups.into_values().collect(),
+        sky,
         vfs,
     })
+}
+
+/// The sky for an exterior: the worldspace climate's most likely weather (or
+/// `--weather`), at `--hour`.
+fn exterior_sky(
+    lo: &fnv_esm::LoadOrder,
+    world: Option<fnv_esm::GlobalFormId>,
+    args: &Args,
+    find: &dyn Fn(&str) -> Result<fnv_esm::GlobalFormId, String>,
+) -> Result<Option<fnv_world::sky::SkyState>, String> {
+    let get = |id: fnv_esm::GlobalFormId| lo.get(id).ok().flatten();
+    let climate = world
+        .and_then(get)
+        .and_then(|(o, r)| fnv_records::Worldspace::parse(&r, o).ok())
+        .and_then(|w| w.climate)
+        .and_then(get)
+        .and_then(|(o, r)| fnv_records::Climate::parse(&r, o).ok());
+    let weather_id = match &args.weather {
+        Some(e) => Some(find(e)?),
+        None => climate.as_ref().and_then(|c| {
+            c.weathers
+                .iter()
+                .max_by_key(|w| w.chance)
+                .and_then(|w| w.weather)
+        }),
+    };
+    let Some((o, r)) = weather_id.and_then(get) else {
+        return Ok(None);
+    };
+    let weather = fnv_records::Weather::parse(&r, o).map_err(|e| e.to_string())?;
+    let sun = climate.map_or([6.0, 8.0, 18.0, 20.0], |c| c.sun_times);
+    eprintln!(
+        "sky: weather {} at {:.1}h",
+        weather.editor_id.as_deref().unwrap_or("?"),
+        args.hour
+    );
+    Ok(Some(fnv_world::sky::SkyState::from_weather(
+        &weather, sun, args.hour,
+    )))
 }
 
 fn build_model(r: &Renderer, src: &Source) -> Model {
@@ -278,6 +346,21 @@ fn build_model(r: &Renderer, src: &Source) -> Model {
     })
 }
 
+/// Lighting (including the background colour) for a source.
+fn lighting(src: &Source) -> Lighting {
+    let Some(sky) = &src.sky else {
+        return Lighting::default();
+    };
+    let v = fnv_render::camera::Vec3::from;
+    Lighting {
+        direction: v(sky.light_direction),
+        color: v(sky.sunlight),
+        ambient: v(sky.ambient),
+        fog: Some((v(sky.fog_color), sky.fog_near, sky.fog_far)),
+        background: v(sky.sky_upper),
+    }
+}
+
 fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     let gpu = Gpu::headless().map_err(|e| e.to_string())?;
     eprintln!("rendering on {}", gpu.adapter_name());
@@ -285,7 +368,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     let model = build_model(&r, src);
     let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
     let (w, h) = args.size;
-    let img = r.render_to_rgba(&model, &cam, w, h, &Lighting::default());
+    let img = r.render_to_rgba(&model, &cam, w, h, &lighting(src));
     std::fs::write(out, png::encode_rgba(w, h, &img)).map_err(|e| format!("{}: {e}", out.display()))
 }
 
@@ -300,6 +383,7 @@ struct Live {
 
 struct App {
     src: Source,
+    light: Lighting,
     title: String,
     live: Option<Live>,
     camera: OrbitCamera,
@@ -405,11 +489,14 @@ impl App {
             color: &view,
             depth: &l.depth,
             aspect: l.config.width as f32 / l.config.height as f32,
-            clear: wgpu::Color {
-                r: 0.05,
-                g: 0.05,
-                b: 0.06,
-                a: 1.0,
+            clear: {
+                let b = self.light.background;
+                wgpu::Color {
+                    r: b.x as f64,
+                    g: b.y as f64,
+                    b: b.z as f64,
+                    a: 1.0,
+                }
             },
         };
         let camera: &dyn Camera = match &self.fly {
@@ -417,13 +504,8 @@ impl App {
             None => &self.camera,
         };
         self.profiler.scope("draw", || {
-            l.renderer.draw(
-                &mut encoder,
-                &target,
-                &l.model,
-                camera,
-                &Lighting::default(),
-            );
+            l.renderer
+                .draw(&mut encoder, &target, &l.model, camera, &self.light);
             l.renderer.gpu.queue.submit([encoder.finish()]);
         });
         l.window.pre_present_notify();
@@ -533,7 +615,9 @@ fn run() -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let home = OrbitCamera::framing(glam_zero(), glam_zero());
+    let light = lighting(&src);
     let mut app = App {
+        light,
         src,
         title: match &args.view {
             View::Mesh(m) => format!("meshview - {m}"),

@@ -75,8 +75,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       drag to look, wheel sets speed).
 - [x] Weather/climate records: `Weather` (10 colour types × 6 times, fog), `Climate` (weather list,
       sunrise/sunset hours).
-- [ ] Sky state by time of day (interpolate colours, sun direction) used for clear colour, sun and
-      ambient light and fog; then a sky dome with clouds.
+- [x] Sky state (`fnv-world::sky`): weather colours blended across the climate's sunrise/sunset
+      windows, sun arc east→south→west, fog distances; interiors use cell lighting. Renderer: distance
+      fog, sky colour as background. meshview `--hour`, `--weather`.
+- [ ] Sky dome with horizon gradient and clouds (WTHR cloud textures), sun disc.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
 ## Verified against real data
@@ -200,3 +202,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: WTHR NAM0 is 10 colour types × 6 times (4 in 8 older records) × RGBA; order checked on
   real data (50/63 blue day skies, 56/63 darker nights). CLMT TNAM sun times are 10-minute units
   (e.g. sunrise 6-8, sunset 18-20).
+- 2026-12-03: Sky and fog. WastelandNV's climate picks NVWastelandClear; noon sky renders (50,71,135),
+  22:00 renders near black, scene brightness drops accordingly.

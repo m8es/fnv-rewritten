@@ -138,3 +138,32 @@ fn one_mesh_drawn_at_two_transforms() {
     );
     assert!(!covered(w / 2), "nothing between them");
 }
+
+#[test]
+fn distant_geometry_turns_into_fog() {
+    let Some(r) = renderer() else { return };
+    let model = r.load_model(&[cube()], &mut |_| None);
+    let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let fog = glam::Vec3::new(0.5, 0.25, 0.0); // linear; sRGB output ≈ (188, 137, 0)
+    let light = Lighting {
+        fog: Some((fog, 1.0, 2.0)),
+        ..Lighting::default()
+    };
+    let (w, h) = (64, 64);
+    let img = r.render_to_rgba(&model, &cam, w, h, &light);
+    let centre = &img[((h / 2 * w + w / 2) * 4) as usize..][..4];
+    let expect = fog.to_array().map(|c| {
+        (if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        } * 255.0)
+            .round() as i32
+    });
+    for k in 0..3 {
+        assert!(
+            (centre[k] as i32 - expect[k]).abs() <= 2,
+            "centre {centre:?} vs fog {expect:?}"
+        );
+    }
+}
