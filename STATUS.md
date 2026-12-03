@@ -24,8 +24,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
-- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH`, `NPC_`, `CLAS`, `FACT`, `RACE` done):
-      `CREA`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`.
+- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH`, `NPC_`, `CREA`, `CLAS`, `FACT`, `RACE` done):
+      `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
       (versioned interface queries, `extern "C"` load/query entry points), event dispatch, co-save
@@ -266,3 +266,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   1, XNAM 12, RNAM + MNAM/FNAM rank titles), RACE (DATA 36, unused skill boost slots are -1). 4222 NPCs, 101
   classes, 772 factions, 31 races in the large masters. Doc Mitchell: level 1, 50 HP, SPECIAL 4/6/4/6/7/5/4,
   karma 500. Quirk: ~8% of untemplated NPCs carry a stray Charisma byte (43, 169, ...); kept as read.
+- 2026-12-03: CREA (DATA 17: kind, combat/magic/stealth skill, health i16, damage i16, SPECIAL; NIFZ body parts)
+  shares ACBS/AIDT/SNAM/CNTO/PKID parsing with NPC_ via ActorCommon. 2238 creatures; untemplated ones without
+  a body are AudioTemplate* sound templates (by design) and 41 dead/disabled stand-ins.

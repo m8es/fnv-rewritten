@@ -267,6 +267,8 @@ fn fuzz_parsers_never_panic() {
     items.extend(sub(b"EFID", &[6; 4]));
     items.extend(sub(b"EFIT", &[7; 20]));
     let mut actor = sub(b"ACBS", &[1; 24]);
+    actor.extend(sub(b"NIFZ", b"a.nif\0b.nif\0"));
+    actor.extend(sub(b"RNAM", &[9]));
     actor.extend(sub(b"DATA", &[2; 11]));
     actor.extend(sub(b"DNAM", &[3; 28]));
     actor.extend(sub(b"AIDT", &[4; 20]));
@@ -294,6 +296,7 @@ fn fuzz_parsers_never_panic() {
         (b"ARMO", items.clone()),
         (b"ALCH", items),
         (b"NPC_", actor.clone()),
+        (b"CREA", actor.clone()),
         (b"FACT", actor.clone()),
         (b"CLAS", actor.clone()),
         (b"RACE", actor),
@@ -323,6 +326,7 @@ fn fuzz_parsers_never_panic() {
             let _ = Armor::parse(r, p);
             let _ = Ingestible::parse(r, p);
             let _ = Npc::parse(r, p);
+            let _ = Creature::parse(r, p);
             let _ = Class::parse(r, p);
             let _ = Faction::parse(r, p);
             let _ = Race::parse(r, p);
@@ -634,25 +638,33 @@ fn npcs_classes_factions_and_races() {
         .unwrap();
     let rec = |i: usize| p.plugin.record_at(recs[i]).unwrap();
     let n = Npc::parse(&rec(0), p).unwrap();
-    assert!(n.levels_with_player());
+    assert!(n.common.levels_with_player());
     assert_eq!(
-        (n.level, n.calc_level, n.karma, n.disposition_base),
+        (
+            n.common.level,
+            n.common.calc_level,
+            n.common.karma,
+            n.common.disposition_base
+        ),
         (1500, (1, 30), -250.0, 35)
     );
     assert_eq!((n.base_health, n.special), (120, [5, 6, 7, 3, 4, 8, 2]));
     assert_eq!((n.skill_values[0], n.skill_offsets[13]), (0, 27));
     assert_eq!(
         (
-            n.ai.aggression,
-            n.ai.services,
-            n.ai.teaches,
-            n.ai.aggro_radius
+            n.common.ai.aggression,
+            n.common.ai.services,
+            n.common.ai.teaches,
+            n.common.ai.aggro_radius
         ),
         (1, 0x400, Some(41), 500)
     );
-    assert_eq!(n.factions, vec![(GlobalFormId(0x11), 2)]);
-    assert_eq!(n.inventory, vec![(GlobalFormId(0x22), 3)]);
-    assert_eq!((n.packages.len(), n.race), (1, Some(GlobalFormId(0x44))));
+    assert_eq!(n.common.factions, vec![(GlobalFormId(0x11), 2)]);
+    assert_eq!(n.common.inventory, vec![(GlobalFormId(0x22), 3)]);
+    assert_eq!(
+        (n.common.packages.len(), n.race),
+        (1, Some(GlobalFormId(0x44)))
+    );
     let c = Class::parse(&rec(1), p).unwrap();
     assert_eq!(
         (c.tag_skills, c.teaches, c.attribute_weights),
@@ -680,4 +692,32 @@ fn npcs_classes_factions_and_races() {
     let lo = load(&[record(b"FACT", 0, 0x0100_0804, &orphan)]);
     let (p, r) = first(&lo);
     assert!(Faction::parse(&r, p).is_err());
+}
+
+#[test]
+fn creatures_share_the_actor_fields() {
+    let mut data = vec![4u8, 50, 0, 25];
+    data.extend_from_slice(&40i16.to_le_bytes());
+    data.extend_from_slice(&[0, 0]);
+    data.extend_from_slice(&12i16.to_le_bytes());
+    data.extend_from_slice(&[5, 5, 5, 1, 1, 5, 5]);
+    let mut body = sub(b"EDID", b"Gecko\0");
+    body.extend(sub(b"ACBS", &[0; 24]));
+    body.extend(sub(b"DATA", &data));
+    body.extend(sub(b"RNAM", &[64]));
+    body.extend(sub(b"BNAM", &0.8f32.to_le_bytes()));
+    body.extend(sub(b"MODL", b"Creatures\\Gecko\\Skeleton.nif\0"));
+    body.extend(sub(b"NIFZ", b"Gecko.nif\0GeckoEyes.nif\0\0"));
+    body.extend(sub(b"SNAM", &[0x11, 0, 0, 0, 0, 0, 0, 0]));
+    let lo = load(&[record(b"CREA", 0, 0x0100_0800, &body)]);
+    let (p, r) = first(&lo);
+    let c = Creature::parse(&r, p).unwrap();
+    assert_eq!(c.common.editor_id.as_deref(), Some("Gecko"));
+    assert_eq!(
+        (c.kind, c.combat_skill, c.stealth_skill, c.health, c.damage),
+        (4, 50, 25, 40, 12)
+    );
+    assert_eq!((c.attack_reach, c.base_scale), (64, 0.8));
+    assert_eq!(c.body_parts, vec!["Gecko.nif", "GeckoEyes.nif"]);
+    assert_eq!(c.common.factions, vec![(GlobalFormId(0x11), 0)]);
 }

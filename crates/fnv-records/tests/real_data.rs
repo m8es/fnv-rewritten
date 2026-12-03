@@ -365,7 +365,7 @@ fn every_item_parses() {
 #[test]
 #[ignore = "needs FNV_DATA pointing at the game's Data folder"]
 fn every_actor_record_parses() {
-    use fnv_records::{Class, Faction, Npc, Race};
+    use fnv_records::{Class, Creature, Faction, Npc, Race};
     let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
         eprintln!("FNV_DATA not set; skipping");
         return;
@@ -384,6 +384,7 @@ fn every_actor_record_parses() {
         }
     }
     let (mut npcs, mut classes, mut factions, mut races) = (Vec::new(), 0, Vec::new(), Vec::new());
+    let mut creatures = Vec::new();
     for p in lo.plugins() {
         p.plugin
             .for_each_record(|_, r| {
@@ -395,6 +396,7 @@ fn every_actor_record_parses() {
                     }
                     RecordType::Fact => factions.push(Faction::parse(r, p)?),
                     RecordType::Race => races.push(Race::parse(r, p)?),
+                    RecordType::Crea => creatures.push(Creature::parse(r, p)?),
                     _ => {}
                 }
                 Ok(())
@@ -410,12 +412,12 @@ fn every_actor_record_parses() {
     let named = |id: &str| {
         npcs.iter()
             .rev()
-            .find(|n| n.editor_id.as_deref() == Some(id))
+            .find(|n| n.common.editor_id.as_deref() == Some(id))
     };
     if let Some(doc) = named("DocMitchell") {
         eprintln!(
             "Doc Mitchell: {:?} level {} health {} SPECIAL {:?} karma {}",
-            doc.name, doc.level, doc.base_health, doc.special, doc.karma
+            doc.common.name, doc.common.level, doc.base_health, doc.special, doc.common.karma
         );
     }
     let ncr = factions
@@ -428,13 +430,49 @@ fn every_actor_record_parses() {
         ncr.relations.len(),
         ncr.ranks.first()
     );
+    let gecko = creatures
+        .iter()
+        .find(|c| c.common.editor_id.as_deref() == Some("VCrGecko"));
+    if let Some(g) = gecko {
+        eprintln!(
+            "VCrGecko: hp {} dmg {} parts {:?} model {:?}",
+            g.health, g.damage, g.body_parts, g.model
+        );
+    }
+    eprintln!("{} creatures", creatures.len());
+    assert!(creatures.len() > 2000);
+    // Creatures without a template mostly have a model, body parts and health.
+    let own: Vec<_> = creatures
+        .iter()
+        .filter(|c| c.common.template.is_none())
+        .collect();
+    let bad: Vec<_> = own
+        .iter()
+        .filter(|c| c.model.is_none() || c.body_parts.is_empty() || c.health <= 0)
+        // Sound-only templates have no body by design.
+        .filter(|c| {
+            !c.common
+                .editor_id
+                .as_deref()
+                .is_some_and(|e| e.starts_with("AudioTemplate"))
+        })
+        .map(|c| c.common.editor_id.clone())
+        .collect();
+    eprintln!(
+        "{} of {} untemplated creatures lack a model, parts or health: {:?}",
+        bad.len(),
+        own.len(),
+        &bad[..bad.len().min(8)]
+    );
+    // The rest are dead or disabled stand-ins (CrLakelurkBaseDEAD, ...).
+    assert!(bad.len() * 10 < own.len());
     assert!(npcs.len() > 3000 && factions.len() > 500 && races.len() > 20);
     // Without a template supplying them, S.P.E.C.I.A.L. values are 1..=10,
     // except Charisma, which holds stray values in about 8% of records
     // (e.g. VESMojaveDwellerFMb has 43): an authoring quirk kept as read.
     let plain: Vec<_> = npcs
         .iter()
-        .filter(|n| n.template.is_none() && n.special != [0; 7])
+        .filter(|n| n.common.template.is_none() && n.special != [0; 7])
         .collect();
     for n in &plain {
         let mut others = n.special;
@@ -442,7 +480,7 @@ fn every_actor_record_parses() {
         assert!(
             others.iter().all(|v| (1..=10).contains(v)),
             "{:?} {:?}",
-            n.editor_id,
+            n.common.editor_id,
             n.special
         );
     }

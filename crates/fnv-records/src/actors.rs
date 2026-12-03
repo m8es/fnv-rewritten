@@ -1,7 +1,8 @@
 //! Characters and what defines them: non-player characters (`NPC_`),
-//! classes (`CLAS`), factions (`FACT`) and races (`RACE`).
+//! creatures (`CREA`), classes (`CLAS`), factions (`FACT`) and races
+//! (`RACE`).
 //!
-//! * `NPC_` `ACBS` (24 bytes): flags (u32), fatigue (u16), barter gold
+//! * `NPC_` and `CREA` `ACBS` (24 bytes): flags (u32), fatigue (u16), barter gold
 //!   (u16), level or level multiplier (i16), calculated level minimum and
 //!   maximum (u16 each), speed multiplier (u16), karma (f32), disposition
 //!   base (i16), template flags (u16). `DATA` (11 bytes): base health (i32),
@@ -26,7 +27,7 @@
 
 use super::{form, resolve, sized};
 use fnv_esm::load_order::LoadedPlugin;
-use fnv_esm::{Error, GlobalFormId, Record, Result};
+use fnv_esm::{Error, GlobalFormId, Record, Result, Subrecord};
 
 /// S.P.E.C.I.A.L., in the game's order.
 pub type Special = [u8; 7];
@@ -48,8 +49,10 @@ pub struct AiData {
     pub aggro_radius: i32,
 }
 
+/// What characters and creatures share: `ACBS`, `AIDT`, factions,
+/// inventory, packages, script and template.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Npc {
+pub struct ActorCommon {
     pub editor_id: Option<String>,
     pub name: Option<String>,
     pub flags: u32,
@@ -62,48 +65,129 @@ pub struct Npc {
     pub karma: f32,
     pub disposition_base: i16,
     pub template_flags: u16,
-    pub base_health: i32,
-    pub special: Special,
-    pub skill_values: [u8; 14],
-    pub skill_offsets: [u8; 14],
     pub ai: AiData,
     pub factions: Vec<(GlobalFormId, u8)>,
     pub inventory: Vec<(GlobalFormId, i32)>,
     pub packages: Vec<GlobalFormId>,
+    pub template: Option<GlobalFormId>,
+    pub script: Option<GlobalFormId>,
+    pub death_item: Option<GlobalFormId>,
+    pub combat_style: Option<GlobalFormId>,
+}
+
+/// `ACBS` flag: the level is a multiplier of the player's level.
+pub const ACTOR_PC_LEVEL_MULT: u32 = 0x80;
+
+impl ActorCommon {
+    /// Whether `level` is a multiplier of the player's level.
+    pub fn levels_with_player(&self) -> bool {
+        self.flags & ACTOR_PC_LEVEL_MULT != 0
+    }
+
+    /// Read one subrecord if it is a shared one; `Ok(false)` otherwise.
+    /// `what` prefixes error names with the record type.
+    fn read(&mut self, owner: &LoadedPlugin, s: &Subrecord<'_>, what: Names) -> Result<bool> {
+        match &s.sig.0 {
+            b"EDID" => self.editor_id = Some(s.as_zstring()),
+            b"FULL" => self.name = Some(s.as_zstring()),
+            b"ACBS" => {
+                let mut r = sized(s, what.acbs, 24)?;
+                self.flags = r.u32()?;
+                self.fatigue = r.u16()?;
+                self.barter_gold = r.u16()?;
+                self.level = r.i16()?;
+                self.calc_level = (r.u16()?, r.u16()?);
+                self.speed_multiplier = r.u16()?;
+                self.karma = r.f32()?;
+                self.disposition_base = r.i16()?;
+                self.template_flags = r.u16()?;
+            }
+            b"AIDT" => {
+                let mut r = sized(s, what.aidt, 20)?;
+                let [aggression, confidence, energy, responsibility, mood] = r.array::<5>()?;
+                r.skip(3)?;
+                let services = r.u32()?;
+                let teaches = r.i8()?;
+                let [max_training_level, assistance, aggro_radius_behavior] = r.array::<3>()?;
+                self.ai = AiData {
+                    aggression,
+                    confidence,
+                    energy,
+                    responsibility,
+                    mood,
+                    services,
+                    teaches: (teaches >= 0).then_some(teaches),
+                    max_training_level,
+                    assistance,
+                    aggro_radius_behavior,
+                    aggro_radius: r.i32()?,
+                };
+            }
+            b"SNAM" => {
+                let mut r = sized(s, what.snam, 8)?;
+                let faction = resolve(owner, r.u32()?);
+                let rank = r.u8()?;
+                self.factions.extend(faction.map(|f| (f, rank)));
+            }
+            b"CNTO" => {
+                let mut r = sized(s, what.cnto, 8)?;
+                let item = resolve(owner, r.u32()?);
+                let count = r.i32()?;
+                self.inventory.extend(item.map(|i| (i, count)));
+            }
+            b"PKID" => self.packages.extend(form(owner, s, what.form)?),
+            b"TPLT" => self.template = form(owner, s, what.form)?,
+            b"SCRI" => self.script = form(owner, s, what.form)?,
+            b"INAM" => self.death_item = form(owner, s, what.form)?,
+            b"ZNAM" => self.combat_style = form(owner, s, what.form)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
+/// Error names for the shared subrecords of one record type.
+#[derive(Clone, Copy)]
+struct Names {
+    acbs: &'static str,
+    aidt: &'static str,
+    snam: &'static str,
+    cnto: &'static str,
+    form: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Npc {
+    pub common: ActorCommon,
+    pub base_health: i32,
+    pub special: Special,
+    pub skill_values: [u8; 14],
+    pub skill_offsets: [u8; 14],
     pub race: Option<GlobalFormId>,
     pub class: Option<GlobalFormId>,
-    pub template: Option<GlobalFormId>,
     pub voice: Option<GlobalFormId>,
-    pub script: Option<GlobalFormId>,
     pub height: f32,
     pub weight: f32,
 }
 
-/// `ACBS` flag: the level is a multiplier of the player's level.
-pub const NPC_PC_LEVEL_MULT: u32 = 0x80;
-
 impl Npc {
     pub fn parse(rec: &Record<'_>, owner: &LoadedPlugin) -> Result<Self> {
+        const NAMES: Names = Names {
+            acbs: "NPC_/ACBS",
+            aidt: "NPC_/AIDT",
+            snam: "NPC_/SNAM",
+            cnto: "NPC_/CNTO",
+            form: "NPC_ form link",
+        };
         let mut n = Npc {
             height: 1.0,
             ..Default::default()
         };
         for s in rec.subrecords()? {
+            if n.common.read(owner, &s, NAMES)? {
+                continue;
+            }
             match &s.sig.0 {
-                b"EDID" => n.editor_id = Some(s.as_zstring()),
-                b"FULL" => n.name = Some(s.as_zstring()),
-                b"ACBS" => {
-                    let mut r = sized(&s, "NPC_/ACBS", 24)?;
-                    n.flags = r.u32()?;
-                    n.fatigue = r.u16()?;
-                    n.barter_gold = r.u16()?;
-                    n.level = r.i16()?;
-                    n.calc_level = (r.u16()?, r.u16()?);
-                    n.speed_multiplier = r.u16()?;
-                    n.karma = r.f32()?;
-                    n.disposition_base = r.i16()?;
-                    n.template_flags = r.u16()?;
-                }
                 b"DATA" => {
                     let mut r = sized(&s, "NPC_/DATA", 11)?;
                     n.base_health = r.i32()?;
@@ -114,45 +198,9 @@ impl Npc {
                     n.skill_values = r.array::<14>()?;
                     n.skill_offsets = r.array::<14>()?;
                 }
-                b"AIDT" => {
-                    let mut r = sized(&s, "NPC_/AIDT", 20)?;
-                    let [aggression, confidence, energy, responsibility, mood] = r.array::<5>()?;
-                    r.skip(3)?;
-                    let services = r.u32()?;
-                    let teaches = r.i8()?;
-                    let [max_training_level, assistance, aggro_radius_behavior] = r.array::<3>()?;
-                    n.ai = AiData {
-                        aggression,
-                        confidence,
-                        energy,
-                        responsibility,
-                        mood,
-                        services,
-                        teaches: (teaches >= 0).then_some(teaches),
-                        max_training_level,
-                        assistance,
-                        aggro_radius_behavior,
-                        aggro_radius: r.i32()?,
-                    };
-                }
-                b"SNAM" => {
-                    let mut r = sized(&s, "NPC_/SNAM", 8)?;
-                    let faction = resolve(owner, r.u32()?);
-                    let rank = r.u8()?;
-                    n.factions.extend(faction.map(|f| (f, rank)));
-                }
-                b"CNTO" => {
-                    let mut r = sized(&s, "NPC_/CNTO", 8)?;
-                    let item = resolve(owner, r.u32()?);
-                    let count = r.i32()?;
-                    n.inventory.extend(item.map(|i| (i, count)));
-                }
-                b"PKID" => n.packages.extend(form(owner, &s, "NPC_/PKID")?),
                 b"RNAM" => n.race = form(owner, &s, "NPC_/RNAM")?,
                 b"CNAM" => n.class = form(owner, &s, "NPC_/CNAM")?,
-                b"TPLT" => n.template = form(owner, &s, "NPC_/TPLT")?,
                 b"VTCK" => n.voice = form(owner, &s, "NPC_/VTCK")?,
-                b"SCRI" => n.script = form(owner, &s, "NPC_/SCRI")?,
                 b"NAM6" => n.height = sized(&s, "NPC_/NAM6", 4)?.f32()?,
                 b"NAM7" => n.weight = sized(&s, "NPC_/NAM7", 4)?.f32()?,
                 _ => {}
@@ -160,10 +208,74 @@ impl Npc {
         }
         Ok(n)
     }
+}
 
-    /// Whether `level` is a multiplier of the player's level.
-    pub fn levels_with_player(&self) -> bool {
-        self.flags & NPC_PC_LEVEL_MULT != 0
+/// A creature (`CREA`): `DATA` (17 bytes) is type (u8), combat, magic and
+/// stealth skill (u8 each), health (i16), 2 padding, damage (i16), then
+/// S.P.E.C.I.A.L.; `RNAM` attack reach (u8); `TNAM` turning speed, `BNAM`
+/// base scale and `WNAM` foot weight (f32 each); `NIFZ` the body part
+/// meshes (zero-separated paths).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Creature {
+    pub common: ActorCommon,
+    pub kind: u8,
+    pub combat_skill: u8,
+    pub magic_skill: u8,
+    pub stealth_skill: u8,
+    pub health: i16,
+    pub damage: i16,
+    pub special: Special,
+    pub attack_reach: u8,
+    pub turning_speed: f32,
+    pub base_scale: f32,
+    pub foot_weight: f32,
+    pub model: Option<String>,
+    pub body_parts: Vec<String>,
+}
+
+impl Creature {
+    pub fn parse(rec: &Record<'_>, owner: &LoadedPlugin) -> Result<Self> {
+        const NAMES: Names = Names {
+            acbs: "CREA/ACBS",
+            aidt: "CREA/AIDT",
+            snam: "CREA/SNAM",
+            cnto: "CREA/CNTO",
+            form: "CREA form link",
+        };
+        let mut c = Creature {
+            base_scale: 1.0,
+            ..Default::default()
+        };
+        for s in rec.subrecords()? {
+            if c.common.read(owner, &s, NAMES)? {
+                continue;
+            }
+            match &s.sig.0 {
+                b"DATA" => {
+                    let mut r = sized(&s, "CREA/DATA", 17)?;
+                    [c.kind, c.combat_skill, c.magic_skill, c.stealth_skill] = r.array::<4>()?;
+                    c.health = r.i16()?;
+                    r.skip(2)?;
+                    c.damage = r.i16()?;
+                    c.special = r.array::<7>()?;
+                }
+                b"RNAM" => c.attack_reach = sized(&s, "CREA/RNAM", 1)?.u8()?,
+                b"TNAM" => c.turning_speed = sized(&s, "CREA/TNAM", 4)?.f32()?,
+                b"BNAM" => c.base_scale = sized(&s, "CREA/BNAM", 4)?.f32()?,
+                b"WNAM" => c.foot_weight = sized(&s, "CREA/WNAM", 4)?.f32()?,
+                b"MODL" => c.model = Some(s.as_zstring()),
+                b"NIFZ" => {
+                    c.body_parts = s
+                        .data
+                        .split(|&b| b == 0)
+                        .filter(|p| !p.is_empty())
+                        .map(|p| String::from_utf8_lossy(p).into_owned())
+                        .collect()
+                }
+                _ => {}
+            }
+        }
+        Ok(c)
     }
 }
 

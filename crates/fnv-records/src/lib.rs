@@ -16,7 +16,9 @@ pub mod land;
 pub mod settings;
 pub mod weapon;
 pub mod weather;
-pub use actors::{AiData, Class, Faction, FactionRelation, Npc, Race, Rank, Special};
+pub use actors::{
+    ActorCommon, AiData, Class, Creature, Faction, FactionRelation, Npc, Race, Rank, Special,
+};
 pub use items::{Ammo, Armor, Effect, Ingestible};
 pub use land::{Land, LandLayer, LAND_GRID};
 pub use settings::{GameSetting, Global, GlobalKind, SettingValue};
