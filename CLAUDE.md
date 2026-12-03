@@ -1,0 +1,35 @@
+# Working rules for this repository
+
+Personal research project: a 64-bit Rust engine for Fallout: New Vegas. See `README.md` for the roadmap
+and `STATUS.md` for where work stands. Most sessions here are unattended scheduled runs.
+
+## Each session
+
+1. Read `STATUS.md`. Take the first unchecked item in **Next up**. If it's too big for one session,
+   split it in `STATUS.md` and do the first piece.
+2. Do the work. Every change keeps `cargo test`, `cargo clippy --all-targets` (no warnings) and
+   `cargo build --release` green. Add tests with every feature.
+3. Update `STATUS.md`: tick the item, add follow-ups you discovered, append one line to the **Log**
+   (date, what changed, anything learned about the game's formats).
+4. Commit with a clear message and push to `main`. Small, frequent commits.
+5. Message the owner only when a **milestone** (marked 🏁 in `STATUS.md`) is ready to test on their PC,
+   or when a decision truly can't be made without them. Otherwise stay quiet.
+
+## Reference material
+
+- Behaviour reference: the matching decompilation at https://github.com/momusdigital/fnv_decomp
+  (clone with `--depth 1`; read `src/` and `include/` for class layouts, formulas and file formats).
+  Port logic into idiomatic Rust; don't transliterate C++ line by line.
+- Game data lives only on the owner's PC (`E:\SteamLibrary\steamapps\common\Fallout New Vegas\Data`).
+  Cloud sessions don't have it, so test with synthetic data built in the tests. Code that needs real
+  files reads them from the `FNV_DATA` environment variable and is skipped (`#[ignore]` or an early
+  return) when it isn't set.
+
+## Hard rules
+
+- Never commit game data, executables, BSA/ESM contents, extracted assets or bytes from them.
+- Keep the repository private: it contains logic ported from the decomp.
+- Match the game's behaviour, including its quirks (e.g. zlib checksums are not verified because the
+  game's patched zlib doesn't verify them, and shipped data depends on that).
+- Prefer the standard library; add a crate only when it saves real work, and note why in the log.
+- Windows x64 is the primary target; keep everything building on Linux too (CI and cloud sessions).

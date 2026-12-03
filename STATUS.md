@@ -1,0 +1,43 @@
+# Status
+
+Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on their PC.
+
+## Next up
+
+- [ ] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
+      `cargo build --release` on `ubuntu-latest` and `windows-latest`.
+- [ ] `fnv-esm`: typed subrecord readers (little-endian structs, lstring/zstring, form-ID arrays) and
+      a `RecordType` enum covering all 107 record types found in FalloutNV.esm.
+- [ ] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
+      a global index; overrides resolve last-loaded-wins).
+- [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
+      `ARMO`, `MISC`, `ALCH`, `NPC_`, `CREA`, `RACE`, `CELL`, `REFR`, `ACHR`, `WRLD`, `LAND`, `STAT`.
+- [ ] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
+      0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
+      (versioned interface queries, `extern "C"` load/query entry points), event dispatch, co-save
+      format. Study the xNVSE sources (github.com/xNVSE/NVSE) and the decomp's script runner
+      for behaviour; write original code.
+- [ ] `fnv-esm`: `SCPT` + `SCTX`/`SCDA` parsing and a bytecode disassembler that names vanilla and
+      NVSE opcodes; run it over every script in FalloutNV.esm + DLC without unknown opcodes.
+- [ ] `fnv-bsa`: BSA v104 reader (folder/file hash tables, compressed files, embedded names flag),
+      with an `esmdump`-style `bsadump` CLI.
+- [ ] `fnv-vfs`: virtual file system: BSAs in load order, loose files override, archive invalidation.
+- [ ] 🏁 **Milestone 1 (data layer)**: `fnvtool` CLI that loads FalloutNV.esm + all DLC + BSAs and
+      prints any record by EditorID or FormID with resolved overrides, and extracts any asset path.
+- [ ] `fnv-nif`: NIF 20.2.0.7 reader (header, block types used by FNV meshes: NiNode, NiTriShape,
+      NiTriStrips, BSShaderPPLightingProperty, NiTexturingProperty, NiSkinInstance…).
+- [ ] `fnv-render`: wgpu renderer skeleton, DDS textures (BC1/BC3/BC5), static mesh drawing.
+- [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
+- [ ] Cell loading: interior cells (references → meshes → transforms), then exterior LAND terrain.
+- [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
+
+## Verified against real data
+
+- 2026-12-03: `esmdump --verify` parses every record in FalloutNV.esm (465,016 records,
+  2,321,456 subrecords, 33,179 compressed, 3.75 s release build) and all 9 DLC/pack masters.
+
+## Log
+
+- 2026-12-03: Workspace, `fnv-esm` (TES4 header, masters, nested groups, `XXXX`, std-only zlib) and
+  `esmdump`. Found that LAND 0x00150FC0 in FalloutNV.esm has a wrong Adler-32 trailer; the game's
+  patched zlib skips the check, so the reader does too.

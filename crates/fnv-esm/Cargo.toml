@@ -1,0 +1,8 @@
+[package]
+name = "fnv-esm"
+description = "Reader for Fallout: New Vegas plugin files (ESM/ESP, TES4 record format)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1,0 +1,9 @@
+[package]
+name = "esmdump"
+description = "Summarise or dump the records in an FNV plugin file"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-esm = { path = "../fnv-esm" }
