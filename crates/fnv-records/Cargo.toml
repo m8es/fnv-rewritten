@@ -1,0 +1,9 @@
+[package]
+name = "fnv-records"
+description = "Typed views of FNV records: objects, references, cells, worldspaces, terrain"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-esm = { path = "../fnv-esm" }

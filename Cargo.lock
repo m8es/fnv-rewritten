@@ -29,6 +29,13 @@ name = "fnv-esm"
 version = "0.1.0"
 
 [[package]]
+name = "fnv-records"
+version = "0.1.0"
+dependencies = [
+ "fnv-esm",
+]
+
+[[package]]
 name = "fnv-script"
 version = "0.1.0"
 dependencies = [

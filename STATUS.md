@@ -21,8 +21,11 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [ ] Source-like disassembler: print decoded statements with names for refs (EditorIDs via the
       load order), locals (SCVR names) and commands; round-trip check against SCTX for vanilla scripts
       (normalised: case, whitespace, comments, short names).
-- [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
-      `ARMO`, `MISC`, `ALCH`, `NPC_`, `CREA`, `RACE`, `CELL`, `REFR`, `ACHR`, `WRLD`, `LAND`, `STAT`.
+- [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
+      (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
+      `LandTexture`, `TextureSet`.
+- [ ] `fnv-records` (gameplay set): `GMST`, `GLOB`, `WEAP` (DNAM/CRDT), `AMMO`, `ARMO`, `ALCH`, `NPC_`,
+      `CREA`, `RACE`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`, `FACT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
       (versioned interface queries, `extern "C"` load/query entry points), event dispatch, co-save
@@ -99,3 +102,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: `fnvtool` (info / record / asset / find / script): reads plugins.txt from %LOCALAPPDATA%,
   SArchiveList from My Games Fallout.ini (fallback Fallout_default.ini), exe next to Data.
   Milestone 1 ready for testing on the owner's PC.
+- 2026-12-03: `fnv-records` render set. Real data (10 masters): 420,066 REFR, 44,592 CELL (44,076
+  exterior), 42,474 LAND (41,990 with heights, range -7,224..31,024 units), 9,688 STAT, 41 WRLD, all
+  parsed with strict sizes. XCLC is 8 bytes in 11 old cells. VHGT: f32 offset + 33×33 i8 deltas
+  accumulated down column 0 then along rows, ×8.

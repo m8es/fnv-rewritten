@@ -1,0 +1,182 @@
+use super::*;
+use fnv_esm::{LoadOrder, Plugin};
+
+fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut v = sig.to_vec();
+    v.extend_from_slice(&(data.len() as u16).to_le_bytes());
+    v.extend_from_slice(data);
+    v
+}
+
+fn record(sig: &[u8; 4], flags: u32, id: u32, body: &[u8]) -> Vec<u8> {
+    let mut v = sig.to_vec();
+    v.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    v.extend_from_slice(&flags.to_le_bytes());
+    v.extend_from_slice(&id.to_le_bytes());
+    v.extend_from_slice(&[0; 8]);
+    v.extend_from_slice(body);
+    v
+}
+
+/// A load order of Base.esm + Mod.esp (master Base.esm) holding `records`
+/// in Mod.esp, so form IDs with index 0 resolve to Base and 1 to Mod.
+fn load(records: &[Vec<u8>]) -> LoadOrder {
+    let mut hedr = 1.34f32.to_le_bytes().to_vec();
+    hedr.extend_from_slice(&[0; 8]);
+    let mut lo = LoadOrder::new();
+    lo.add(
+        "Base.esm",
+        Plugin::from_bytes(record(b"TES4", 1, 0, &sub(b"HEDR", &hedr))).unwrap(),
+    )
+    .unwrap();
+    let mut h = sub(b"HEDR", &hedr);
+    h.extend(sub(b"MAST", b"Base.esm\0"));
+    h.extend(sub(b"DATA", &[0; 8]));
+    let mut file = record(b"TES4", 0, 0, &h);
+    for r in records {
+        file.extend_from_slice(r);
+    }
+    lo.add("Mod.esp", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    lo
+}
+
+fn first(lo: &LoadOrder) -> (&LoadedPlugin, Record<'_>) {
+    let p = lo.plugin(1).unwrap();
+    let mut off = None;
+    p.plugin
+        .for_each_record(|_, r| {
+            off.get_or_insert(r.offset);
+            Ok(())
+        })
+        .unwrap();
+    (p, p.plugin.record_at(off.unwrap()).unwrap())
+}
+
+#[test]
+fn parses_static_with_model_and_bounds() {
+    let mut body = sub(b"EDID", b"RockA\0");
+    let mut obnd = Vec::new();
+    for v in [-10i16, -20, -5, 10, 20, 30] {
+        obnd.extend_from_slice(&v.to_le_bytes());
+    }
+    body.extend(sub(b"OBND", &obnd));
+    body.extend(sub(b"MODL", b"Landscape\\Rocks\\RockA.NIF\0"));
+    let lo = load(&[record(b"STAT", 0, 0x0100_0800, &body)]);
+    let (p, r) = first(&lo);
+    let o = BaseObject::parse(&r, p).unwrap();
+    assert_eq!(o.kind, Some(RecordType::Stat));
+    assert_eq!(o.bounds.unwrap().max, [10, 20, 30]);
+    assert_eq!(
+        o.mesh_path().as_deref(),
+        Some("meshes\\Landscape\\Rocks\\RockA.NIF")
+    );
+}
+
+#[test]
+fn parses_reference_placement_and_enable_parent() {
+    let mut data = Vec::new();
+    for v in [100.0f32, -200.0, 50.5, 0.0, 0.0, 1.5] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut body = sub(b"NAME", &0x0000_1234u32.to_le_bytes()); // base from Base.esm
+    body.extend(sub(b"XSCL", &2.0f32.to_le_bytes()));
+    let mut xesp = 0x0100_0900u32.to_le_bytes().to_vec(); // parent in Mod.esp
+    xesp.extend_from_slice(&[1, 0, 0, 0]);
+    body.extend(sub(b"XESP", &xesp));
+    body.extend(sub(b"DATA", &data));
+    let lo = load(&[record(
+        b"REFR",
+        fnv_esm::flags::INITIALLY_DISABLED,
+        0x0100_0801,
+        &body,
+    )]);
+    let (p, r) = first(&lo);
+    let pl = Placed::parse(&r, p).unwrap();
+    assert_eq!(pl.base, Some(GlobalFormId(0x0000_1234)));
+    assert_eq!(pl.position, [100.0, -200.0, 50.5]);
+    assert_eq!(pl.rotation[2], 1.5);
+    assert_eq!(pl.scale, 2.0);
+    assert_eq!(pl.enable_parent, Some((GlobalFormId(0x0100_0900), true)));
+    assert!(pl.initially_disabled && !pl.persistent);
+}
+
+#[test]
+fn rejects_wrong_sizes() {
+    let body = sub(b"DATA", &[0; 20]);
+    let lo = load(&[record(b"REFR", 0, 0x0100_0801, &body)]);
+    let (p, r) = first(&lo);
+    assert!(Placed::parse(&r, p).is_err());
+}
+
+#[test]
+fn parses_cell_grid_and_lighting() {
+    let mut body = sub(b"EDID", b"Wasteland\0");
+    body.extend(sub(b"DATA", &[0x02]));
+    let mut xclc = (-3i32).to_le_bytes().to_vec();
+    xclc.extend_from_slice(&7i32.to_le_bytes());
+    xclc.extend_from_slice(&[0; 4]);
+    body.extend(sub(b"XCLC", &xclc));
+    let mut xcll = vec![10, 20, 30, 0, 40, 50, 60, 0, 70, 80, 90, 0];
+    for v in [100.0f32, 5000.0] {
+        xcll.extend_from_slice(&v.to_le_bytes());
+    }
+    xcll.extend_from_slice(&45i32.to_le_bytes());
+    xcll.extend_from_slice(&90i32.to_le_bytes());
+    for v in [1.0f32, 6000.0, 1.0] {
+        xcll.extend_from_slice(&v.to_le_bytes());
+    }
+    body.extend(sub(b"XCLL", &xcll));
+    body.extend(sub(b"XCLW", &(-100.0f32).to_le_bytes()));
+    let lo = load(&[record(b"CELL", 0, 0x0100_0802, &body)]);
+    let (p, r) = first(&lo);
+    let c = Cell::parse(&r, p).unwrap();
+    assert!(!c.is_interior());
+    assert_eq!(c.grid, Some((-3, 7)));
+    let l = c.lighting.unwrap();
+    assert_eq!(
+        (l.ambient, l.fog_color, l.fog_far, l.directional_rotation_z),
+        ([10, 20, 30], [70, 80, 90], 5000.0, 90)
+    );
+    assert_eq!(c.water_height, Some(-100.0));
+}
+
+#[test]
+fn decodes_heights_row_by_row() {
+    let mut v = 2.0f32.to_le_bytes().to_vec(); // base offset
+    let mut deltas = vec![0u8; LAND_GRID * LAND_GRID];
+    deltas[0] = 1; // first vertex: 2 + 1 = 3
+    deltas[1] = 2; // next in row: 5
+    deltas[LAND_GRID] = (-1i8) as u8; // second row starts at 3 - 1 = 2
+    deltas[LAND_GRID + 1] = 4; // 6
+    v.extend(deltas);
+    v.extend_from_slice(&[0; 3]);
+    let h = land::decode_heights(&v).unwrap();
+    assert_eq!(&h[..3], &[24.0, 40.0, 40.0]);
+    assert_eq!(&h[LAND_GRID..LAND_GRID + 2], &[16.0, 48.0]);
+    assert!(land::decode_heights(&v[..100]).is_err());
+}
+
+#[test]
+fn parses_land_texture_layers() {
+    let mut body = sub(b"DATA", &1u32.to_le_bytes());
+    let mut btxt = 0x0000_0AAAu32.to_le_bytes().to_vec();
+    btxt.extend_from_slice(&[2, 0, 0, 0]);
+    body.extend(sub(b"BTXT", &btxt));
+    let mut atxt = 0x0000_0BBBu32.to_le_bytes().to_vec();
+    atxt.extend_from_slice(&[1, 0]);
+    atxt.extend_from_slice(&3u16.to_le_bytes());
+    body.extend(sub(b"ATXT", &atxt));
+    let mut vtxt = 5u16.to_le_bytes().to_vec();
+    vtxt.extend_from_slice(&[0, 0]);
+    vtxt.extend_from_slice(&0.25f32.to_le_bytes());
+    body.extend(sub(b"VTXT", &vtxt));
+    let lo = load(&[record(b"LAND", 0, 0x0100_0803, &body)]);
+    let (p, r) = first(&lo);
+    let l = Land::parse(&r, p).unwrap();
+    assert_eq!(l.base[2], Some(GlobalFormId(0xAAA)));
+    assert_eq!(l.layers.len(), 1);
+    assert_eq!((l.layers[0].quadrant, l.layers[0].layer), (1, 3));
+    assert_eq!(l.layers[0].opacity, vec![(5, 0.25)]);
+    assert!(l.heights.is_none());
+}
