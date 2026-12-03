@@ -18,6 +18,12 @@
 //! * Each log entry of the stage whose conditions hold is logged once
 //!   (again only if the quest allows repeated stages): its flags can
 //!   complete or fail the quest, and its result script runs on the player.
+//! * Objectives are dormant, displayed, completed, or completed and
+//!   displayed. Scripts cannot change them once the quest is completed
+//!   (except by completing all of them). Displaying an objective starts
+//!   the quest; "displaying" one that is completed but hidden makes it
+//!   plain displayed again, and un-setting completion makes it dormant —
+//!   both as the original behaves.
 //! * Conditions combine as the editor documents: consecutive conditions
 //!   joined by "or" form a group, and all groups must hold.
 //!
@@ -53,6 +59,26 @@ const ENTRY_FAILS: u8 = 0x02;
 /// deeper than this are stopped.
 const MAX_SCRIPT_DEPTH: usize = 64;
 
+/// Where a quest objective stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ObjectiveState {
+    #[default]
+    Dormant,
+    Displayed,
+    Completed,
+    CompletedDisplayed,
+}
+
+impl ObjectiveState {
+    pub fn displayed(self) -> bool {
+        matches!(self, Self::Displayed | Self::CompletedDisplayed)
+    }
+
+    pub fn completed(self) -> bool {
+        matches!(self, Self::Completed | Self::CompletedDisplayed)
+    }
+}
+
 /// A quest's script, decoded once.
 struct QuestScript {
     script: EmbeddedScript,
@@ -73,6 +99,8 @@ pub struct QuestState {
     pub stage: u8,
     /// Per stage of `def.stages`: done, and which entries were logged.
     progress: Vec<(bool, Vec<bool>)>,
+    /// State of each objective of `def.objectives`.
+    objectives: Vec<ObjectiveState>,
     script: Option<Rc<QuestScript>>,
     /// The quest script's variables.
     pub locals: Locals,
@@ -88,9 +116,48 @@ impl QuestState {
         self.position(stage).is_some_and(|i| self.progress[i].0)
     }
 
+    /// State of the objective numbered `index`, if the quest has it.
+    pub fn objective(&self, index: i32) -> Option<ObjectiveState> {
+        let i = self.def.objectives.iter().position(|o| o.index == index)?;
+        Some(self.objectives[i])
+    }
+
+    /// Change an objective as a script would; false if it does not exist.
+    fn set_objective(&mut self, index: i32, change: ObjectiveChange) -> bool {
+        let Some(i) = self.def.objectives.iter().position(|o| o.index == index) else {
+            return false;
+        };
+        if self.completed {
+            return true;
+        }
+        let now = self.objectives[i];
+        let new = match change {
+            ObjectiveChange::Display(true) if now.displayed() => return true,
+            ObjectiveChange::Display(true) => ObjectiveState::Displayed,
+            ObjectiveChange::Complete(true) if now.completed() => return true,
+            ObjectiveChange::Complete(true) if now.displayed() => {
+                ObjectiveState::CompletedDisplayed
+            }
+            ObjectiveChange::Complete(true) => ObjectiveState::Completed,
+            ObjectiveChange::Display(false) | ObjectiveChange::Complete(false) => {
+                ObjectiveState::Dormant
+            }
+        };
+        // Showing an objective starts its quest.
+        self.running |= new == ObjectiveState::Displayed;
+        self.objectives[i] = new;
+        true
+    }
+
     fn repeats(&self) -> bool {
         self.def.flags & QUEST_REPEAT_STAGES != 0
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ObjectiveChange {
+    Display(bool),
+    Complete(bool),
 }
 
 /// Whose variables a running script uses, and which plugin its forms are
@@ -165,6 +232,7 @@ impl<'a> Game<'a> {
                                 .iter()
                                 .map(|s| (false, vec![false; s.entries.len()]))
                                 .collect(),
+                            objectives: vec![ObjectiveState::Dormant; def.objectives.len()],
                             script: None,
                             locals: Locals::default(),
                             def,
@@ -250,6 +318,38 @@ impl<'a> Game<'a> {
             .get_mut(&id)
             .map(|q| q.running = false)
             .is_some()
+    }
+
+    /// `SetObjectiveDisplayed`: false if the quest or objective does not
+    /// exist.
+    pub fn set_objective_displayed(&mut self, id: GlobalFormId, index: i32, on: bool) -> bool {
+        self.quests
+            .get_mut(&id)
+            .is_some_and(|q| q.set_objective(index, ObjectiveChange::Display(on)))
+    }
+
+    /// `SetObjectiveCompleted`: false if the quest or objective does not
+    /// exist.
+    pub fn set_objective_completed(&mut self, id: GlobalFormId, index: i32, on: bool) -> bool {
+        self.quests
+            .get_mut(&id)
+            .is_some_and(|q| q.set_objective(index, ObjectiveChange::Complete(on)))
+    }
+
+    /// `CompleteAllObjectives`: every objective becomes completed, staying
+    /// displayed if it was. Works on completed quests too.
+    pub fn complete_all_objectives(&mut self, id: GlobalFormId) -> bool {
+        let Some(q) = self.quests.get_mut(&id) else {
+            return false;
+        };
+        for o in &mut q.objectives {
+            *o = if o.displayed() {
+                ObjectiveState::CompletedDisplayed
+            } else {
+                ObjectiveState::Completed
+            };
+        }
+        true
     }
 
     /// Set a quest stage (see the module notes). False if the quest or the

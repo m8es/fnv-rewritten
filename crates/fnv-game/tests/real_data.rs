@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        8,
+        17,
         "every implemented command is in the table"
     );
 
@@ -103,4 +103,18 @@ fn every_stage_of_every_quest_can_be_set() {
             .collect::<Vec<_>>()
     );
     assert!(set > 1000);
+    // The stage scripts moved objectives: many quests end with some shown
+    // or completed.
+    let touched = ids
+        .values()
+        .filter_map(|id| game.quest(*id))
+        .filter(|q| {
+            q.def
+                .objectives
+                .iter()
+                .any(|o| q.objective(o.index) != Some(fnv_game::ObjectiveState::Dormant))
+        })
+        .count();
+    eprintln!("{touched} quests have objectives shown or completed");
+    assert!(touched > 100);
 }

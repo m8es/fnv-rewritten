@@ -11,6 +11,9 @@ const GET_QUEST_RUNNING: u16 = 0x1004;
 const STOP_QUEST: u16 = 0x1005;
 const GET_GLOBAL_VALUE: u16 = 0x1006;
 const UNKNOWN: u16 = 0x1007;
+const SET_OBJECTIVE_DISPLAYED: u16 = 0x1008;
+const SET_OBJECTIVE_COMPLETED: u16 = 0x1009;
+const GET_QUEST_VARIABLE: u16 = 0x100A;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -45,6 +48,9 @@ fn tables() -> ExeTables {
         (STOP_QUEST, "StopQuest", &[0]),
         (GET_GLOBAL_VALUE, "GetGlobalValue", &[0]),
         (UNKNOWN, "NotImplementedYet", &[]),
+        (SET_OBJECTIVE_DISPLAYED, "SetObjectiveDisplayed", &[0, 1, 1]),
+        (SET_OBJECTIVE_COMPLETED, "SetObjectiveCompleted", &[0, 1, 1]),
+        (GET_QUEST_VARIABLE, "GetQuestVariable", &[0, 1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -191,12 +197,25 @@ fn load_order() -> LoadOrder {
     a.extend(condition(false, 99.0, GET_GLOBAL_VALUE, [GLOBAL, 0], false));
     a.extend(script_subs(&call(SET_STAGE, &[1], &[30]), &[QUEST_B]));
 
+    a.extend(sub(b"QOBJ", &5i32.to_le_bytes()));
+    a.extend(sub(b"NNAM", b"Finish up.\0"));
+
     let mut b = sub(b"EDID", b"QuestB\0");
     b.extend(sub(b"DATA", &[0, 50, 0, 0, 0, 0, 0, 0]));
     b.extend(sub(b"INDX", &20i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[0]));
     b.extend(script_subs(&call(SET_STAGE, &[1], &[20]), &[QUEST_A]));
     b.extend(sub(b"INDX", &30i16.to_le_bytes()));
+    // Stage 40: shows objective 10 and completes objective 20.
+    let mut result40 = call(SET_OBJECTIVE_DISPLAYED, &[1], &[10, 1]);
+    result40.extend(call(SET_OBJECTIVE_COMPLETED, &[1], &[20, 1]));
+    b.extend(sub(b"INDX", &40i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&result40, &[QUEST_B]));
+    for objective in [10i32, 20] {
+        b.extend(sub(b"QOBJ", &objective.to_le_bytes()));
+        b.extend(sub(b"NNAM", b"Do the thing.\0"));
+    }
 
     let mut glob = sub(b"EDID", b"SomeGlobal\0");
     glob.extend(sub(b"FNAM", b"f"));
@@ -223,7 +242,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 6, "every named command the table has");
+    assert_eq!(g.command_count(), 9, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -333,4 +352,82 @@ fn condition_groups() {
     // An unimplemented function reads 0 and is counted.
     assert!(check(vec![condition(false, 0.0, UNKNOWN, [0, 0], false)]));
     assert_eq!(g.missing_conditions, BTreeMap::from([(7, 1)]));
+}
+
+#[test]
+fn objectives() {
+    use ObjectiveState::*;
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let state = |g: &Game<'_>, i| g.quest(B).unwrap().objective(i);
+    assert_eq!(
+        (state(&g, 10), state(&g, 20), state(&g, 30)),
+        (Some(Dormant), Some(Dormant), None)
+    );
+
+    // Through scripts: B 40 shows objective 10 (starting B) and completes 20.
+    assert!(g.stop_quest(B) && g.set_stage(B, 40));
+    assert_eq!(
+        (state(&g, 10), state(&g, 20)),
+        (Some(Displayed), Some(Completed))
+    );
+    assert!(g.quest(B).unwrap().running);
+
+    // Completing a displayed objective keeps it displayed.
+    assert!(g.set_objective_completed(B, 10, true));
+    assert_eq!(state(&g, 10), Some(CompletedDisplayed));
+    // "Displaying" a completed, hidden objective makes it plain displayed.
+    assert!(g.set_objective_displayed(B, 20, true));
+    assert_eq!(state(&g, 20), Some(Displayed));
+    // Un-setting completion (or display) makes it dormant.
+    assert!(g.set_objective_completed(B, 10, false));
+    assert_eq!(state(&g, 10), Some(Dormant));
+    assert!(!g.set_objective_displayed(B, 30, true), "no such objective");
+
+    assert!(g.complete_all_objectives(B));
+    assert_eq!(
+        (state(&g, 10), state(&g, 20)),
+        (Some(Completed), Some(CompletedDisplayed))
+    );
+
+    // Once the quest is completed, scripts cannot change objectives.
+    let mut g = Game::new(&lo, &t).unwrap();
+    assert!(
+        g.set_stage(B, 20),
+        "B 20 sets A 20, completing A (B is at 20)"
+    );
+    assert!(g.quest(A).unwrap().completed);
+    assert!(g.set_objective_displayed(A, 5, true));
+    assert_eq!(g.quest(A).unwrap().objective(5), Some(Dormant));
+    // ...except by completing all of them.
+    assert!(g.complete_all_objectives(A));
+    assert_eq!(g.quest(A).unwrap().objective(5), Some(Completed));
+
+    // The quest-variable condition reads a quest script's variable.
+    assert!(g.set_stage(A, 10), "its result sets A.fTimer to 7");
+    let hedr = {
+        let mut h = 1.34f32.to_le_bytes().to_vec();
+        h.extend_from_slice(&[0; 8]);
+        h
+    };
+    let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+    file.extend(record(
+        b"QUST",
+        0x900,
+        &condition(false, 7.0, GET_QUEST_VARIABLE, [QUEST_A, 1], false),
+    ));
+    let mut other = LoadOrder::new();
+    other
+        .add("C.esm", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    let p = other.plugin(0).unwrap();
+    let mut conditions = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            conditions = Quest::parse(r, p)?.conditions;
+            Ok(())
+        })
+        .unwrap();
+    assert!(g.conditions_hold(0, &conditions));
+    assert!(g.missing_conditions.is_empty());
 }

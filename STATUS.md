@@ -28,11 +28,12 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-game`: game state (globals, quests with stages/entries/flags, quest script instances) as the VM's
       world; commands GetStage, GetStageDone, SetStage, GetQuestRunning, GetQuestCompleted, StartQuest,
       StopQuest, GetGlobalValue (+ condition forms); conditions with or-groups.
-- [ ] Commands next, by use in stage results: SetObjectiveDisplayed/Completed + GetObjective* (objective
-      state), CompleteAllObjectives, CompleteQuest/FailQuest, SetQuestDelay, GetQuestVariable/GetScriptVariable
-      conditions, IsXBox/IsPS3/IsWin32; then reference state (Enable/Disable/GetDisabled, SetDestroyed, Lock/
-      UnLock), RewardXP/AddReputation (player state). `fnvtool scripts --missing` over the load order. Quest
-      script scheduling (delay, GameMode each interval). NVSE `while`/arrays/strings per docs/fnvse64.md.
+- [x] Objectives (state + SetObjectiveDisplayed/Completed, GetObjectiveDisplayed/Completed,
+      CompleteAllObjectives), GetQuestVariable condition, IsWin32/IsXBox/IsPS3.
+- [ ] Commands next, by use in stage results: reference state (Enable/Disable/GetDisabled, SetDestroyed,
+      Lock/UnLock), player state (RewardXP, AddReputation, AddItem/RemoveItem/GetItemCount), CompleteQuest/
+      FailQuest, SetQuestDelay, GetScriptVariable; `fnvtool scripts --missing` over the load order; quest
+      script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings per docs/fnvse64.md.
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
@@ -327,3 +328,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   stages runs every result script; 91 unimplemented commands called 1,889 times, led by SetObjectiveDisplayed
   411, SetObjectiveCompleted 233, Enable 117, RewardXP 111, Disable 107, UnLock 95, AddReputation 68.
   VCG01 stage 0's result stops VCG00 and sets fTimer 0.2 / bRunTimer 1 as its source says.
+- 2026-12-03: Objectives. Original rules: states dormant/displayed/completed/completed+displayed; the Set
+  commands do nothing on a completed quest; SetObjectiveDisplayed 1 on a not-displayed objective sets plain
+  "displayed" (dropping a hidden completion) and starts the quest if it is not completed; SetObjectiveCompleted
+  1 keeps the displayed bit; either command with 0 makes the objective dormant; CompleteAllObjectives has no
+  completed-quest check; Get* give 0 for a missing objective. Unimplemented calls in the all-stages run fell
+  from 1,889 to 1,139 (86 commands); conditions left: GetItemCount, GetScriptVariable.

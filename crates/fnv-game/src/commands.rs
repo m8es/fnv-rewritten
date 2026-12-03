@@ -16,6 +16,12 @@
 //! | `GetQuestCompleted quest` | 1 once the quest is completed |
 //! | `StartQuest quest` / `StopQuest quest` | starts / stops the quest |
 //! | `GetGlobalValue global` | the global's value |
+//! | `SetObjectiveDisplayed quest objective flag` | shows / hides an objective |
+//! | `SetObjectiveCompleted quest objective flag` | completes / resets an objective |
+//! | `GetObjectiveDisplayed`, `GetObjectiveCompleted` | 1 if so; 0 for a missing objective |
+//! | `CompleteAllObjectives quest` | completes every objective |
+//! | `GetQuestVariable quest variable` | condition only: a quest script variable |
+//! | `IsWin32`, `IsXBox`, `IsPS3` | 1, 0, 0 |
 
 use crate::{ConditionFn, Game};
 use fnv_esm::{FormId, GlobalFormId};
@@ -36,7 +42,28 @@ pub(crate) fn register<'a>(
     conditions: &mut HashMap<u32, ConditionFn>,
     tables: &ExeTables,
 ) {
-    let commands: [Command<'a>; 8] = [
+    let commands: [Command<'a>; 17] = [
+        ("SetObjectiveDisplayed", set_objective_displayed, None),
+        ("SetObjectiveCompleted", set_objective_completed, None),
+        (
+            "GetObjectiveDisplayed",
+            get_objective_displayed,
+            Some(c_get_objective_displayed),
+        ),
+        (
+            "GetObjectiveCompleted",
+            get_objective_completed,
+            Some(c_get_objective_completed),
+        ),
+        ("CompleteAllObjectives", complete_all_objectives, None),
+        (
+            "GetQuestVariable",
+            unused_as_command,
+            Some(c_get_quest_variable),
+        ),
+        ("IsWin32", is_win32, Some(|_, _, _| 1.0)),
+        ("IsXBox", not_this_platform, Some(|_, _, _| 0.0)),
+        ("IsPS3", not_this_platform, Some(|_, _, _| 0.0)),
         ("GetStage", get_stage, Some(c_get_stage)),
         ("GetStageDone", get_stage_done, Some(c_get_stage_done)),
         ("SetStage", set_stage, None),
@@ -153,4 +180,81 @@ fn get_global_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
 fn c_get_global_value(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
     let global = param_form(g, plugin, p[0]);
     g.global_value(global).unwrap_or(0.0) as f64
+}
+
+/// Second and third arguments as an objective number and a flag.
+fn objective_args(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<(i32, bool)> {
+    let index = g.arg_number(call.script, call.args.get(1))? as i32;
+    let on = g.arg_number(call.script, call.args.get(2))? != 0.0;
+    Some((index, on))
+}
+
+fn set_objective_displayed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let (index, on) = objective_args(g, call)?;
+    // A missing objective is a script warning in the original, not a failure.
+    g.set_objective_displayed(quest, index, on);
+    Some(0.0)
+}
+
+fn set_objective_completed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let (index, on) = objective_args(g, call)?;
+    g.set_objective_completed(quest, index, on);
+    Some(0.0)
+}
+
+fn objective(g: &Game<'_>, quest: GlobalFormId, index: i32) -> crate::ObjectiveState {
+    g.quest(quest)
+        .and_then(|q| q.objective(index))
+        .unwrap_or_default()
+}
+
+fn get_objective_displayed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let index = g.arg_number(call.script, call.args.get(1))? as i32;
+    Some(flag(objective(g, quest, index).displayed()))
+}
+
+fn c_get_objective_displayed(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, plugin, p[0]);
+    flag(objective(g, quest, p[1] as i32).displayed())
+}
+
+fn get_objective_completed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let index = g.arg_number(call.script, call.args.get(1))? as i32;
+    Some(flag(objective(g, quest, index).completed()))
+}
+
+fn c_get_objective_completed(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, plugin, p[0]);
+    flag(objective(g, quest, p[1] as i32).completed())
+}
+
+fn complete_all_objectives(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    g.complete_all_objectives(quest);
+    Some(0.0)
+}
+
+/// `GetQuestVariable` exists for conditions; scripts read `Quest.variable`
+/// directly. Called as a command it yields 0.
+fn unused_as_command(_: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
+    Some(0.0)
+}
+
+fn c_get_quest_variable(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, plugin, p[0]);
+    g.quest(quest)
+        .and_then(|q| q.locals.get(p[1]))
+        .unwrap_or(0.0)
+}
+
+fn is_win32(_: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
+    Some(1.0)
+}
+
+fn not_this_platform(_: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
+    Some(0.0)
 }
