@@ -212,10 +212,11 @@ to reach them.
       scripted package, with PackageStart/PackageChange events), RewardXP (the player's experience and
       `Event::ExperienceGained`). Coverage: 66.4%.
 - [ ] Follow-ups: perks that change XP gains and levelling up; the package an actor's own list picks.
-- [ ] **Actor values (next on the script track; SetActorValue 710 calls, GetActorValue 513).** Split:
-      (1) the value table: index, script name and flags per value from the executable's data (flag
-      0x4000 = scripts and console may not change it; flag 0x200 = Damage/Restore take the amount as
-      given instead of forcing its sign), checked against the `AVIF` records;
+- [x] Actor values, step 1: `fnv_game::actor_values`, the table of the 77 values (index, script name,
+      kind, flags, ranges). Verified on the game: in all 1,124 actor value calls that have source text,
+      the table's name for the compiled code is the name written in the source (50 values in use).
+- [ ] **Actor values, steps 2-4 (SetActorValue 710 calls, GetActorValue 513).**
+      (1) done, see above (the original registers the values in code, not in a data table);
       (2) storage per actor: base from the NPC/creature record (S.P.E.C.I.A.L., skills, health...),
       plus the modifier layers the original keeps (to establish: which layer each command writes);
       (3) commands, rules read so far: all refuse a 0x4000 value; ForceActorValue changes by
@@ -691,3 +692,4 @@ to reach them.
   so it is in the graphics stack; the likely trigger is many devices created at once by parallel tests
   on the runner's software adapter. GPU tests now take turns. Watch for a repeat: if it recurs with one
   device at a time, it needs a minimal reproduction and a report upstream.
+- 2026-12-03: Actor value table. `Program::for_each_call` now passes each call's arguments.

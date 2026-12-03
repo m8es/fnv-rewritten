@@ -291,3 +291,67 @@ fn every_stage_of_every_quest_can_be_set() {
     eprintln!("{touched} quests have objectives shown or completed");
     assert!(touched > 50);
 }
+
+/// The actor value table against the game's own scripts: wherever a
+/// script calls an actor value command, the name the table gives the
+/// compiled code is the name written in the script's source text.
+#[test]
+#[ignore = "needs FNV_DATA and FNV_EXE"]
+fn actor_value_codes_match_the_scripts_source_text() {
+    let (Ok(data), Ok(exe)) = (std::env::var("FNV_DATA"), std::env::var("FNV_EXE")) else {
+        eprintln!("FNV_DATA or FNV_EXE not set; skipping");
+        return;
+    };
+    let tables = ExeTables::from_exe(&std::fs::read(exe).unwrap()).unwrap();
+    let mut lo = LoadOrder::new();
+    let path = std::path::Path::new(&data).join("FalloutNV.esm");
+    lo.add("FalloutNV.esm", Plugin::open(path).unwrap().unwrap())
+        .unwrap();
+    let takes_actor_value: std::collections::HashSet<u16> = tables
+        .script
+        .iter()
+        .filter(|c| c.name.to_ascii_lowercase().ends_with("actorvalue"))
+        .map(|c| c.opcode)
+        .collect();
+    assert!(takes_actor_value.len() >= 8);
+    let (mut calls, mut used) = (0usize, std::collections::BTreeSet::new());
+    for id in lo.form_ids() {
+        let Some((_, rec)) = lo.get(id).unwrap() else {
+            continue;
+        };
+        let Ok(subs) = rec.subrecords() else { continue };
+        let Ok(scripts) = fnv_esm::script::EmbeddedScript::all_in(&subs) else {
+            continue;
+        };
+        for script in &scripts {
+            let (Some(source), Ok(program)) = (
+                script.source.as_ref().map(|s| s.to_ascii_lowercase()),
+                fnv_script::program::Program::compile(&tables, script),
+            ) else {
+                continue;
+            };
+            program.for_each_call(&mut |opcode, args| {
+                if !takes_actor_value.contains(&opcode) {
+                    return;
+                }
+                let Some(fnv_script::Arg::Code(code)) = args.first() else {
+                    return;
+                };
+                let value = fnv_game::actor_values::get(*code)
+                    .unwrap_or_else(|| panic!("{id}: actor value {code} is not in the table"));
+                assert!(
+                    source.contains(&value.name.to_ascii_lowercase()),
+                    "{id}: code {code} is {} in the table, which the source never names",
+                    value.name
+                );
+                calls += 1;
+                used.insert(*code);
+            });
+        }
+    }
+    eprintln!(
+        "{calls} actor value calls checked against their source; {} of 77 values used",
+        used.len()
+    );
+    assert!(calls > 1_000 && used.len() > 30);
+}

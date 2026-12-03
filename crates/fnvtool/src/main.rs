@@ -274,7 +274,7 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
                 continue;
             };
             let mut seen = BTreeSet::new();
-            program.for_each_call(&mut |opcode| {
+            program.for_each_call(&mut |opcode, _| {
                 uses.entry(opcode).or_default().0 += 1;
                 seen.insert(opcode);
             });

@@ -83,17 +83,18 @@ impl Program {
         Ok(Self { statements, blocks })
     }
 
-    /// Call `f` with the opcode of every command call in the script,
+    /// Call `f` with the opcode and arguments of every command call in the
+    /// script,
     /// including calls inside expressions and inside other calls'
     /// arguments.
-    pub fn for_each_call(&self, f: &mut dyn FnMut(u16)) {
-        fn value(v: &Value, f: &mut dyn FnMut(u16)) {
+    pub fn for_each_call(&self, f: &mut dyn FnMut(u16, &[Arg])) {
+        fn value(v: &Value, f: &mut dyn FnMut(u16, &[Arg])) {
             if let Value::Call(c) = v {
-                f(c.opcode);
+                f(c.opcode, &c.args);
                 args(&c.args, f);
             }
         }
-        fn args(list: &[Arg], f: &mut dyn FnMut(u16)) {
+        fn args(list: &[Arg], f: &mut dyn FnMut(u16, &[Arg])) {
             for a in list {
                 match a {
                     Arg::Value(v) => value(v, f),
@@ -102,7 +103,7 @@ impl Program {
                 }
             }
         }
-        fn expr(e: &Expr, f: &mut dyn FnMut(u16)) {
+        fn expr(e: &Expr, f: &mut dyn FnMut(u16, &[Arg])) {
             for t in &e.tokens {
                 if let Token::Value(v) = t {
                     value(v, f);
@@ -114,7 +115,7 @@ impl Program {
                 Stmt::Call {
                     opcode, args: a, ..
                 } => {
-                    f(*opcode);
+                    f(*opcode, a);
                     args(a, f);
                 }
                 Stmt::Set { expr: e, .. }
@@ -281,7 +282,7 @@ mod tests {
         code.extend(stmt(0x19, &[]));
         let p = Program::compile(&tables(), &script(code)).unwrap();
         let mut seen = Vec::new();
-        p.for_each_call(&mut |op| seen.push(op));
+        p.for_each_call(&mut |op, _| seen.push(op));
         assert_eq!(seen, [0x1005, 0x1006, 0x1007]);
     }
 

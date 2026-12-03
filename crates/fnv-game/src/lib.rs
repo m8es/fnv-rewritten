@@ -35,6 +35,7 @@
 #![forbid(unsafe_code)]
 
 pub mod activation;
+pub mod actor_values;
 pub mod actors;
 pub mod commands;
 pub mod events;
