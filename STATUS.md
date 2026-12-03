@@ -2,6 +2,30 @@
 
 Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on their PC.
 
+## Owner's targets
+
+4K textures, realistic lighting and shadows, hundreds of NPCs in one area, no LOD pop-in, stable 60 fps
+minimum; optimised, stable, quality, organised (stated 2026-12-03; acceptance scenes in docs/rendering.md).
+Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
+streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
+to reach them.
+
+### Render track (towards the targets)
+
+- [ ] Frame timing overlay and a recorded benchmark flight through Goodsprings (p50/p99 frame time), so
+      every later step is measured against 16.6 ms.
+- [ ] GPU-driven drawing: persistent instance buffer, frustum culling, one indirect draw per material
+      bucket; draw calls flat as view distance grows.
+- [ ] Async streaming: cells, meshes and textures loaded on the job system with distance/view priority;
+      uploads split across frames with a per-frame byte budget.
+- [ ] Texture streaming: mip residency by screen coverage under a VRAM budget; verified with 4096² textures.
+- [ ] Clustered lights from placed `LIGH` references; HDR target and tone mapping.
+- [ ] Cascaded sun/moon shadows; shadow atlas for point and spot lights with a per-frame budget; AO.
+- [ ] Skinned meshes: NIF skin data, GPU skinning, KF animation sampled on worker threads; instanced
+      crowds with update rates by distance; the 300-NPC scene.
+- [ ] LOD without pop-in: dithered cross-fades, terrain geomorphing, HLOD for distant cells.
+- [ ] Soak test (8 h scripted wander) with memory and frame-time gates.
+
 ## Next up
 
 - [x] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
@@ -441,3 +465,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   Z rotation, and clears X rotation; it does nothing for a dead player and refuses references that "cannot
   be moved" (rule not identified yet). GetPos/SetPos/GetAngle take the axis as the letter's character code;
   GetAngle converts radians to degrees.
+- 2026-12-03: The owner stated the engine's targets (4K textures, realistic lighting and shadows, hundreds
+  of NPCs in one area, no LOD pop-in, stable 60 fps minimum). Recorded in CLAUDE.md, docs/rendering.md
+  (acceptance scenes) and a render track in this file.

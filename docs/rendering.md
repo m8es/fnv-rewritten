@@ -10,6 +10,24 @@ Status: design, 2026-12-03.
 3. **Modern options on top.** Every enhancement below is an independent setting with an off switch,
    grouped into presets. Nothing changes gameplay.
 
+## The owner's targets (2026-12-03)
+
+Stated by the owner; every design decision is checked against them. Each has a test scene that must
+hold a **stable 60 fps minimum** (99th-percentile frame time under 16.6 ms, no hitch over 33 ms) on
+the owner's PC before the feature counts as done.
+
+| Target | What it requires | How it is checked |
+|---|---|---|
+| **4K textures** | Texture streaming with a VRAM budget, mip-level residency by screen coverage, BC-compressed uploads off the main thread, no upload spikes. Works with 4K texture mods. | A cell re-textured at 4096² streams in while the camera flies through; frame time stays flat and VRAM stays inside the budget. |
+| **Realistic lighting and shadows** | Clustered lighting for every placed light; cascaded sun/moon shadows; shadow-casting point and spot lights from an atlas with a per-frame budget; ambient occlusion; HDR. | Freeside and the Strip at night with all placed lights casting; a full day-night cycle in Goodsprings. |
+| **Hundreds of NPCs in one area** | GPU skinning with instanced draws, animation sampling on worker threads with update rates by distance and visibility, AI/package and script work on a time budget, data-oriented actor storage. | 300 animated, AI-driven NPCs on screen in one exterior cell. |
+| **No LOD pop-in** | One streaming system from full detail to distant terrain: cross-faded (dithered) LOD transitions, geomorphing terrain, HLOD for far cells, loads finished before an object can be seen at that detail. | A fast flight across the Mojave recorded and compared frame to frame: no object or terrain patch changes abruptly. |
+| **Stable 60 fps minimum** | Everything in the rules below; frame pacing; no shader or asset hitches. | Every scene above, plus an 8-hour soak. |
+| **Optimised, stable, organised** | The quality bar in `CLAUDE.md`. | CI benchmark gates, fuzzing, soak tests. |
+
+These are capabilities of the engine. The **default look stays faithful** to the original; realistic
+lighting and shadows are on in the "Vanilla+" and "Enhanced" presets and can be switched per feature.
+
 ## Frame-time budget and performance rules
 
 - Targets: 60 fps at 1440p "High" on a mid-range GPU (RTX 3060 / RX 6700 class); 144 fps+ at
