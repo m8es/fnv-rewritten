@@ -1,13 +1,14 @@
-//! Loading one exterior cell of a worldspace from the game's data: the
-//! [`crate::Loader`] for a real world.
+//! Loading cells from the game's data: the loaders for a real world.
 //!
-//! A cell's model is its terrain (from the `LAND` record) plus every
-//! reference placed in it, grouped by mesh so each mesh is stored once
-//! and drawn at all its placements. Meshes are shared between cells
-//! through one cache; texture files are read here too, so that everything
-//! slow happens on the worker thread that runs the load. Files the
-//! renderer already holds are not read again ([`ExteriorWorld::share_textures`]).
+//! An exterior cell's model is its terrain (from the `LAND` record) plus
+//! every reference placed in it; an interior's is its references. Both
+//! are grouped by mesh so each mesh is stored once and drawn at all its
+//! placements. Meshes are shared between cells through one cache;
+//! texture files are read here too, so that everything slow happens on
+//! the worker thread that runs the load. Files the renderer already holds
+//! are not read again ([`GameWorld::share_textures`]).
 
+use crate::portals::InteriorLoader;
 use crate::{Grid, Loader};
 use fnv_esm::{GlobalFormId, LoadOrder};
 use fnv_render::{MeshInstances, PreparedModel, TextureIndex};
@@ -16,9 +17,9 @@ use fnv_world::scene::{self, MeshCache};
 use fnv_world::CellIndex;
 use std::sync::{Arc, OnceLock};
 
-/// A worldspace and everything needed to load its cells, shared by the
-/// worker threads.
-pub struct ExteriorWorld {
+/// A load order, one of its worldspaces and everything needed to load
+/// their cells, shared by the worker threads.
+pub struct GameWorld {
     lo: LoadOrder,
     index: CellIndex,
     vfs: Vfs,
@@ -31,7 +32,7 @@ pub struct ExteriorWorld {
     pooled: OnceLock<Arc<TextureIndex>>,
 }
 
-impl ExteriorWorld {
+impl GameWorld {
     pub fn new(
         lo: LoadOrder,
         index: CellIndex,
@@ -39,7 +40,7 @@ impl ExteriorWorld {
         world: GlobalFormId,
         land_uv_per_vertex: f32,
     ) -> Self {
-        ExteriorWorld {
+        GameWorld {
             lo,
             index,
             vfs,
@@ -71,17 +72,44 @@ impl ExteriorWorld {
         self.index.exterior(self.world, grid.0, grid.1).is_some()
     }
 
+    pub fn index(&self) -> &CellIndex {
+        &self.index
+    }
+
+    /// The worldspace whose exterior cells this loads.
+    pub fn worldspace(&self) -> GlobalFormId {
+        self.world
+    }
+
     /// Load the cell at `grid`: `Ok(None)` if the worldspace has no cell
     /// there. Reads records, meshes and texture files; no GPU work.
     pub fn load_cell(&self, grid: Grid) -> Result<Option<PreparedModel>, String> {
         let Some(cell) = self.index.exterior(self.world, grid.0, grid.1) else {
             return Ok(None);
         };
+        self.load(cell, Some(grid))
+    }
+
+    /// Load an interior cell: `Ok(None)` if `cell` is not an interior of
+    /// this load order.
+    pub fn load_interior(&self, cell: GlobalFormId) -> Result<Option<PreparedModel>, String> {
+        match self.index.space_of(cell) {
+            Some(fnv_world::Space::Interior(_)) => self.load(cell, None),
+            _ => Ok(None),
+        }
+    }
+
+    /// A cell's references and, for an exterior cell at `grid`, terrain.
+    fn load(
+        &self,
+        cell: GlobalFormId,
+        grid: Option<Grid>,
+    ) -> Result<Option<PreparedModel>, String> {
         let (groups, _stats) =
             scene::assemble_instanced(&self.lo, &self.index, &self.vfs, &self.meshes, cell)
                 .map_err(|e| format!("cell {cell}: {e}"))?;
-        let terrain = match self.index.land(cell) {
-            Some(location) => {
+        let terrain = match self.index.land(cell).zip(grid) {
+            Some((location, grid)) => {
                 let (owner, record) = self
                     .lo
                     .record_at(location)
@@ -126,6 +154,12 @@ impl ExteriorWorld {
             &mut |path| read_texture(&self.vfs, path),
             self.pooled.get().cloned(),
         )))
+    }
+
+    /// This world's interiors as a loader for [`crate::portals::Portals`].
+    pub fn interior_loader(self: &Arc<Self>) -> Arc<InteriorLoader> {
+        let world = self.clone();
+        Arc::new(move |cell| world.load_interior(cell))
     }
 
     /// This world as a [`Loader`] for a [`crate::Streamer`].

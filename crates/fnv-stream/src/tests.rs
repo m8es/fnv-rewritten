@@ -33,7 +33,7 @@ fn cube() -> Batch {
 
 /// A loader for the synthetic world, counting how often it runs. Column
 /// 50 is empty and column 60 fails to load.
-fn world(loads: Arc<AtomicUsize>) -> Arc<Loader> {
+fn world_loader(loads: Arc<AtomicUsize>) -> Arc<Loader> {
     Arc::new(move |(x, y): Grid| {
         loads.fetch_add(1, Ordering::SeqCst);
         match x {
@@ -79,7 +79,7 @@ fn grid_positions() {
 fn loads_what_is_near_and_drops_what_is_far() {
     let Some(r) = renderer() else { return };
     let loads = Arc::new(AtomicUsize::new(0));
-    let mut s = Streamer::new(JobSystem::new(2), 1, world(loads.clone()));
+    let mut s = Streamer::new(Arc::new(JobSystem::new(2)), 1, world_loader(loads.clone()));
 
     // The first frame only asks; nothing is drawn yet and nothing blocks.
     let first = s.update(&r, (0, 0), u64::MAX);
@@ -122,7 +122,11 @@ fn loads_what_is_near_and_drops_what_is_far() {
 #[test]
 fn uploads_stay_within_the_frame_budget() {
     let Some(r) = renderer() else { return };
-    let mut s = Streamer::new(JobSystem::new(2), 2, world(Arc::new(AtomicUsize::new(0))));
+    let mut s = Streamer::new(
+        Arc::new(JobSystem::new(2)),
+        2,
+        world_loader(Arc::new(AtomicUsize::new(0))),
+    );
     // A budget smaller than any cell: exactly one cell a frame.
     let mut frames_with_uploads = 0;
     loop {
@@ -142,7 +146,7 @@ fn uploads_stay_within_the_frame_budget() {
 fn empty_and_broken_cells_are_remembered() {
     let Some(r) = renderer() else { return };
     let loads = Arc::new(AtomicUsize::new(0));
-    let mut s = Streamer::new(JobSystem::new(2), 0, world(loads.clone()));
+    let mut s = Streamer::new(Arc::new(JobSystem::new(2)), 0, world_loader(loads.clone()));
     assert_eq!(s.settle(&r, (50, 0)).ready, 0);
     assert_eq!(s.settle(&r, (60, 3)).ready, 0);
     assert_eq!(s.errors(), [((60, 3), "cell 60,3 is broken".to_string())]);
@@ -155,7 +159,7 @@ fn empty_and_broken_cells_are_remembered() {
 fn far_cells_stay_cached_within_the_memory_budget() {
     let Some(r) = renderer() else { return };
     let loads = Arc::new(AtomicUsize::new(0));
-    let mut s = Streamer::new(JobSystem::new(2), 0, world(loads.clone()));
+    let mut s = Streamer::new(Arc::new(JobSystem::new(2)), 0, world_loader(loads.clone()));
     let here = s.settle(&r, (0, 0));
     let cell = here.loaded_bytes;
     assert!(cell > 0 && here.ready == 1);
@@ -187,4 +191,122 @@ fn far_cells_stay_cached_within_the_memory_budget() {
     s.set_memory_budget(0);
     let none = s.settle(&r, (0, 0));
     assert_eq!((none.ready, none.cached, none.loaded_bytes), (1, 0, cell));
+}
+
+fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut v = sig.to_vec();
+    v.extend_from_slice(&(data.len() as u16).to_le_bytes());
+    v.extend_from_slice(data);
+    v
+}
+
+fn record(sig: &[u8; 4], id: u32, body: &[u8]) -> Vec<u8> {
+    let mut v = sig.to_vec();
+    v.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    v.extend_from_slice(&[0; 4]);
+    v.extend_from_slice(&id.to_le_bytes());
+    v.extend_from_slice(&[0; 8]);
+    v.extend_from_slice(body);
+    v
+}
+
+fn group(label: u32, kind: i32, children: &[u8]) -> Vec<u8> {
+    let mut v = b"GRUP".to_vec();
+    v.extend_from_slice(&((children.len() + 24) as u32).to_le_bytes());
+    v.extend_from_slice(&label.to_le_bytes());
+    v.extend_from_slice(&kind.to_le_bytes());
+    v.extend_from_slice(&[0; 8]);
+    v.extend_from_slice(children);
+    v
+}
+
+/// A door reference at `x` on the X axis leading to door `to`.
+fn door(id: u32, x: f32, to: u32) -> Vec<u8> {
+    let mut data = x.to_le_bytes().to_vec();
+    data.extend_from_slice(&[0; 20]);
+    let mut xtel = to.to_le_bytes().to_vec();
+    xtel.extend_from_slice(&[0; 28]);
+    let mut body = sub(b"NAME", &0x100u32.to_le_bytes());
+    body.extend(sub(b"XTEL", &xtel));
+    body.extend(sub(b"DATA", &data));
+    record(b"REFR", id, &body)
+}
+
+/// A world 0x20 with one cell 0x21 holding two doors: at x = 5000 into
+/// interior 0x10, at x = 50000 into interior 0x11.
+fn doors_index() -> fnv_world::CellIndex {
+    let mut f = record(b"TES4", 0, &sub(b"HEDR", &[0; 12]));
+    let mut interiors = Vec::new();
+    for (cell, inside, outside) in [(0x10, 0x30, 0x31), (0x11, 0x32, 0x33)] {
+        interiors.extend(record(b"CELL", cell, &sub(b"DATA", &[1])));
+        interiors.extend(group(cell, 6, &group(cell, 8, &door(inside, 0.0, outside))));
+    }
+    f.extend(group(
+        u32::from_le_bytes(*b"CELL"),
+        0,
+        &group(0, 2, &group(0, 3, &interiors)),
+    ));
+    let mut kids = door(0x31, 5000.0, 0x30);
+    kids.extend(door(0x33, 50000.0, 0x32));
+    let mut cell = record(b"CELL", 0x21, &sub(b"DATA", &[2]));
+    cell.extend(group(0x21, 6, &group(0x21, 8, &kids)));
+    let mut world = record(b"WRLD", 0x20, &[]);
+    world.extend(group(0x20, 1, &cell));
+    f.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
+    let mut lo = fnv_esm::LoadOrder::new();
+    lo.add("Doors.esm", fnv_esm::Plugin::from_bytes(f).unwrap())
+        .unwrap();
+    fnv_world::CellIndex::build(&lo).unwrap()
+}
+
+#[test]
+fn interiors_behind_nearby_doors_are_loaded_ahead() {
+    use crate::portals::Portals;
+    use fnv_esm::GlobalFormId;
+    let Some(r) = renderer() else { return };
+    let index = doors_index();
+    let world = fnv_world::Space::World(GlobalFormId(0x20));
+    let loads = Arc::new(AtomicUsize::new(0));
+    let cells = world_loader(loads.clone());
+    let loader: Arc<crate::portals::InteriorLoader> =
+        Arc::new(move |cell: GlobalFormId| cells((cell.0 as i32, 0)));
+    let mut p = Portals::new(Arc::new(JobSystem::new(2)), 1000.0, loader);
+    let (first, second) = (GlobalFormId(0x10), GlobalFormId(0x11));
+
+    // Far from every door: nothing to do.
+    let idle = p.update(&r, &index, world, [20000.0, 0.0, 0.0], u64::MAX);
+    assert_eq!(idle, Update::default());
+
+    // Within reach of the first door: its interior is loaded, the other
+    // is not, and the frame did not wait for it.
+    let near = [4500.0, 0.0, 0.0];
+    assert_eq!(p.update(&r, &index, world, near, u64::MAX).requested, 1);
+    let ready = p.settle(&r, &index, world, near);
+    assert_eq!((ready.ready, loads.load(Ordering::SeqCst)), (1, 1));
+    assert!(p.model(first).is_some() && p.model(second).is_none());
+
+    // Walking off frees it; with a memory budget it stays cached, and
+    // coming back loads nothing.
+    let gone = p.update(&r, &index, world, [20000.0, 0.0, 0.0], u64::MAX);
+    assert_eq!((gone.dropped, gone.loaded_bytes), (1, 0));
+    assert!(p.model(first).is_none());
+    p.set_memory_budget(u64::MAX);
+    p.settle(&r, &index, world, near);
+    let cached = p.update(&r, &index, world, [50000.0, 0.0, 0.0], u64::MAX);
+    assert_eq!((cached.cached, cached.requested), (1, 1));
+    assert!(p.model(first).is_some());
+    p.settle(&r, &index, world, [50000.0, 0.0, 0.0]);
+    assert!(p.model(second).is_some());
+    let back = p.update(&r, &index, world, near, u64::MAX);
+    assert_eq!((back.requested, back.ready, back.cached), (0, 1, 1));
+    assert_eq!(loads.load(Ordering::SeqCst), 3);
+    assert!(p.errors().is_empty());
+
+    // From inside an interior, the door leads out to the world: nothing
+    // for this set to load.
+    let inside = fnv_world::Space::Interior(first);
+    assert_eq!(
+        p.update(&r, &index, inside, [0.0; 3], u64::MAX).requested,
+        0
+    );
 }

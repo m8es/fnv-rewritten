@@ -56,9 +56,14 @@ to reach them.
       one. Turning back to a cached cell loads nothing. The viewer uses 4 GB.
 - [x] Doors for the no-loading-screens goal, step 1: `Placed::teleport` (`XTEL`), and `CellIndex` lists
       teleport doors by space (worldspace or interior) with `destinations_near(space, position, radius)`.
-- [ ] Doors, step 2: an interior cell loader (`PreparedModel` with the cell's own lighting kept apart) and
-      a streamer set that keeps the interiors behind nearby doors loaded; then step 3 in the viewer: walk
-      through a door with no load (move the camera to the arrival point, swap the drawn space).
+- [x] Doors, step 2: `fnv_stream::portals::Portals` keeps the interiors behind doors within reach of
+      the traveller loaded (on the GPU, not drawn), with the streamer's rules (now one generic set in
+      `fnv_stream::set`: job priorities, upload byte budget, cache with memory budget).
+      `fnv_stream::world::GameWorld` (was `ExteriorWorld`) loads interiors as well as exterior cells.
+- [ ] Doors, step 3, in the viewer: run `Portals` beside the cell streamer; walk through a door with no
+      load (camera to the arrival point, the drawn space swapped, interior lighting from `XCLL`/template);
+      going out, a second cell streamer is centred on the arrival point while the door is within reach.
+      Measure the worst frame while crossing.
 - [ ] Streaming, later: interiors behind nearby
       teleport doors pre-loaded (the no-loading-screens goal); split uploads of one large cell across
       frames; reuse per-frame lists in the streamer; blended objects sorted back to front across cells
@@ -614,3 +619,5 @@ to reach them.
 - 2026-12-03: Teleport doors. `XTEL` is always 32 bytes in the game and DLC (door, arrival position and
   rotation, flags; only flag bit 0 is used, on 5 doors). 1,378 doors; exterior doors are persistent, so
   they sit in the worldspace's persistent cell, not a grid cell: nearby doors must be found by position.
+- 2026-12-03: Interiors behind nearby doors are loaded ahead (`Portals`); streaming rules made generic.
+  Six interiors can be entered within one cell of Goodsprings' centre.

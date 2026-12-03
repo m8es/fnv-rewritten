@@ -47,7 +47,7 @@ use fnv_render::{
     png, Camera, CloudLayer, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera,
     PreparedModel, Renderer, Sky, Target,
 };
-use fnv_stream::exterior::ExteriorWorld;
+use fnv_stream::world::GameWorld;
 use fnv_stream::{grid_of, Grid, Streamer};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -250,7 +250,7 @@ struct Source {
 enum Files {
     Own(fnv_vfs::Vfs),
     /// An exterior world, whose cells are streamed.
-    World(Arc<ExteriorWorld>),
+    World(Arc<GameWorld>),
 }
 
 impl Files {
@@ -349,7 +349,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         // Cells are loaded by the streamer; only the sky is needed here.
         let (sky, cloud_textures) = exterior_sky(&lo, Some(world), args, &find)?;
         log!("indexed the load order in {:.2?}", t.elapsed());
-        let world = ExteriorWorld::new(lo, index, vfs, world, install.ini.land_uv_per_vertex());
+        let world = GameWorld::new(lo, index, vfs, world, install.ini.land_uv_per_vertex());
         return Ok(Source {
             batches: Vec::new(),
             instanced: Vec::new(),
@@ -531,7 +531,7 @@ fn streamer(r: &Renderer, src: &Source) -> Option<(Streamer, Grid)> {
         return None;
     };
     world.share_textures(r.texture_index());
-    let jobs = JobSystem::with_default_threads();
+    let jobs = Arc::new(JobSystem::with_default_threads());
     let mut streamer = Streamer::new(jobs, radius, world.loader());
     streamer.set_memory_budget(CELL_MEMORY);
     Some((streamer, centre))

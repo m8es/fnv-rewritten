@@ -28,16 +28,23 @@
 //! loaded cells are drawn together with
 //! [`fnv_render::Renderer::draw_scene`].
 //!
+//! The same rules keep the interiors behind nearby doors loaded
+//! ([`portals::Portals`]), so that walking through a door needs no
+//! loading screen; [`world::GameWorld`] loads both kinds of cell from the
+//! game's data.
+//!
 //! [`Streamer::settle`] is the exception, for tools and tests that want a
 //! complete picture: it blocks until everything wanted is loaded.
 
 #![forbid(unsafe_code)]
 
-pub mod exterior;
+pub mod portals;
+mod set;
+pub mod world;
 
-use fnv_jobs::{Handle, JobSystem, Priority};
-use fnv_render::{Model, PreparedModel, Renderer};
-use std::collections::HashMap;
+use fnv_jobs::JobSystem;
+use fnv_render::{Model, Renderer};
+use set::Set;
 use std::sync::Arc;
 
 /// Size of a cell along X and Y, in world units.
@@ -48,32 +55,12 @@ pub type Grid = (i32, i32);
 
 /// Loads one cell. `Ok(None)` means there is nothing at that position;
 /// an error is kept and reported, and the cell is not retried.
-pub type Loader = dyn Fn(Grid) -> Result<Option<PreparedModel>, String> + Send + Sync;
+pub type Loader = set::Loader<Grid>;
 
 /// How far a cell is kept beyond the radius before it is dropped.
 const KEEP_MARGIN: i32 = 1;
 
-enum Slot {
-    Loading(Handle<Result<Option<PreparedModel>, String>>),
-    /// Loaded, waiting for a frame with room to upload it.
-    Prepared(PreparedModel),
-    /// On the GPU, with the size it was uploaded as.
-    Ready(Model, u64),
-    /// Nothing there, or loading failed.
-    Empty,
-}
-
-impl Slot {
-    /// Bytes this cell holds on the GPU.
-    fn bytes(&self) -> u64 {
-        match self {
-            Slot::Ready(_, bytes) => *bytes,
-            _ => 0,
-        }
-    }
-}
-
-/// What one [`Streamer::update`] did, and what is still to come.
+/// What one update did, and what is still to come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Update {
     /// Loads handed to the job system this frame.
@@ -96,18 +83,8 @@ pub struct Update {
 
 /// Keeps the cells around a point loaded.
 pub struct Streamer {
-    jobs: JobSystem,
-    loader: Arc<Loader>,
+    set: Set<Grid>,
     radius: i32,
-    cells: HashMap<Grid, Slot>,
-    /// Loads that failed, with their cell.
-    errors: Vec<(Grid, String)>,
-    /// Reused each frame: prepared cells by distance.
-    order: Vec<(i32, Grid)>,
-    /// Bytes of loaded cells allowed before cached ones are freed.
-    memory_budget: u64,
-    /// Where the last update was centred.
-    centre: Grid,
 }
 
 /// The cell a world position is in.
@@ -126,16 +103,10 @@ fn rings(a: Grid, b: Grid) -> i32 {
 impl Streamer {
     /// A streamer that loads cells within `radius` cells of the centre
     /// with `loader`, on `jobs`.
-    pub fn new(jobs: JobSystem, radius: i32, loader: Arc<Loader>) -> Self {
+    pub fn new(jobs: Arc<JobSystem>, radius: i32, loader: Arc<Loader>) -> Self {
         Streamer {
-            jobs,
-            loader,
+            set: Set::new(jobs, loader),
             radius: radius.max(0),
-            cells: HashMap::new(),
-            errors: Vec::new(),
-            order: Vec::new(),
-            memory_budget: 0,
-            centre: (0, 0),
         }
     }
 
@@ -143,128 +114,26 @@ impl Streamer {
     /// all loaded cells together are within `bytes` (0, the default,
     /// frees them at once).
     pub fn set_memory_budget(&mut self, bytes: u64) {
-        self.memory_budget = bytes;
+        self.set.memory_budget = bytes;
     }
 
     /// One frame's work around `centre`: request what is missing, upload
     /// what is ready within `byte_budget`, drop what is far. Never blocks.
     pub fn update(&mut self, renderer: &Renderer, centre: Grid, byte_budget: u64) -> Update {
-        let mut update = Update::default();
-        self.centre = centre;
-        // Far cells: cancel their loads and forget what is not on the GPU.
-        let keep = self.radius + KEEP_MARGIN;
-        self.cells.retain(|grid, slot| {
-            if rings(*grid, centre) <= keep || matches!(slot, Slot::Ready(..)) {
-                return true;
-            }
-            if let Slot::Loading(handle) = slot {
-                handle.cancel();
-            }
-            update.dropped += !matches!(slot, Slot::Empty) as usize;
-            false
+        let radius = self.radius;
+        // Nearest ring first.
+        let wanted = (0..=radius).flat_map(move |ring| {
+            (centre.1 - ring..=centre.1 + ring)
+                .flat_map(move |y| (centre.0 - ring..=centre.0 + ring).map(move |x| (x, y)))
+                .filter(move |grid| rings(*grid, centre) == ring)
         });
-        // Request missing cells, nearest ring first.
-        for ring in 0..=self.radius {
-            for y in centre.1 - ring..=centre.1 + ring {
-                for x in centre.0 - ring..=centre.0 + ring {
-                    let grid = (x, y);
-                    if rings(grid, centre) != ring || self.cells.contains_key(&grid) {
-                        continue;
-                    }
-                    let loader = self.loader.clone();
-                    let priority = match ring {
-                        0 => Priority::Critical,
-                        1 => Priority::High,
-                        2 => Priority::Normal,
-                        _ => Priority::Low,
-                    };
-                    let handle = self.jobs.submit(priority, move || loader(grid));
-                    self.cells.insert(grid, Slot::Loading(handle));
-                    update.requested += 1;
-                }
-            }
-        }
-        self.collect_finished();
-        // Upload prepared cells, nearest first, while the budget lasts.
-        self.order.clear();
-        self.order.extend(
-            self.cells
-                .iter()
-                .filter(|(_, slot)| matches!(slot, Slot::Prepared(_)))
-                .map(|(grid, _)| (rings(*grid, centre), *grid)),
-        );
-        self.order.sort_unstable();
-        for i in 0..self.order.len() {
-            let grid = self.order[i].1;
-            let size = match self.cells.get(&grid) {
-                Some(Slot::Prepared(p)) => p.byte_size(),
-                _ => continue,
-            };
-            if update.uploaded > 0 && update.uploaded_bytes + size > byte_budget {
-                break;
-            }
-            if let Some(Slot::Prepared(prepared)) = self.cells.remove(&grid) {
-                self.cells
-                    .insert(grid, Slot::Ready(renderer.upload(prepared), size));
-                update.uploaded += 1;
-                update.uploaded_bytes += size;
-            }
-        }
-        // Far cells on the GPU are a cache: free the farthest while the
-        // loaded cells are over the memory budget.
-        let mut loaded: u64 = self.cells.values().map(Slot::bytes).sum();
-        self.order.clear();
-        self.order.extend(
-            self.cells
-                .keys()
-                .map(|grid| (rings(*grid, centre), *grid))
-                .filter(|(ring, _)| *ring > keep),
-        );
-        self.order.sort_unstable_by(|a, b| b.cmp(a));
-        for (_, grid) in &self.order {
-            if self.memory_budget != 0 && loaded <= self.memory_budget {
-                break;
-            }
-            if let Some(slot) = self.cells.remove(grid) {
-                loaded -= slot.bytes();
-                update.dropped += 1;
-            }
-        }
-        for (grid, slot) in &self.cells {
-            match slot {
-                Slot::Loading(_) | Slot::Prepared(_) => update.pending += 1,
-                Slot::Ready(..) if rings(*grid, centre) <= keep => update.ready += 1,
-                Slot::Ready(..) => update.cached += 1,
-                Slot::Empty => {}
-            }
-            update.loaded_bytes += slot.bytes();
-        }
-        update
-    }
-
-    /// Move loads that have finished out of the job system.
-    fn collect_finished(&mut self) {
-        for (grid, slot) in &mut self.cells {
-            let Slot::Loading(handle) = slot else {
-                continue;
-            };
-            let Some(result) = handle.try_take() else {
-                continue;
-            };
-            *slot = match result {
-                Ok(Ok(Some(prepared))) => Slot::Prepared(prepared),
-                Ok(Ok(None)) => Slot::Empty,
-                Ok(Err(e)) => {
-                    self.errors.push((*grid, e));
-                    Slot::Empty
-                }
-                // Cancelled, or the loader panicked.
-                Err(e) => {
-                    self.errors.push((*grid, e.to_string()));
-                    Slot::Empty
-                }
-            };
-        }
+        self.set.update(
+            renderer,
+            wanted,
+            |grid| rings(*grid, centre),
+            radius + KEEP_MARGIN,
+            byte_budget,
+        )
     }
 
     /// Block until every cell wanted around `centre` is loaded and
@@ -284,22 +153,12 @@ impl Streamer {
     /// Order is by grid position, so it does not change from frame to
     /// frame.
     pub fn models(&self) -> Vec<&Model> {
-        let keep = self.radius + KEEP_MARGIN;
-        let mut ready: Vec<(Grid, &Model)> = self
-            .cells
-            .iter()
-            .filter_map(|(grid, slot)| match slot {
-                Slot::Ready(model, _) if rings(*grid, self.centre) <= keep => Some((*grid, model)),
-                _ => None,
-            })
-            .collect();
-        ready.sort_unstable_by_key(|(grid, _)| *grid);
-        ready.into_iter().map(|(_, model)| model).collect()
+        self.set.models().into_iter().map(|(_, m)| m).collect()
     }
 
     /// Loads that failed since the streamer was made.
     pub fn errors(&self) -> &[(Grid, String)] {
-        &self.errors
+        self.set.errors()
     }
 }
 
