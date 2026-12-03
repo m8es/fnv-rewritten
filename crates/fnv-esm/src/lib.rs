@@ -96,9 +96,16 @@ pub enum Error {
     NotAPlugin,
     /// A size field points past the end of its container.
     BadSize { offset: usize, what: &'static str },
-    Decompress { offset: usize, source: inflate::InflateError },
+    Decompress {
+        offset: usize,
+        source: inflate::InflateError,
+    },
     /// Inflated length differs from the length stored in the record.
-    DecompressedSize { offset: usize, expected: usize, actual: usize },
+    DecompressedSize {
+        offset: usize,
+        expected: usize,
+        actual: usize,
+    },
 }
 
 impl fmt::Display for Error {
@@ -110,7 +117,11 @@ impl fmt::Display for Error {
             Error::Decompress { offset, source } => {
                 write!(f, "record at 0x{offset:X} failed to decompress: {source}")
             }
-            Error::DecompressedSize { offset, expected, actual } => write!(
+            Error::DecompressedSize {
+                offset,
+                expected,
+                actual,
+            } => write!(
                 f,
                 "record at 0x{offset:X} inflated to {actual} bytes, header says {expected}"
             ),
@@ -144,9 +155,15 @@ pub enum GroupKind {
     /// Type 3: interior cell sub-block.
     InteriorSubBlock(i32),
     /// Type 4: exterior cell block (packed Y, X grid coords).
-    ExteriorBlock { x: i16, y: i16 },
+    ExteriorBlock {
+        x: i16,
+        y: i16,
+    },
     /// Type 5: exterior cell sub-block.
-    ExteriorSubBlock { x: i16, y: i16 },
+    ExteriorSubBlock {
+        x: i16,
+        y: i16,
+    },
     /// Type 6: children of a cell.
     CellChildren(FormId),
     /// Type 7: children of a dialogue topic.
@@ -157,7 +174,10 @@ pub enum GroupKind {
     CellTemporary(FormId),
     /// Type 10: visible-when-distant references of a cell.
     CellVisibleDistant(FormId),
-    Unknown { group_type: i32, label: [u8; 4] },
+    Unknown {
+        group_type: i32,
+        label: [u8; 4],
+    },
 }
 
 impl GroupKind {
@@ -203,7 +223,11 @@ pub struct Group<'a> {
 impl<'a> Group<'a> {
     /// The records and groups directly inside this group.
     pub fn entries(&self) -> Entries<'a> {
-        Entries { buf: self.body, base: self.offset + GROUP_HEADER_LEN, pos: 0 }
+        Entries {
+            buf: self.body,
+            base: self.offset + GROUP_HEADER_LEN,
+            pos: 0,
+        }
     }
 }
 
@@ -249,11 +273,18 @@ impl<'a> Record<'a> {
         }
         let at = self.offset + RECORD_HEADER_LEN;
         if self.raw.len() < 4 {
-            return Err(Error::Truncated { offset: at, what: "compressed record size" });
+            return Err(Error::Truncated {
+                offset: at,
+                what: "compressed record size",
+            });
         }
         let expected = u32_at(self.raw, 0) as usize;
-        let out = inflate::zlib_decompress(&self.raw[4..], expected)
-            .map_err(|source| Error::Decompress { offset: self.offset, source })?;
+        let out = inflate::zlib_decompress(&self.raw[4..], expected).map_err(|source| {
+            Error::Decompress {
+                offset: self.offset,
+                source,
+            }
+        })?;
         if out.len() != expected {
             return Err(Error::DecompressedSize {
                 offset: self.offset,
@@ -306,13 +337,20 @@ pub struct Subrecord<'a> {
 
 impl<'a> Subrecord<'a> {
     fn into_owned(self) -> Subrecord<'static> {
-        Subrecord { sig: self.sig, data: Cow::Owned(self.data.into_owned()) }
+        Subrecord {
+            sig: self.sig,
+            data: Cow::Owned(self.data.into_owned()),
+        }
     }
 
     /// Read a null-terminated string (Windows-1252 in practice; non-ASCII
     /// bytes are mapped lossily for now).
     pub fn as_zstring(&self) -> String {
-        let end = self.data.iter().position(|&b| b == 0).unwrap_or(self.data.len());
+        let end = self
+            .data
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.data.len());
         self.data[..end].iter().map(|&b| cp1252(b)).collect()
     }
 
@@ -348,7 +386,10 @@ fn parse_subrecords(buf: &[u8], base: usize) -> Result<Vec<Subrecord<'_>>> {
     let mut big_size: Option<usize> = None;
     while pos < buf.len() {
         if pos + 6 > buf.len() {
-            return Err(Error::Truncated { offset: base + pos, what: "subrecord header" });
+            return Err(Error::Truncated {
+                offset: base + pos,
+                what: "subrecord header",
+            });
         }
         let sig = sig_at(buf, pos);
         let mut size = u16_at(buf, pos + 4) as usize;
@@ -359,14 +400,23 @@ fn parse_subrecords(buf: &[u8], base: usize) -> Result<Vec<Subrecord<'_>>> {
         let end = pos
             .checked_add(size)
             .filter(|&e| e <= buf.len())
-            .ok_or(Error::BadSize { offset: base + pos - 6, what: "subrecord" })?;
+            .ok_or(Error::BadSize {
+                offset: base + pos - 6,
+                what: "subrecord",
+            })?;
         if sig == Sig::XXXX {
             if size < 4 {
-                return Err(Error::BadSize { offset: base + pos - 6, what: "XXXX" });
+                return Err(Error::BadSize {
+                    offset: base + pos - 6,
+                    what: "XXXX",
+                });
             }
             big_size = Some(u32_at(buf, pos) as usize);
         } else {
-            out.push(Subrecord { sig, data: Cow::Borrowed(&buf[pos..end]) });
+            out.push(Subrecord {
+                sig,
+                data: Cow::Borrowed(&buf[pos..end]),
+            });
         }
         pos = end;
     }
@@ -405,7 +455,10 @@ impl<'a> Iterator for Entries<'a> {
 fn read_entry(buf: &[u8], pos: usize, base: usize) -> Result<(Entry<'_>, usize)> {
     let offset = base + pos;
     if pos + 24 > buf.len() {
-        return Err(Error::Truncated { offset, what: "record/group header" });
+        return Err(Error::Truncated {
+            offset,
+            what: "record/group header",
+        });
     }
     let sig = sig_at(buf, pos);
     let size = u32_at(buf, pos + 4) as usize;
@@ -413,7 +466,10 @@ fn read_entry(buf: &[u8], pos: usize, base: usize) -> Result<(Entry<'_>, usize)>
         let end = pos
             .checked_add(size)
             .filter(|&e| size >= GROUP_HEADER_LEN && e <= buf.len())
-            .ok_or(Error::BadSize { offset, what: "group" })?;
+            .ok_or(Error::BadSize {
+                offset,
+                what: "group",
+            })?;
         let label = [buf[pos + 8], buf[pos + 9], buf[pos + 10], buf[pos + 11]];
         let group_type = u32_at(buf, pos + 12) as i32;
         let g = Group {
@@ -427,7 +483,10 @@ fn read_entry(buf: &[u8], pos: usize, base: usize) -> Result<(Entry<'_>, usize)>
         let end = start
             .checked_add(size)
             .filter(|&e| e <= buf.len())
-            .ok_or(Error::BadSize { offset, what: "record" })?;
+            .ok_or(Error::BadSize {
+                offset,
+                what: "record",
+            })?;
         let r = Record {
             sig,
             flags: u32_at(buf, pos + 8),
@@ -473,8 +532,13 @@ impl Plugin {
             return Err(Error::NotAPlugin);
         }
         let (entry, body_start) = read_entry(&bytes, 0, 0)?;
-        let Entry::Record(rec) = entry else { return Err(Error::NotAPlugin) };
-        let mut h = Header { is_master: rec.flags & flags::MASTER != 0, ..Default::default() };
+        let Entry::Record(rec) = entry else {
+            return Err(Error::NotAPlugin);
+        };
+        let mut h = Header {
+            is_master: rec.flags & flags::MASTER != 0,
+            ..Default::default()
+        };
         for s in rec.subrecords()? {
             match &s.sig.0 {
                 b"HEDR" if s.data.len() >= 12 => {
@@ -488,7 +552,11 @@ impl Plugin {
                 _ => {}
             }
         }
-        Ok(Self { bytes, header: h, body_start })
+        Ok(Self {
+            bytes,
+            header: h,
+            body_start,
+        })
     }
 
     pub fn header(&self) -> &Header {
@@ -497,7 +565,11 @@ impl Plugin {
 
     /// Top-level groups (and any stray top-level records) after the header.
     pub fn entries(&self) -> Entries<'_> {
-        Entries { buf: &self.bytes[self.body_start..], base: self.body_start, pos: 0 }
+        Entries {
+            buf: &self.bytes[self.body_start..],
+            base: self.body_start,
+            pos: 0,
+        }
     }
 
     /// Visit every record in the file, depth-first, in file order.

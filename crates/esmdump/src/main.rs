@@ -41,7 +41,14 @@ fn main() -> ExitCode {
 
     let h = plugin.header();
     println!("file:        {path}");
-    println!("type:        {}", if h.is_master { "master (ESM)" } else { "plugin (ESP)" });
+    println!(
+        "type:        {}",
+        if h.is_master {
+            "master (ESM)"
+        } else {
+            "plugin (ESP)"
+        }
+    );
     println!("version:     {:.2}", h.version);
     println!("records:     {} (header count)", h.num_records);
     if let Some(a) = &h.author {

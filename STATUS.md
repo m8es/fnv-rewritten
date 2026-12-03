@@ -4,7 +4,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 
 ## Next up
 
-- [ ] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
+- [x] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
       `cargo build --release` on `ubuntu-latest` and `windows-latest`.
 - [ ] `fnv-esm`: typed subrecord readers (little-endian structs, lstring/zstring, form-ID arrays) and
       a `RecordType` enum covering all 107 record types found in FalloutNV.esm.
@@ -41,3 +41,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Workspace, `fnv-esm` (TES4 header, masters, nested groups, `XXXX`, std-only zlib) and
   `esmdump`. Found that LAND 0x00150FC0 in FalloutNV.esm has a wrong Adler-32 trailer; the game's
   patched zlib skips the check, so the reader does too.
+- 2026-12-03: CI workflow (fmt, clippy -D warnings, test, release build on Linux + Windows); code run
+  through rustfmt. Network access for crate downloads is now on.

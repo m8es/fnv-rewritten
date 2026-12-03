@@ -82,7 +82,12 @@ struct BitReader<'a> {
 
 impl<'a> BitReader<'a> {
     fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0, bitbuf: 0, bitcnt: 0 }
+        Self {
+            data,
+            pos: 0,
+            bitbuf: 0,
+            bitcnt: 0,
+        }
     }
 
     fn bits(&mut self, need: u32) -> Result<u32, InflateError> {
@@ -158,8 +163,8 @@ impl Huffman {
 }
 
 const LEN_BASE: [u16; 29] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
-    131, 163, 195, 227, 258,
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
 ];
 const LEN_EXTRA: [u8; 29] = [
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
@@ -220,7 +225,9 @@ fn fixed_tables() -> Result<(Huffman, Huffman), InflateError> {
 }
 
 fn dynamic_tables(br: &mut BitReader) -> Result<(Huffman, Huffman), InflateError> {
-    const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    const ORDER: [usize; 19] = [
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    ];
     let nlen = br.bits(5)? as usize + 257;
     let ndist = br.bits(5)? as usize + 1;
     let ncode = br.bits(4)? as usize + 4;
@@ -239,7 +246,9 @@ fn dynamic_tables(br: &mut BitReader) -> Result<(Huffman, Huffman), InflateError
         let (val, rep) = match sym {
             0..=15 => (sym as u8, 1),
             16 => {
-                let prev = *lengths.get(i.wrapping_sub(1)).ok_or(InflateError::BadHuffmanCode)?;
+                let prev = *lengths
+                    .get(i.wrapping_sub(1))
+                    .ok_or(InflateError::BadHuffmanCode)?;
                 (prev, 3 + br.bits(2)? as usize)
             }
             17 => (0, 3 + br.bits(3)? as usize),
@@ -254,7 +263,10 @@ fn dynamic_tables(br: &mut BitReader) -> Result<(Huffman, Huffman), InflateError
     if lengths[256] == 0 {
         return Err(InflateError::BadHuffmanCode); // no end-of-block code
     }
-    Ok((Huffman::new(&lengths[..nlen])?, Huffman::new(&lengths[nlen..])?))
+    Ok((
+        Huffman::new(&lengths[..nlen])?,
+        Huffman::new(&lengths[nlen..])?,
+    ))
 }
 
 fn codes(

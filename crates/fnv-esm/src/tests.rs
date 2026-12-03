@@ -45,9 +45,9 @@ fn header_record() -> Vec<u8> {
 /// zlib stream (made with Python's zlib, level 9) of an `EDID "TestNPC"`
 /// subrecord followed by a 41-byte `FULL` subrecord.
 const COMPRESSED: [u8; 35] = [
-    0x78, 0xDA, 0x73, 0x75, 0xF1, 0x74, 0xE1, 0x60, 0x08, 0x49, 0x2D, 0x2E, 0xF1, 0x0B, 0x70,
-    0x66, 0x70, 0x0B, 0xF5, 0xF1, 0xD1, 0x64, 0x70, 0x4C, 0x4A, 0x26, 0x06, 0x55, 0x30, 0x00,
-    0x00, 0x26, 0xCE, 0x12, 0xC2,
+    0x78, 0xDA, 0x73, 0x75, 0xF1, 0x74, 0xE1, 0x60, 0x08, 0x49, 0x2D, 0x2E, 0xF1, 0x0B, 0x70, 0x66,
+    0x70, 0x0B, 0xF5, 0xF1, 0xD1, 0x64, 0x70, 0x4C, 0x4A, 0x26, 0x06, 0x55, 0x30, 0x00, 0x00, 0x26,
+    0xCE, 0x12, 0xC2,
 ];
 
 fn sample_plugin() -> Vec<u8> {
@@ -67,10 +67,23 @@ fn sample_plugin() -> Vec<u8> {
 
     // A cell with a nested temporary-children group holding one reference.
     let cell_id = 0x0100_0802u32;
-    let refr = record(b"REFR", 0, 0x0100_0803, &sub(b"NAME", &0x0001_5038u32.to_le_bytes()));
+    let refr = record(
+        b"REFR",
+        0,
+        0x0100_0803,
+        &sub(b"NAME", &0x0001_5038u32.to_le_bytes()),
+    );
     let mut cell_children = record(b"CELL", 0, cell_id, &sub(b"EDID", b"TestCell\0"));
-    cell_children.extend(group(cell_id.to_le_bytes(), 6, &group(cell_id.to_le_bytes(), 9, &refr)));
-    let block = group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell_children));
+    cell_children.extend(group(
+        cell_id.to_le_bytes(),
+        6,
+        &group(cell_id.to_le_bytes(), 9, &refr),
+    ));
+    let block = group(
+        0i32.to_le_bytes(),
+        2,
+        &group(0i32.to_le_bytes(), 3, &cell_children),
+    );
     file.extend(group(*b"CELL", 0, &block));
     file
 }
@@ -196,7 +209,10 @@ fn handles_xxxx_oversized_subrecord() {
 
 #[test]
 fn rejects_non_plugins_and_bad_sizes() {
-    assert_eq!(Plugin::from_bytes(b"not a plugin at all, really".to_vec()).err(), Some(Error::NotAPlugin));
+    assert_eq!(
+        Plugin::from_bytes(b"not a plugin at all, really".to_vec()).err(),
+        Some(Error::NotAPlugin)
+    );
 
     let mut file = header_record();
     let mut g = group(*b"WEAP", 0, &[]);
