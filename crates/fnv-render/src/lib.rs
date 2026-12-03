@@ -16,9 +16,10 @@ pub mod texture;
 
 pub use camera::{Camera, FlyCamera, OrbitCamera};
 pub use gpu::{Gpu, GpuError};
+pub use pool::TextureIndex;
 pub use renderer::{
-    prepare, CloudLayer, Lighting, MeshInstances, Model, ModelStats, Offscreen, PreparedModel,
-    Renderer, Sky, Target,
+    prepare, prepare_sharing, CloudLayer, Lighting, MeshInstances, Model, ModelStats, Offscreen,
+    PreparedModel, Renderer, Sky, Target,
 };
 
 #[cfg(test)]

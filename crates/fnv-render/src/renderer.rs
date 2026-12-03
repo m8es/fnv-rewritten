@@ -5,7 +5,7 @@ use crate::camera::Camera;
 use crate::driven::{self, DrivenBatch, DrivenModel, DrivenPath, Run};
 use crate::gpu::Gpu;
 use crate::mesh;
-use crate::pool::{self, Pooled, TexturePool};
+use crate::pool::{self, Pins, Pooled, TextureIndex, TexturePool};
 use crate::texture::{self, GpuTexture};
 use fnv_nif::Batch;
 use fnv_nif::BlendFactor;
@@ -13,6 +13,7 @@ use glam::Vec3;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -295,9 +296,11 @@ pub struct Renderer {
 pub struct PreparedModel {
     sets: Vec<PreparedSet>,
     batches: Vec<Prepared>,
-    /// Texture files by lowercase path and colour space; `None` for one
-    /// that is missing or unreadable.
-    files: HashMap<(String, bool), Option<Vec<u8>>>,
+    /// Textures found in the renderer's pool instead of being read; they
+    /// stay pinned there for as long as this lives.
+    _pins: Pins,
+    /// The textures the batches name, by lowercase path and colour space.
+    files: HashMap<pool::Key, File>,
     bounds_min: Vec3,
     bounds_max: Vec3,
 }
@@ -312,9 +315,26 @@ impl PreparedModel {
             .map(|b| b.vertices.len() + b.indices.len())
             .sum();
         let instances: usize = self.sets.iter().map(|s| s.matrices.len() * 64).sum();
-        let files: usize = self.files.values().flatten().map(Vec::len).sum();
+        let files: usize = self
+            .files
+            .values()
+            .map(|f| match f {
+                File::Bytes(bytes) => bytes.len(),
+                File::Missing | File::Pooled => 0,
+            })
+            .sum();
         (batches + instances + files) as u64
     }
+}
+
+/// A texture a prepared model names.
+enum File {
+    /// The DDS file, checked to parse.
+    Bytes(Vec<u8>),
+    /// Not found or not a texture.
+    Missing,
+    /// Already on the GPU (pinned in the pool until the upload).
+    Pooled,
 }
 
 /// One mesh's instances: matrices and world-space bounding spheres.
@@ -326,9 +346,22 @@ struct PreparedSet {
 /// Read and pack meshes that are each drawn at many transforms, and
 /// fetch the texture files they name (once per path). No GPU work.
 pub fn prepare(meshes: &[MeshInstances<'_>], textures: &mut TextureSource<'_>) -> PreparedModel {
+    prepare_sharing(meshes, textures, None)
+}
+
+/// As [`prepare`], without reading the texture files that are already on
+/// the GPU of the renderer `pooled` comes from
+/// ([`Renderer::texture_index`]). The result must be uploaded to that
+/// renderer.
+pub fn prepare_sharing(
+    meshes: &[MeshInstances<'_>],
+    textures: &mut TextureSource<'_>,
+    pooled: Option<Arc<TextureIndex>>,
+) -> PreparedModel {
+    let mut pins = Pins::new(pooled);
     let mut sets: Vec<PreparedSet> = Vec::new();
     let mut prepared: Vec<Prepared> = Vec::new();
-    let mut files: HashMap<(String, bool), Option<Vec<u8>>> = HashMap::new();
+    let mut files: HashMap<pool::Key, File> = HashMap::new();
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for m in meshes {
         if m.transforms.is_empty() {
@@ -396,8 +429,13 @@ pub fn prepare(meshes: &[MeshInstances<'_>], textures: &mut TextureSource<'_>) -
                     srgb,
                 );
                 files.entry(key.clone()).or_insert_with(|| {
+                    if pins.pin(&key) {
+                        return File::Pooled;
+                    }
                     // Kept only if it reads as a texture.
-                    textures(&key.0).filter(|bytes| fnv_dds::Dds::parse(bytes).is_ok())
+                    textures(&key.0)
+                        .filter(|bytes| fnv_dds::Dds::parse(bytes).is_ok())
+                        .map_or(File::Missing, File::Bytes)
                 });
                 Some(key)
             };
@@ -428,6 +466,7 @@ pub fn prepare(meshes: &[MeshInstances<'_>], textures: &mut TextureSource<'_>) -
     PreparedModel {
         sets,
         batches: prepared,
+        _pins: pins,
         files,
         bounds_min: lo,
         bounds_max: hi,
@@ -782,9 +821,12 @@ impl Renderer {
         let cache: HashMap<pool::Key, Option<Rc<Pooled>>> = model
             .files
             .into_iter()
-            .map(|(key, bytes)| {
+            .map(|(key, file)| {
                 let texture = self.textures.get_or_insert(&key, || {
-                    let bytes = bytes?;
+                    // A pooled file is pinned, so it never gets here.
+                    let File::Bytes(bytes) = file else {
+                        return None;
+                    };
                     let dds = fnv_dds::Dds::parse(&bytes).ok()?;
                     Some(texture::upload(
                         device,
@@ -838,11 +880,9 @@ impl Renderer {
         cache: &'a HashMap<pool::Key, Option<Rc<Pooled>>>,
     ) -> &'a wgpu::TextureView {
         match (key, key.as_ref().and_then(|k| cache.get(k)?.as_ref())) {
-            (_, Some(t)) => &t.texture.view,
+            (Some(_), Some(t)) => t.view().unwrap_or(&self.fallback.view),
             (Some(_), None) => &self.fallback.view,
-            // No texture at all (untextured effects, vertex-coloured
-            // shapes): plain white, so vertex colours show as authored.
-            (None, None) => &self.white.view,
+            (None, _) => &self.white.view,
         }
     }
 
@@ -854,7 +894,8 @@ impl Renderer {
     ) -> &'a wgpu::TextureView {
         key.as_ref()
             .and_then(|k| cache.get(k)?.as_ref())
-            .map_or(&self.flat_normal.view, |t| &t.texture.view)
+            .and_then(|t| t.view())
+            .unwrap_or(&self.flat_normal.view)
     }
 
     /// Per-draw path: buffers and a bind group for every batch, and an
@@ -1394,6 +1435,7 @@ impl Renderer {
     /// Bring the scene's texture array up to date with the pool, if a
     /// texture arrived or left since the last frame.
     fn refresh_scene_group(&self) {
+        self.textures.sweep();
         let Some(path) = &self.driven else { return };
         let group = self.textures.rebuild(
             [
@@ -1423,6 +1465,12 @@ impl Renderer {
         if let Some(group) = group {
             *self.scene_group.borrow_mut() = Some(group);
         }
+    }
+
+    /// Which texture files are on the GPU, for loading threads
+    /// ([`prepare_sharing`]).
+    pub fn texture_index(&self) -> Arc<TextureIndex> {
+        self.textures.index()
     }
 
     /// Number of texture files on the GPU now, each counted once however

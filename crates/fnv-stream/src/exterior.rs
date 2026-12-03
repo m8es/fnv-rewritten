@@ -5,15 +5,16 @@
 //! reference placed in it, grouped by mesh so each mesh is stored once
 //! and drawn at all its placements. Meshes are shared between cells
 //! through one cache; texture files are read here too, so that everything
-//! slow happens on the worker thread that runs the load.
+//! slow happens on the worker thread that runs the load. Files the
+//! renderer already holds are not read again ([`ExteriorWorld::share_textures`]).
 
 use crate::{Grid, Loader};
 use fnv_esm::{GlobalFormId, LoadOrder};
-use fnv_render::{MeshInstances, PreparedModel};
+use fnv_render::{MeshInstances, PreparedModel, TextureIndex};
 use fnv_vfs::Vfs;
 use fnv_world::scene::{self, MeshCache};
 use fnv_world::CellIndex;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A worldspace and everything needed to load its cells, shared by the
 /// worker threads.
@@ -26,6 +27,8 @@ pub struct ExteriorWorld {
     /// (`fnv_install::Ini::land_uv_per_vertex`).
     land_uv_per_vertex: f32,
     meshes: MeshCache,
+    /// The renderer's textures, once it has said which it holds.
+    pooled: OnceLock<Arc<TextureIndex>>,
 }
 
 impl ExteriorWorld {
@@ -43,7 +46,16 @@ impl ExteriorWorld {
             world,
             land_uv_per_vertex,
             meshes: MeshCache::default(),
+            pooled: OnceLock::new(),
         }
+    }
+
+    /// From now on, do not read texture files that are already on the GPU
+    /// of the renderer this index comes from
+    /// (`fnv_render::Renderer::texture_index`). Cells loaded afterwards
+    /// must be uploaded to that renderer; the first call decides.
+    pub fn share_textures(&self, index: Arc<TextureIndex>) {
+        let _ = self.pooled.set(index);
     }
 
     pub fn load_order(&self) -> &LoadOrder {
@@ -109,9 +121,11 @@ impl ExteriorWorld {
                 transforms,
             });
         }
-        Ok(Some(fnv_render::prepare(&meshes, &mut |path| {
-            read_texture(&self.vfs, path)
-        })))
+        Ok(Some(fnv_render::prepare_sharing(
+            &meshes,
+            &mut |path| read_texture(&self.vfs, path),
+            self.pooled.get().cloned(),
+        )))
     }
 
     /// This world as a [`Loader`] for a [`crate::Streamer`].

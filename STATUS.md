@@ -46,9 +46,11 @@ to reach them.
       reference-counted, freed with its last model) with a fixed place in one scene texture array bound
       once per frame; a cell model binds only its material buffer. Goodsprings flight, 49 cell models,
       lavapipe: CPU per frame 30.8 ms -> 1.9 ms (per-draw path 6.5 ms); picture unchanged.
-- [ ] Texture loading, next: workers still read every texture file a cell names even when it is already
-      pooled, and the streamer's byte budget counts those bytes; let loaders skip pooled files and budget
-      by what is really uploaded. Then mip streaming for 4K sets.
+- [x] Loading threads skip texture files the renderer already holds (`prepare_sharing` +
+      `Renderer::texture_index`); a skipped texture is pinned in the pool until the upload, so it cannot
+      be freed in between. Goodsprings flight: 883.6 MB -> 327.7 MB streamed, settle 0.89 s -> 0.64 s.
+- [ ] Texture loading, next: cells loading at the same moment still each read a file none has uploaded
+      yet (share in-flight reads); mip streaming for 4K sets.
 - [ ] Streaming, later: a memory budget (drop least-recently-seen first); interiors behind nearby
       teleport doors pre-loaded (the no-loading-screens goal); split uploads of one large cell across
       frames; reuse per-frame lists in the streamer; blended objects sorted back to front across cells
@@ -598,3 +600,5 @@ to reach them.
 - 2026-12-03: `fnv_render::pool`: scene-wide texture pool and array (shader groups: 0 frame, 1 scene
   textures, 2 model materials). Learned: binding a 4096-texture array per model costs ~0.6 ms of CPU each
   in wgpu's tracking, so the array must be per scene, not per model.
+- 2026-12-03: Texture index shared with loading threads; pins keep a texture alive between a worker's
+  check and the upload (held by the pool if its last model is dropped meanwhile, swept once unpinned).

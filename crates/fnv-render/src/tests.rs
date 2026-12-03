@@ -841,3 +841,70 @@ fn models_share_textures_and_free_them_with_the_last_user() {
     drop((c, d));
     assert_eq!(r.texture_count(), before);
 }
+
+#[test]
+fn prepared_models_skip_and_pin_textures_already_on_the_gpu() {
+    let Some(r) = renderer() else { return };
+    let mut b = wall(1.0, 0);
+    b.material.alpha = None;
+    b.material.textures[0] = Some("shared.dds".into());
+    let batches = [b];
+    let at = [glam::Mat4::IDENTITY];
+    let mesh = || MeshInstances {
+        batches: &batches,
+        transforms: &at,
+    };
+    let red = dds_1x1([255, 0, 0, 255]);
+    let reads = std::cell::Cell::new(0);
+    let mut files = |_: &str| {
+        reads.set(reads.get() + 1);
+        Some(red.clone())
+    };
+    let before = r.texture_count();
+    let index = r.texture_index();
+    let share = || Some(index.clone());
+
+    // Nothing on the GPU yet: the file is read.
+    let first = crate::prepare_sharing(&[mesh()], &mut files, share());
+    let with_file = first.byte_size();
+    assert_eq!(reads.get(), 1);
+    let first = r.upload(first);
+
+    // Now it is: prepared on another thread, the file is not read again
+    // and does not count towards the upload.
+    let second = std::thread::scope(|s| {
+        s.spawn(|| crate::prepare_sharing(&[mesh()], &mut |_| unreachable!(), share()))
+            .join()
+            .unwrap()
+    });
+    assert_eq!(second.byte_size() + red.len() as u64, with_file);
+
+    // The only model using the texture goes away before the upload: the
+    // pin keeps it, and the new model draws with it.
+    drop(first);
+    centre_red(
+        &r,
+        &r.load_model(&[cube()], &mut |_| None),
+        &Lighting::default(),
+    );
+    assert_eq!(r.texture_count(), before + 1, "held for the pinned model");
+    let second = r.upload(second);
+    assert!(centre_red(&r, &second, &Lighting::default()) > 200);
+    drop(second);
+    assert_eq!(r.texture_count(), before);
+
+    // A prepared model dropped without an upload ends its pins; the
+    // texture goes with the next frame.
+    let model = r.upload(crate::prepare_sharing(&[mesh()], &mut files, share()));
+    let abandoned = crate::prepare_sharing(&[mesh()], &mut files, share());
+    drop(model);
+    assert_eq!(r.texture_count(), before + 1);
+    drop(abandoned);
+    centre_red(
+        &r,
+        &r.load_model(&[cube()], &mut |_| None),
+        &Lighting::default(),
+    );
+    assert_eq!(r.texture_count(), before);
+    assert_eq!(reads.get(), 2);
+}

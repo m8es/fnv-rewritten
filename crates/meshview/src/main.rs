@@ -523,10 +523,11 @@ impl Scene {
 }
 
 /// A streamer for an exterior source, with nothing loaded yet.
-fn streamer(src: &Source) -> Option<(Streamer, Grid)> {
+fn streamer(r: &Renderer, src: &Source) -> Option<(Streamer, Grid)> {
     let (Files::World(world), Some((centre, radius))) = (&src.files, src.stream) else {
         return None;
     };
+    world.share_textures(r.texture_index());
     let jobs = JobSystem::with_default_threads();
     Some((Streamer::new(jobs, radius, world.loader()), centre))
 }
@@ -534,7 +535,7 @@ fn streamer(src: &Source) -> Option<(Streamer, Grid)> {
 /// Load the whole scene and wait for it: for pictures and benchmarks.
 fn build_scene(r: &Renderer, src: &Source) -> Scene {
     load_clouds(r, src);
-    match streamer(src) {
+    match streamer(r, src) {
         Some((mut streamer, centre)) => {
             let t = Instant::now();
             let update = streamer.settle(r, centre);
@@ -659,7 +660,11 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
     log!("benchmark on {}", gpu.adapter_name());
     let r = Renderer::new(gpu, COLOR_FORMAT);
     // Streaming during the flight starts with nothing loaded.
-    let live = if args.streaming { streamer(src) } else { None };
+    let live = if args.streaming {
+        streamer(&r, src)
+    } else {
+        None
+    };
     let mut scene = match live {
         Some((streamer, _)) => {
             load_clouds(&r, src);
@@ -894,7 +899,7 @@ impl App {
         self.loading = None;
         let t = Instant::now();
         load_clouds(&l.renderer, &src);
-        l.scene = match streamer(&src) {
+        l.scene = match streamer(&l.renderer, &src) {
             // Cells arrive over the coming frames.
             Some((streamer, centre)) => {
                 self.centre = centre;
