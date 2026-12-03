@@ -277,6 +277,14 @@ fn fuzz_parsers_never_panic() {
     actor.extend(sub(b"XNAM", &[7; 12]));
     actor.extend(sub(b"RNAM", &[8; 4]));
     actor.extend(sub(b"MNAM", b"Title\0"));
+    let mut qust = sub(b"DATA", &[1; 8]);
+    qust.extend(sub(b"INDX", &[1, 0]));
+    qust.extend(sub(b"QSDT", &[1]));
+    qust.extend(sub(b"CNAM", b"log\0"));
+    qust.extend(sub(b"SCRO", &[2; 4]));
+    qust.extend(sub(b"QOBJ", &[3; 4]));
+    qust.extend(sub(b"NNAM", b"goal\0"));
+    qust.extend(sub(b"QSTA", &[4; 8]));
     let mut wrld = sub(b"EDID", b"World\0");
     wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
@@ -295,6 +303,7 @@ fn fuzz_parsers_never_panic() {
         (b"AMMO", items.clone()),
         (b"ARMO", items.clone()),
         (b"ALCH", items),
+        (b"QUST", qust),
         (b"NPC_", actor.clone()),
         (b"CREA", actor.clone()),
         (b"FACT", actor.clone()),
@@ -327,6 +336,7 @@ fn fuzz_parsers_never_panic() {
             let _ = Ingestible::parse(r, p);
             let _ = Npc::parse(r, p);
             let _ = Creature::parse(r, p);
+            let _ = Quest::parse(r, p);
             let _ = Class::parse(r, p);
             let _ = Faction::parse(r, p);
             let _ = Race::parse(r, p);
@@ -720,4 +730,69 @@ fn creatures_share_the_actor_fields() {
     assert_eq!((c.attack_reach, c.base_scale), (64, 0.8));
     assert_eq!(c.body_parts, vec!["Gecko.nif", "GeckoEyes.nif"]);
     assert_eq!(c.common.factions, vec![(GlobalFormId(0x11), 0)]);
+}
+
+#[test]
+fn quests_group_stages_entries_and_objectives() {
+    let mut data = vec![1u8, 60, 0, 0];
+    data.extend_from_slice(&5.0f32.to_le_bytes());
+    let mut body = sub(b"EDID", b"VMS01\0");
+    body.extend(sub(b"DATA", &data));
+    body.extend(sub(b"CTDA", &[0; 28])); // quest condition
+    body.extend(sub(b"INDX", &10i16.to_le_bytes()));
+    body.extend(sub(b"QSDT", &[1]));
+    body.extend(sub(b"CTDA", &[0; 28])); // entry condition: not counted
+    body.extend(sub(b"CNAM", b"Found the ghouls.\0"));
+    body.extend(sub(b"SCDA", &[0x10, 0, 2, 0]));
+    body.extend(sub(b"SCTX", b"SetStage VMS01 20"));
+    body.extend(sub(b"SCRO", &0x0100_0900u32.to_le_bytes()));
+    body.extend(sub(b"SCRO", &0u32.to_le_bytes()));
+    body.extend(sub(b"QSDT", &[0]));
+    body.extend(sub(b"INDX", &20i16.to_le_bytes()));
+    body.extend(sub(b"QOBJ", &10i32.to_le_bytes()));
+    body.extend(sub(b"NNAM", b"Enter the facility.\0"));
+    body.extend(sub(b"QSTA", &[0x34, 0x12, 0, 0, 1, 0, 0, 0]));
+    let lo = load(&[record(b"QUST", 0, 0x0100_0800, &body)]);
+    let (p, r) = first(&lo);
+    let q = Quest::parse(&r, p).unwrap();
+    assert_eq!(
+        (q.flags, q.priority, q.delay, q.condition_count),
+        (1, 60, Some(5.0), 1)
+    );
+    assert_eq!(
+        q.stages
+            .iter()
+            .map(|s| (s.index, s.entries.len()))
+            .collect::<Vec<_>>(),
+        vec![(10, 2), (20, 0)]
+    );
+    let e = &q.stages[0].entries[0];
+    assert_eq!((e.flags, e.text.as_deref()), (1, Some("Found the ghouls.")));
+    assert_eq!(
+        (e.result.compiled.len(), e.result.source.as_str()),
+        (4, "SetStage VMS01 20")
+    );
+    assert_eq!(
+        e.result.references,
+        vec![Some(GlobalFormId(0x0100_0900)), None]
+    );
+    assert_eq!(q.objectives[0].text.as_deref(), Some("Enter the facility."));
+    assert_eq!(q.objectives[0].targets, vec![(GlobalFormId(0x1234), 1)]);
+
+    // Log data before any entry, and the old 2-byte DATA.
+    let lo = load(&[
+        record(b"QUST", 0, 0x0100_0801, &sub(b"CNAM", b"x\0")),
+        record(b"QUST", 0, 0x0100_0802, &sub(b"DATA", &[4, 9])),
+    ]);
+    let p = lo.plugin(1).unwrap();
+    let mut out = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            out.push(Quest::parse(r, p));
+            Ok(())
+        })
+        .unwrap();
+    assert!(out[0].is_err());
+    let old = out[1].as_ref().unwrap();
+    assert_eq!((old.flags, old.priority, old.delay), (4, 9, None));
 }

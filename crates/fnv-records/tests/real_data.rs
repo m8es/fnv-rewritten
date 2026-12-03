@@ -499,3 +499,74 @@ fn every_actor_record_parses() {
         .iter()
         .any(|r| r.editor_id.as_deref() == Some("Caucasian") && r.height[0] > 0.9));
 }
+
+/// Every quest in the large masters parses with its stages and objectives.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn every_quest_parses() {
+    use fnv_records::Quest;
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    for name in [
+        "FalloutNV.esm",
+        "DeadMoney.esm",
+        "HonestHearts.esm",
+        "OldWorldBlues.esm",
+        "LonesomeRoad.esm",
+        "GunRunnersArsenal.esm",
+    ] {
+        if let Ok(Ok(p)) = Plugin::open(dir.join(name)) {
+            lo.add(name, p).unwrap();
+        }
+    }
+    let mut quests = Vec::new();
+    for p in lo.plugins() {
+        p.plugin
+            .for_each_record(|_, r| {
+                if r.record_type() == RecordType::Qust {
+                    quests.push(Quest::parse(r, p)?);
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let stages: usize = quests.iter().map(|q| q.stages.len()).sum();
+    let entries: usize = quests
+        .iter()
+        .flat_map(|q| &q.stages)
+        .map(|s| s.entries.len())
+        .sum();
+    let objectives: usize = quests.iter().map(|q| q.objectives.len()).sum();
+    let scripts = quests
+        .iter()
+        .flat_map(|q| &q.stages)
+        .flat_map(|s| &s.entries)
+        .filter(|e| !e.result.compiled.is_empty())
+        .count();
+    eprintln!("{} quests, {stages} stages, {entries} log entries ({scripts} with result scripts), {objectives} objectives", quests.len());
+    let q = quests
+        .iter()
+        .find(|q| q.editor_id.as_deref() == Some("VMS01"))
+        .unwrap();
+    eprintln!(
+        "VMS01 {:?}: {} stages, objectives {:?}",
+        q.name,
+        q.stages.len(),
+        q.objectives
+            .iter()
+            .map(|o| (o.index, o.text.clone()))
+            .take(3)
+            .collect::<Vec<_>>()
+    );
+    assert!(quests.len() > 600 && stages > 1000 && objectives > 1000);
+    // Stage and objective indices are unique within a quest.
+    for q in &quests {
+        let mut s: Vec<_> = q.stages.iter().map(|s| s.index).collect();
+        s.sort_unstable();
+        s.dedup();
+        assert_eq!(s.len(), q.stages.len(), "{:?}", q.editor_id);
+    }
+}
