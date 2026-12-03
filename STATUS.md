@@ -52,8 +52,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       per docs/fnvse64.md.
 - [x] Conditions run on their subject or on the reference they name; GetDisabled, GetDestroyed, GetLocked,
       GetLockLevel and GetItemCount as condition functions.
-- [ ] Conditions on a target, combat target or linked reference (run-on 1, 3, 4); variables of reference
-      scripts (`Ref.variable`: 7 stage results halt on them) and GetScriptVariable; terminals as lockable;
+- [x] Variables of reference scripts (`Ref.variable`, from the base object's script) and GetScriptVariable.
+      Every FalloutNV.esm stage result now runs to its end, and every condition function they use exists.
+- [ ] Running reference scripts (blocks per reference; actors that take their script from a template).
+- [ ] Conditions on a target, combat target or linked reference (run-on 1, 3, 4); terminals as lockable;
       leveled lock levels (fLeveledLockMult); broken locks (GetLocked 2).
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
@@ -378,3 +380,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Conditions with a subject. CTDA run-on 0 is the subject, 2 the reference named in the
   condition; quest log entry conditions are checked on the player (no target). Only GetScriptVariable is
   left unimplemented among the condition functions quest stages use.
+- 2026-12-03: Reference script variables. A reference's variables are those of its base object's script
+  (SCRI on the base record); GetScriptVariable/GetQuestVariable take a reference or a quest and a variable
+  index, 0 when there is no script. All-stages run: no halted results, 0 missing condition functions,
+  78 commands / 694 calls left (more calls than before because 7 results now run past the old stop).

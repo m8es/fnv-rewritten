@@ -24,6 +24,7 @@
 //! | `GetObjectiveDisplayed`, `GetObjectiveCompleted` | 1 if so; 0 for a missing objective |
 //! | `CompleteAllObjectives quest` | completes every objective |
 //! | `GetQuestVariable quest variable` | condition only: a quest script variable |
+//! | `GetScriptVariable ref variable` | condition only: a reference's script variable |
 //! | `IsWin32`, `IsXBox`, `IsPS3` | 1, 0, 0 |
 //! | `ref.Enable` / `ref.Disable` | enables / disables a reference |
 //! | `ref.GetDisabled` | 1 if disabled |
@@ -62,7 +63,7 @@ pub(crate) fn register<'a>(
     conditions: &mut HashMap<u32, ConditionFn>,
     tables: &ExeTables,
 ) {
-    let commands: [Command<'a>; 35] = [
+    let commands: [Command<'a>; 36] = [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
         ("AddReputationExact", add_reputation_exact, None),
@@ -95,7 +96,12 @@ pub(crate) fn register<'a>(
         (
             "GetQuestVariable",
             unused_as_command,
-            Some(c_get_quest_variable),
+            Some(c_get_script_variable),
+        ),
+        (
+            "GetScriptVariable",
+            unused_as_command,
+            Some(c_get_script_variable),
         ),
         ("IsWin32", is_win32, Some(|_, _, _| 1.0)),
         ("IsXBox", not_this_platform, Some(|_, _, _| 0.0)),
@@ -276,16 +282,18 @@ fn complete_all_objectives(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64>
     Some(0.0)
 }
 
-/// `GetQuestVariable` exists for conditions; scripts read `Quest.variable`
-/// directly. Called as a command it yields 0.
+/// `GetQuestVariable` and `GetScriptVariable` exist for conditions; scripts
+/// read `Owner.variable` directly. Called as commands they yield 0.
 fn unused_as_command(_: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
     Some(0.0)
 }
 
-fn c_get_quest_variable(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, on.plugin, p[0]);
-    g.quest(quest)
-        .and_then(|q| q.locals.get(p[1]))
+/// `GetQuestVariable` and `GetScriptVariable`: a variable of a quest's
+/// script or of a reference's.
+fn c_get_script_variable(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let owner = param_form(g, on.plugin, p[0]);
+    g.script_locals(owner)
+        .and_then(|l| l.get(p[1]))
         .unwrap_or(0.0)
 }
 

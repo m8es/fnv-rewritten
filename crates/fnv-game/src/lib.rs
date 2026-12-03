@@ -223,6 +223,9 @@ pub struct Game<'a> {
     quests: HashMap<GlobalFormId, QuestState>,
     /// Placed references scripts have asked about or changed.
     refs: HashMap<GlobalFormId, references::RefState>,
+    /// Script variables of the references scripts have asked about
+    /// (`None` for a reference without a script).
+    ref_locals: HashMap<GlobalFormId, Option<Locals>>,
     /// Inventories of the holders scripts have asked about or changed.
     inventories: HashMap<GlobalFormId, HashMap<GlobalFormId, i32>>,
     frames: Vec<Frame>,
@@ -251,6 +254,7 @@ impl<'a> Game<'a> {
             reputations: HashMap::new(),
             quests: HashMap::new(),
             refs: HashMap::new(),
+            ref_locals: HashMap::new(),
             inventories: HashMap::new(),
             frames: Vec::new(),
             missing: BTreeMap::new(),
@@ -607,6 +611,37 @@ impl<'a> Game<'a> {
         }))
     }
 
+    /// The script variables of a quest or of a placed reference (those of
+    /// its base object's script). `None` if `owner` is neither or has no
+    /// script.
+    pub fn script_locals(&mut self, owner: GlobalFormId) -> Option<&mut Locals> {
+        if self.quests.contains_key(&owner) {
+            return self.quests.get_mut(&owner).map(|q| &mut q.locals);
+        }
+        if !self.ref_locals.contains_key(&owner) {
+            let locals = self
+                .reference_script(owner)
+                .as_ref()
+                .map(Locals::for_script);
+            self.ref_locals.insert(owner, locals);
+        }
+        self.ref_locals.get_mut(&owner)?.as_mut()
+    }
+
+    /// The script of a placed reference's base object.
+    fn reference_script(&mut self, id: GlobalFormId) -> Option<EmbeddedScript> {
+        let base = self.reference(id)?.base?;
+        let (owner, rec) = self.lo.get(base).ok()??;
+        let subs = rec.subrecords().ok()?;
+        let scri = subs.iter().find(|s| &s.sig.0 == b"SCRI")?;
+        let local = u32::from_le_bytes(scri.data.get(..4)?.try_into().ok()?);
+        let (_, script) = self.lo.get(owner.resolve(FormId(local))).ok()??;
+        EmbeddedScript::all_in(&script.subrecords().ok()?)
+            .ok()?
+            .into_iter()
+            .next()
+    }
+
     /// The placed reference a command is called on: the explicit one
     /// (`Ref.Command`) or the script's own.
     fn target(&mut self, on: Option<ScriptRef>) -> Option<GlobalFormId> {
@@ -678,14 +713,13 @@ impl Variables for Game<'_> {
 
     fn variable(&mut self, owner: FormId, index: u16) -> Option<f64> {
         let id = self.resolve(self.scope(), owner);
-        self.quests.get(&id)?.locals.get(index as u32)
+        self.script_locals(id)?.get(index as u32)
     }
 
     fn set_variable(&mut self, owner: FormId, index: u16, value: f64) -> bool {
         let id = self.resolve(self.scope(), owner);
-        self.quests
-            .get_mut(&id)
-            .is_some_and(|q| q.locals.set(index as u32, value))
+        self.script_locals(id)
+            .is_some_and(|l| l.set(index as u32, value))
     }
 
     fn form_value(&mut self, form: FormId) -> f64 {

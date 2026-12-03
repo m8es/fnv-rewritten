@@ -24,6 +24,7 @@ const REMOVE_REPUTATION_EXACT: u16 = 0x1011;
 const ADD_ITEM: u16 = 0x1012;
 const REMOVE_ITEM: u16 = 0x1013;
 const GET_ITEM_COUNT: u16 = 0x1014;
+const GET_SCRIPT_VARIABLE: u16 = 0x1015;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -81,6 +82,7 @@ fn tables() -> ExeTables {
         (ADD_ITEM, "AddItem", &[0, 1]),
         (REMOVE_ITEM, "RemoveItem", &[0, 1]),
         (GET_ITEM_COUNT, "GetItemCount", &[0]),
+        (GET_SCRIPT_VARIABLE, "GetScriptVariable", &[0, 1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -320,6 +322,18 @@ fn load_order() -> LoadOrder {
         &result80,
         &[CHEST_REF, CAPS, KEY, ITEM_LIST, CRATE_REF],
     ));
+    // Stage 90: set chest.fTimer to 3, set crate.fTimer to 3 (the crate has
+    // no script, which stops the result), chest.AddItem key 1 (not reached).
+    let mut set_chest = b"r\x01\x00f\x01\x00".to_vec();
+    set_chest.extend(expr(b" 3"));
+    let mut set_crate = b"r\x02\x00f\x01\x00".to_vec();
+    set_crate.extend(expr(b" 3"));
+    let mut result90 = stmt(0x15, &set_chest);
+    result90.extend(stmt(0x15, &set_crate));
+    result90.extend(call_on_with(1, ADD_ITEM, 3, &[1]));
+    b.extend(sub(b"INDX", &90i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&result90, &[CHEST_REF, CRATE_REF, KEY]));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -359,7 +373,10 @@ fn load_order() -> LoadOrder {
     ));
     let mut cnto = CAPS.to_le_bytes().to_vec();
     cnto.extend_from_slice(&5i32.to_le_bytes());
-    file.extend(record(b"CONT", CHEST_BASE, &sub(b"CNTO", &cnto)));
+    // The chest's base runs the script with `fTimer`.
+    let mut cont = sub(b"SCRI", &SCRIPT.to_le_bytes());
+    cont.extend(sub(b"CNTO", &cnto));
+    file.extend(record(b"CONT", CHEST_BASE, &cont));
     file.extend(record(b"MISC", CAPS, &[]));
     file.extend(record(b"KEYM", KEY, &[]));
     let mut flst = sub(b"LNAM", &CAPS.to_le_bytes());
@@ -388,7 +405,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 19, "every named command the table has");
+    assert_eq!(g.command_count(), 20, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -758,5 +775,58 @@ fn conditions_run_on_references() {
     assert!(g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &on_subject));
     assert!(!g.conditions_hold(0, Some(GlobalFormId(CRATE_REF)), &on_subject));
     assert!(!g.conditions_hold(0, None, &on_subject));
+    assert!(g.missing_conditions.is_empty());
+}
+
+#[test]
+fn reference_script_variables() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let (chest, crate_) = (GlobalFormId(CHEST_REF), GlobalFormId(CRATE_REF));
+    assert_eq!(g.script_locals(chest).unwrap().get(1), Some(0.0));
+    assert!(g.script_locals(crate_).is_none(), "its base has no script");
+
+    assert!(g.set_stage(B, 90));
+    assert_eq!(g.script_locals(chest).unwrap().get(1), Some(3.0));
+    assert_eq!(g.halts.len(), 1, "writing a variable the crate lacks");
+    assert_eq!(g.item_count(chest, GlobalFormId(KEY)), Some(0));
+
+    // The condition function reads references' and quests' variables.
+    let hedr = {
+        let mut h = 1.34f32.to_le_bytes().to_vec();
+        h.extend_from_slice(&[0; 8]);
+        h
+    };
+    let mut ctda = condition(false, 3.0, GET_SCRIPT_VARIABLE, [CHEST_REF, 1], false);
+    ctda.extend(condition(
+        false,
+        0.0,
+        GET_SCRIPT_VARIABLE,
+        [QUEST_A, 1],
+        false,
+    ));
+    ctda.extend(condition(
+        false,
+        0.0,
+        GET_SCRIPT_VARIABLE,
+        [CRATE_REF, 1],
+        false,
+    ));
+    let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+    file.extend(record(b"QUST", 0x900, &ctda));
+    let mut other = LoadOrder::new();
+    other
+        .add("C.esm", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    let p = other.plugin(0).unwrap();
+    let mut conditions = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            conditions = Quest::parse(r, p)?.conditions;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(conditions.len(), 3);
+    assert!(g.conditions_hold(0, None, &conditions));
     assert!(g.missing_conditions.is_empty());
 }

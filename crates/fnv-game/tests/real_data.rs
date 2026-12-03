@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        35,
+        36,
         "every implemented command is in the table"
     );
 
@@ -109,6 +109,8 @@ fn every_stage_of_every_quest_can_be_set() {
         game.halts
     );
     assert!(game.reference_count() > 100);
+    assert!(game.halts.is_empty(), "no stage result stops early");
+    assert!(game.missing_conditions.is_empty());
     // The player is a holder; quest rewards paid caps into its inventory.
     let caps = game.item_count(fnv_game::PLAYER_REF, ids["caps001"]);
     eprintln!("the player holds {caps:?} caps");
