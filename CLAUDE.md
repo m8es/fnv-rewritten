@@ -23,6 +23,11 @@ and `STATUS.md` for where work stands. Work runs continuously in one long sessio
   copy, translate or closely paraphrase its C++, and never paste it into this repository. Facts
   needed for compatibility (addresses, opcode numbers, field layouts) are fine, with a comment
   saying what they are.
+- Second reference, for Fallout 3: https://github.com/momusdigital/f3_decomp (same engine family, one game
+  earlier; clone with `--depth 1`). The engine being matched is New Vegas, so `fnv_decomp` decides. Use
+  the Fallout 3 one for what Tale of Two Wastelands brings along (how Fallout 3's own records and scripts
+  were meant to behave, where New Vegas changed a rule) and as a second view where the New Vegas source
+  is hard to read. The same clean-room rule applies to it in full.
 - Game data lives only on the owner's PC (`E:\SteamLibrary\steamapps\common\Fallout New Vegas\Data`).
   Cloud sessions don't have it, so test with synthetic data built in the tests. Code that needs real
   files reads them from the `FNV_DATA` environment variable and is skipped (`#[ignore]` or an early

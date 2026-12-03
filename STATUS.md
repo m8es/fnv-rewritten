@@ -674,3 +674,5 @@ to reach them.
   was wrong: the real-data test found no such flag on any of the 6,385 placed actors, and it was removed.
 - 2026-12-03: MarkForDelete, script packages, RewardXP. A scripted package tells the actor's script
   PackageChange about the package it replaces and PackageStart about itself.
+- 2026-12-03: The owner pointed to the Fallout 3 decompilation (momusdigital/f3_decomp, PC 1.7.0.3); noted
+  in CLAUDE.md as a second, clean-room reference for TTW's Fallout 3 content and for cross-checking.
