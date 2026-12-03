@@ -1,5 +1,7 @@
 // Static mesh shading: one directional light plus ambient, diffuse texture,
-// vertex colours, alpha test. Faithful-look basics; the full lighting model
+// tangent-space normal map with its alpha as the specular mask (Blinn-Phong
+// highlight for materials with the specular shader flag), vertex colours,
+// alpha test. Faithful-look basics; the full lighting model
 // (docs/rendering.md) replaces this.
 
 struct Material {
@@ -13,17 +15,23 @@ struct Material {
     tint: vec4<f32>,
     // xy: texture coordinate offset (scrolling cloud layers), z: 1 = no fog
     uv: vec4<f32>,
+    // rgb: specular colour (0 = no highlight), a: glossiness exponent
+    specular: vec4<f32>,
 };
 
 @group(1) @binding(0) var diffuse_tex: texture_2d<f32>;
 @group(1) @binding(1) var diffuse_sampler: sampler;
 @group(1) @binding(2) var<uniform> material: Material;
+@group(1) @binding(3) var normal_tex: texture_2d<f32>;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    // Surface directions of increasing U and V; zero when the mesh has none.
+    @location(8) along_u: vec3<f32>,
+    @location(9) along_v: vec3<f32>,
 };
 
 struct Instance {
@@ -39,6 +47,8 @@ struct VsOut {
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
     @location(3) world: vec3<f32>,
+    @location(4) along_u: vec3<f32>,
+    @location(5) along_v: vec3<f32>,
 };
 
 @vertex
@@ -50,6 +60,8 @@ fn vs_main(v: VsIn, inst: Instance) -> VsOut {
     o.world = world.xyz;
     // Scales are uniform, so the model matrix rotates normals correctly.
     o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
+    o.along_u = (model * vec4<f32>(v.along_u, 0.0)).xyz;
+    o.along_v = (model * vec4<f32>(v.along_v, 0.0)).xyz;
     o.uv = v.uv + material.uv.xy;
     o.color = v.color;
     return o;
@@ -77,9 +89,21 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     }
     var lit = base.rgb;
     if (material.params.z < 0.5) {
-        let n = normalize(i.normal);
-        let diffuse = max(dot(n, -frame.light_dir.xyz), 0.0);
+        let nm = textureSample(normal_tex, diffuse_sampler, i.uv);
+        var n = normalize(i.normal);
+        // DirectX-style maps: red along +U, green along +V.
+        if (dot(i.along_u, i.along_u) > 1e-8 && dot(i.along_v, i.along_v) > 1e-8) {
+            let t = nm.xyz * 2.0 - 1.0;
+            n = normalize(t.x * normalize(i.along_u) + t.y * normalize(i.along_v) + t.z * n);
+        }
+        let to_light = -frame.light_dir.xyz;
+        let diffuse = max(dot(n, to_light), 0.0);
         lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
+        if (diffuse > 0.0 && dot(material.specular.rgb, material.specular.rgb) > 0.0) {
+            let h = normalize(to_light + to_eye);
+            let highlight = pow(max(dot(n, h), 0.0), material.specular.a) * nm.a;
+            lit = lit + material.specular.rgb * frame.light_color.rgb * highlight;
+        }
     }
     if (frame.fog_color.a > 0.5 && material.uv.z < 0.5) {
         let d = distance(i.world, frame.camera_pos.xyz);

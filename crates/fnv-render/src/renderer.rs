@@ -130,6 +130,8 @@ pub struct Renderer {
     fallback: GpuTexture,
     /// For materials that name no texture.
     white: GpuTexture,
+    /// For materials without a normal map, or whose map is missing.
+    flat_normal: GpuTexture,
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
 }
@@ -186,6 +188,17 @@ impl Renderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
+                    },
+                    count: None,
+                },
+                // Normal map (linear), specular mask in alpha.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
                     },
                     count: None,
                 },
@@ -264,8 +277,17 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let fallback = texture::solid(device, &gpu.queue, [200, 200, 200, 255], "missing texture");
-        let white = texture::solid(device, &gpu.queue, [255; 4], "no texture");
+        let fallback = texture::solid(
+            device,
+            &gpu.queue,
+            [200, 200, 200, 255],
+            true,
+            "missing texture",
+        );
+        let white = texture::solid(device, &gpu.queue, [255; 4], true, "no texture");
+        // Straight up, no specular.
+        let flat_normal =
+            texture::solid(device, &gpu.queue, [128, 128, 255, 0], false, "flat normal");
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
             size: FRAME_BYTES as u64,
@@ -295,6 +317,7 @@ impl Renderer {
             sampler,
             fallback,
             white,
+            flat_normal,
             frame_buffer,
             frame_group,
         }
@@ -340,8 +363,8 @@ impl Renderer {
     ) -> Model {
         let device = &self.gpu.device;
         let mut items = Vec::new();
-        let mut cache: std::collections::HashMap<String, Option<GpuTexture>> =
-            std::collections::HashMap::new();
+        // Keyed by lowercase path and colour space.
+        let mut cache: HashMap<(String, bool), Option<GpuTexture>> = HashMap::new();
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for m in meshes {
             if m.transforms.is_empty() {
@@ -382,28 +405,36 @@ impl Renderer {
                         hi = hi.max(w);
                     }
                 }
-                let key = b.material.textures[0]
-                    .as_deref()
-                    .map(str::to_ascii_lowercase);
-                let view = match &key {
-                    Some(path) => {
-                        let entry = cache.entry(path.clone()).or_insert_with(|| {
-                            let bytes = textures(path)?;
-                            let dds = fnv_dds::Dds::parse(&bytes).ok()?;
-                            Some(texture::upload(
-                                device,
-                                &self.gpu.queue,
-                                self.gpu.bc_textures,
-                                &dds,
-                                "diffuse",
-                            ))
-                        });
-                        entry.as_ref().map_or(&self.fallback.view, |t| &t.view)
-                    }
+                let mut load = |slot: usize, srgb: bool| -> Option<(String, bool)> {
+                    let key = (
+                        b.material.textures[slot].as_deref()?.to_ascii_lowercase(),
+                        srgb,
+                    );
+                    cache.entry(key.clone()).or_insert_with(|| {
+                        let bytes = textures(&key.0)?;
+                        let dds = fnv_dds::Dds::parse(&bytes).ok()?;
+                        Some(texture::upload(
+                            device,
+                            &self.gpu.queue,
+                            self.gpu.bc_textures,
+                            &dds,
+                            srgb,
+                            if srgb { "diffuse" } else { "normal" },
+                        ))
+                    });
+                    Some(key)
+                };
+                let (diffuse_key, normal_key) = (load(0, true), load(1, false));
+                let lookup =
+                    |k: &Option<(String, bool)>| k.as_ref().and_then(|k| cache.get(k)?.as_ref());
+                let view = match (&diffuse_key, lookup(&diffuse_key)) {
+                    (_, Some(t)) => &t.view,
+                    (Some(_), None) => &self.fallback.view,
                     // No texture at all (untextured effects, vertex-coloured
                     // shapes): plain white, so vertex colours show as authored.
-                    None => &self.white.view,
+                    (None, None) => &self.white.view,
                 };
+                let normal_view = lookup(&normal_key).map_or(&self.flat_normal.view, |t| &t.view);
                 let alpha = b.material.alpha;
                 let params = material_params(b);
                 let material_buffer =
@@ -427,6 +458,10 @@ impl Renderer {
                         wgpu::BindGroupEntry {
                             binding: 2,
                             resource: material_buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(normal_view),
                         },
                     ],
                 });
@@ -835,10 +870,13 @@ fn blend_state(src: BlendFactor, dst: BlendFactor) -> wgpu::BlendState {
     wgpu::BlendState { color: c, alpha: c }
 }
 
-/// Floats in `Material` (shader.wgsl): four vectors.
-const MATERIAL_FLOATS: usize = 16;
+/// Floats in `Material` (shader.wgsl): five vectors.
+const MATERIAL_FLOATS: usize = 20;
 
-/// The material uniform for a batch: params, falloff, tint, uv.
+/// Shader flag (first word) that turns specular highlights on.
+const SHADER_SPECULAR: u32 = 1;
+
+/// The material uniform for a batch: params, falloff, tint, uv, specular.
 fn material_params(b: &Batch) -> [f32; MATERIAL_FLOATS] {
     let alpha = b.material.alpha;
     let threshold = alpha
@@ -855,6 +893,12 @@ fn material_params(b: &Batch) -> [f32; MATERIAL_FLOATS] {
         [1.0; 3]
     };
     let additive = alpha.is_some_and(|a| a.blend() && a.dst() == BlendFactor::One);
+    let lit_specular = !b.material.unlit && b.material.shader_flags & SHADER_SPECULAR != 0;
+    let [s0, s1, s2] = if lit_specular {
+        b.material.specular
+    } else {
+        [0.0; 3]
+    };
     [
         threshold,
         if b.colors.is_empty() { 0.0 } else { 1.0 },
@@ -873,6 +917,10 @@ fn material_params(b: &Batch) -> [f32; MATERIAL_FLOATS] {
         0.0,
         0.0,
         0.0,
+        s0,
+        s1,
+        s2,
+        b.material.glossiness.max(1.0),
     ]
 }
 

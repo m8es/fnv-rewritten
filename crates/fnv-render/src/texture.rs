@@ -13,14 +13,18 @@ pub struct GpuTexture {
     pub height: u32,
 }
 
-fn bc_format(f: Format) -> Option<wgpu::TextureFormat> {
-    Some(match f {
-        Format::Bc1 => wgpu::TextureFormat::Bc1RgbaUnormSrgb,
-        Format::Bc2 => wgpu::TextureFormat::Bc2RgbaUnormSrgb,
-        Format::Bc3 => wgpu::TextureFormat::Bc3RgbaUnormSrgb,
-        Format::Bc4 => wgpu::TextureFormat::Bc4RUnorm,
-        Format::Bc5 => wgpu::TextureFormat::Bc5RgUnorm,
-        Format::Uncompressed { .. } => return None,
+fn bc_format(f: Format, srgb: bool) -> Option<wgpu::TextureFormat> {
+    use wgpu::TextureFormat as T;
+    Some(match (f, srgb) {
+        (Format::Bc1, true) => T::Bc1RgbaUnormSrgb,
+        (Format::Bc2, true) => T::Bc2RgbaUnormSrgb,
+        (Format::Bc3, true) => T::Bc3RgbaUnormSrgb,
+        (Format::Bc1, false) => T::Bc1RgbaUnorm,
+        (Format::Bc2, false) => T::Bc2RgbaUnorm,
+        (Format::Bc3, false) => T::Bc3RgbaUnorm,
+        (Format::Bc4, _) => T::Bc4RUnorm,
+        (Format::Bc5, _) => T::Bc5RgUnorm,
+        (Format::Uncompressed { .. }, _) => return None,
     })
 }
 
@@ -31,17 +35,22 @@ pub fn upload(
     queue: &wgpu::Queue,
     bc_supported: bool,
     dds: &Dds,
+    srgb: bool,
     label: &str,
 ) -> GpuTexture {
     let mips = dds.mip_count.max(1);
-    let gpu_bc = bc_format(dds.format).filter(|_| bc_supported);
+    let gpu_bc = bc_format(dds.format, srgb).filter(|_| bc_supported);
     // BC textures need whole 4×4 blocks: drop mips whose size isn't a
     // multiple of 4 at the top level, which the GPU would reject.
     let usable_mips = match gpu_bc {
         Some(_) if !dds.width.is_multiple_of(4) || !dds.height.is_multiple_of(4) => 1,
         _ => mips,
     };
-    let format = gpu_bc.unwrap_or(wgpu::TextureFormat::Rgba8UnormSrgb);
+    let format = gpu_bc.unwrap_or(if srgb {
+        wgpu::TextureFormat::Rgba8UnormSrgb
+    } else {
+        wgpu::TextureFormat::Rgba8Unorm
+    });
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
@@ -113,8 +122,14 @@ pub fn upload(
 }
 
 /// A 1×1 texture of one colour, used when a mesh has no texture or its
-/// texture is missing.
-pub fn solid(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4], label: &str) -> GpuTexture {
+/// texture is missing. `srgb` as for [`upload`].
+pub fn solid(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    rgba: [u8; 4],
+    srgb: bool,
+    label: &str,
+) -> GpuTexture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
@@ -125,7 +140,11 @@ pub fn solid(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4], label: &
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format: if srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        },
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });

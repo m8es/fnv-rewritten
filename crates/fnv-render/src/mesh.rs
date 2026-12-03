@@ -2,12 +2,19 @@
 
 use fnv_nif::Batch;
 
-/// Interleaved vertex: position, normal, UV, colour (48 bytes).
-pub const VERTEX_STRIDE: u64 = 48;
+/// Interleaved vertex: position, normal, UV, colour, then the surface
+/// directions of increasing U and of increasing V (72 bytes).
+///
+/// The NIF tangent-space arrays are named the other way round from what
+/// they hold: over the shipped meshes the array called "bitangents"
+/// follows +U (dP/du) and the one called "tangents" follows +V. Missing
+/// arrays pack as zero, which the shader reads as "no tangent space".
+pub const VERTEX_STRIDE: u64 = 72;
 
 pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-        0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4
+    const ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4,
+        8 => Float32x3, 9 => Float32x3
     ];
     wgpu::VertexBufferLayout {
         array_stride: VERTEX_STRIDE,
@@ -36,7 +43,16 @@ pub fn pack_vertices(b: &Batch) -> Vec<u8> {
         let n = b.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
         let uv = b.uvs.get(i).copied().unwrap_or([0.0, 0.0]);
         let c = b.colors.get(i).copied().unwrap_or([1.0; 4]);
-        for v in p.iter().chain(&n).chain(&uv).chain(&c) {
+        let along_u = b.bitangents.get(i).copied().unwrap_or([0.0; 3]);
+        let along_v = b.tangents.get(i).copied().unwrap_or([0.0; 3]);
+        for v in p
+            .iter()
+            .chain(&n)
+            .chain(&uv)
+            .chain(&c)
+            .chain(&along_u)
+            .chain(&along_v)
+        {
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
@@ -67,9 +83,29 @@ mod tests {
             ..Default::default()
         };
         let v = pack_vertices(&b);
-        assert_eq!(v.len(), 3 * 48);
+        assert_eq!(v.len(), 3 * 72);
         let f = |o: usize| f32::from_le_bytes(v[o..o + 4].try_into().unwrap());
         assert_eq!((f(0), f(8), f(20), f(32), f(44)), (1.0, 3.0, 1.0, 1.0, 1.0)); // pos.z, normal.z, colour
+        assert_eq!((f(48), f(68)), (0.0, 0.0), "no tangent space");
         assert_eq!(pack_indices(&b).len(), 3 * 4);
+    }
+}
+
+#[cfg(test)]
+mod tangent_tests {
+    use super::*;
+
+    #[test]
+    fn bitangents_array_packs_as_u_direction() {
+        let b = Batch {
+            positions: vec![[0.0; 3]],
+            tangents: vec![[0.0, 1.0, 0.0]],
+            bitangents: vec![[1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        let v = pack_vertices(&b);
+        let f = |o: usize| f32::from_le_bytes(v[o..o + 4].try_into().unwrap());
+        assert_eq!([f(48), f(52), f(56)], [1.0, 0.0, 0.0], "along U");
+        assert_eq!([f(60), f(64), f(68)], [0.0, 1.0, 0.0], "along V");
     }
 }

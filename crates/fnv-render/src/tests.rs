@@ -354,3 +354,99 @@ fn cloud_layers_follow_the_camera_and_take_the_layer_colour() {
     assert_eq!(centre(&sky(Default::default())), [0, 0, 255]);
     r.set_clouds(&[], &mut |_| None);
 }
+
+/// A 1×1 uncompressed BGRA DDS of one RGBA colour.
+fn dds_1x1(rgba: [u8; 4]) -> Vec<u8> {
+    let mut hdr = [0u32; 31];
+    hdr[0] = 124;
+    hdr[2] = 1;
+    hdr[3] = 1;
+    hdr[6] = 1;
+    hdr[18] = 32;
+    hdr[19] = 0x41; // RGB with alpha
+    hdr[21] = 32;
+    hdr[22..26].copy_from_slice(&[0x00FF_0000, 0x0000_FF00, 0x0000_00FF, 0xFF00_0000]);
+    let mut f = b"DDS ".to_vec();
+    for v in hdr {
+        f.extend_from_slice(&v.to_le_bytes());
+    }
+    f.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
+    f
+}
+
+/// A lit wall at x = 100 facing -X, with U along +Y and V along +Z, using
+/// `normals.dds` as its normal map.
+fn lit_wall() -> Batch {
+    let mut b = wall(1.0, 0);
+    b.material.alpha = None;
+    b.material.unlit = false;
+    b.material.textures[1] = Some("normals.dds".into());
+    b.bitangents = vec![[0.0, 1.0, 0.0]; 4];
+    b.tangents = vec![[0.0, 0.0, 1.0]; 4];
+    b
+}
+
+fn centre_red(r: &Renderer, model: &Model, light: &Lighting) -> u8 {
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 0.5,
+    };
+    r.render_to_rgba(model, &cam, 16, 16, light)[(8 * 16 + 8) * 4]
+}
+
+#[test]
+fn normal_maps_bend_the_lighting_along_u() {
+    let Some(r) = renderer() else { return };
+    // Light travelling towards +X and -Y: it comes from the +Y side.
+    let light = Lighting {
+        direction: glam::Vec3::new(1.0, -1.0, 0.0).normalize(),
+        color: glam::Vec3::ONE,
+        ambient: glam::Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let shade = |normal: [u8; 4]| {
+        let map = dds_1x1(normal);
+        let model = r.load_model(&[lit_wall()], &mut |p| {
+            (p == "normals.dds").then(|| map.clone())
+        });
+        centre_red(&r, &model, &light)
+    };
+    let flat = shade([128, 128, 255, 0]);
+    let towards = shade([218, 128, 218, 0]); // tilted 45° towards +U (+Y)
+    let away = shade([37, 128, 218, 0]); // tilted 45° towards -U
+    assert!(
+        towards > flat + 20 && flat > away + 100,
+        "{towards} {flat} {away}"
+    );
+    assert!(away < 10, "facing away from the light: {away}");
+}
+
+#[test]
+fn specular_needs_the_flag_and_the_mask() {
+    let Some(r) = renderer() else { return };
+    // Light from the camera: the half vector is the wall normal.
+    let light = Lighting {
+        direction: glam::Vec3::X,
+        color: glam::Vec3::splat(0.4),
+        ambient: glam::Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let shade = |flags: u32, mask: u8| {
+        let map = dds_1x1([128, 128, 255, mask]);
+        let mut b = lit_wall();
+        b.material.shader_flags = flags;
+        b.material.specular = [1.0; 3];
+        b.material.glossiness = 50.0;
+        let model = r.load_model(&[b], &mut |p| (p == "normals.dds").then(|| map.clone()));
+        centre_red(&r, &model, &light)
+    };
+    let plain = shade(0, 255);
+    let shiny = shade(1, 255);
+    let masked = shade(1, 0);
+    // 0.4 -> sRGB ~170; 0.4 + 0.4 -> ~231.
+    assert!(plain.abs_diff(170) <= 3, "plain {plain}");
+    assert!(shiny.abs_diff(231) <= 3, "shiny {shiny}");
+    assert_eq!(masked, plain, "mask 0 removes the highlight");
+}

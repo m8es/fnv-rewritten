@@ -52,7 +52,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       R resets, median/p95 frame time in the title; `--png` headless mode.
 - [x] Viewer polish: corner-fitting camera framing; BSShaderNoLightingProperty, NiTexturingProperty and
       NiSourceTexture decoded (strict sizes) and used for materials; unlit effect shading.
-- [ ] Normal maps and specular in the static-mesh shader (tangent space from NIF tangents/bitangents).
+- [x] Normal maps and specular in the static-mesh shader (tangent space from NIF tangents/bitangents).
+- [ ] Terrain normal maps (LTEX -> TXST normal slot).
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
 - [x] Engine core: `fnv-jobs` prioritised job system (5 priorities, typed handles, cancel, poll,
       panic isolation).
@@ -244,3 +245,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   south-west corner. INI reading moved into fnv-install::Ini (first occurrence of a key wins, like the
   profile-string lookup); Install keeps the parsed settings.
 - 2026-12-03: fnvbench real/cell_index_falloutnv_esm: CellIndex over FalloutNV.esm p50 ~100 ms here.
+- 2026-12-03: Normal maps + specular. Measured over 474k triangles of shipped meshes: the NIF array named
+  "tangents" follows +V (dP/dv, mean cos 0.94) and "bitangents" follows +U, so they pack swapped (vertex
+  locations 8 = along U, 9 = along V). Maps read DirectX-style (red +U, green +V), linear (non-sRGB) upload;
+  normal-map alpha masks a Blinn-Phong highlight (material specular colour, glossiness exponent) for shader
+  flag bit 0. Textures cache per (path, colour space).
