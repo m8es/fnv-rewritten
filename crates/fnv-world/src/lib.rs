@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod scene;
+pub mod terrain;
 pub mod transform;
 
 use fnv_esm::load_order::RecordLocation;

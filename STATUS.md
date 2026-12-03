@@ -64,8 +64,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       core for FalloutNV.esm); Tracy hooks behind a feature flag.
 - [x] Cell loading (`fnv-world`): cell index (refs per cell with overrides, exterior grid, LAND),
       reference transforms (engine Euler convention), scene assembly with a mesh cache.
-- [ ] Terrain: LAND to a mesh (33×33 grid, normals, vertex colours, base texture per quadrant),
-      then texture-layer blending.
+- [x] Terrain: LAND to four quadrant batches (heights, normals or slope fallback, vertex colours, base
+      texture via LTEX→TXST).
+- [ ] Terrain texture layers (ATXT/VTXT opacity blending) and UV tiling check on the owner's PC.
 - [ ] `meshview --cell EDID` and `--exterior WORLD X Y RADIUS` to view assembled cells; GPU instancing
       for repeated meshes instead of baked transforms.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
@@ -180,3 +181,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   engine's transposed (clockwise) single-axis matrices; actors use only Z. Index over the 10 masters:
   492 interiors, 43,995 exterior cells, 427,387 references, 170 ms. Full cell assembly needs
   Fallout - Meshes.bsa (only on the owner's PC).
+- 2026-12-03: Terrain meshes. Goodsprings is exterior grid (-18, 0) in WastelandNV; its 3×3
+  neighbourhood has terrain in all 9 cells, all 6 shared edges match exactly, all 36 quadrant base
+  textures resolve.

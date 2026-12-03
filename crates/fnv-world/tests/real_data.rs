@@ -55,6 +55,68 @@ fn indexes_the_game_and_assembles_cells() {
     assert!(idx.land(gs).is_some(), "Goodsprings has terrain");
     assert!(!idx.refs(gs).is_empty());
 
+    // Terrain around Goodsprings: finite, unit normals, and neighbouring
+    // cells agree exactly on their shared edges (no cracks).
+    let world = lo
+        .plugins()
+        .iter()
+        .find_map(|_| edids.get("wastelandnv").copied())
+        .expect("WastelandNV worldspace");
+    let (gs_owner, gs_rec) = lo.get(gs).unwrap().unwrap();
+    let (cx, cy) = fnv_records::Cell::parse(&gs_rec, gs_owner)
+        .unwrap()
+        .grid
+        .unwrap();
+    let mut terrain = std::collections::HashMap::new();
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let Some(cell) = idx.exterior(world, cx + dx, cy + dy) else {
+                continue;
+            };
+            let Some(loc) = idx.land(cell) else { continue };
+            let (o, r) = lo.record_at(loc).unwrap();
+            let land = fnv_records::Land::parse(&r, o).unwrap();
+            let b = fnv_world::terrain::land_batches(&land, cx + dx, cy + dy, 0.0, &mut |t| {
+                t.and_then(|t| scene::land_texture_path(&lo, t))
+            });
+            for q in &b {
+                assert!(q.positions.iter().flatten().all(|v| v.is_finite()));
+                for n in &q.normals {
+                    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    assert!((len - 1.0).abs() < 1e-3);
+                }
+            }
+            terrain.insert((dx, dy), b);
+        }
+    }
+    let edge = |b: &Vec<fnv_nif::Batch>, east: bool| -> Vec<f32> {
+        // Heights along the cell's east (or west) edge, south to north.
+        let (q_lo, q_hi, col) = if east { (1, 3, 16) } else { (0, 2, 0) };
+        let mut v: Vec<f32> = (0..17)
+            .map(|r| b[q_lo].positions[r * 17 + col][2])
+            .collect();
+        v.extend((1..17).map(|r| b[q_hi].positions[r * 17 + col][2]));
+        v
+    };
+    let mut seams = 0;
+    for ((dx, dy), b) in &terrain {
+        if let Some(e) = terrain.get(&(dx + 1, *dy)) {
+            assert_eq!(
+                edge(b, true),
+                edge(e, false),
+                "seam between ({dx},{dy}) and its east neighbour"
+            );
+            seams += 1;
+        }
+    }
+    let textured = terrain
+        .values()
+        .flatten()
+        .filter(|q| q.material.textures[0].is_some())
+        .count();
+    eprintln!("Goodsprings ({cx},{cy}): {} terrain cells, {seams} seams match exactly, {textured} textured quadrants", terrain.len());
+    assert!(terrain.len() >= 4 && seams >= 2);
+
     // Assemble the interior with the most references.
     let vfs = fnv_vfs::Vfs::for_game(&dir, &[], &names).unwrap();
     let busiest = *idx
