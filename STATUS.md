@@ -106,6 +106,10 @@ to reach them.
 - [x] Lights, step 4: screen tiles (`fnv_render::lights`, 16 x 9): each tile has a bit mask of the
       lights whose reach can touch it, worked out on the CPU, and a pixel only evaluates those. Same
       picture; lavapipe frame 581 ms -> 477 ms (422 ms without any lights).
+- [ ] Light attenuation, where to look: the curve is not in the executable's code (the reference sources
+      only set shader constants); it is in the game's compiled shaders (`Data\Shaders\shaderpackage*.sdp`
+      on the owner's PC). Reading those (DirectX 9 shader bytecode) for the formula is the way to settle
+      it; needs the file staged from the PC.
 - [ ] Lights, next: the attenuation is provisional (full at the light, fading with the square of the
       distance to zero at the radius; to be checked against the original's shaders), the falloff
       exponent, flicker and pulse are unused; depth slices for the tiles (clusters) and more than 64
