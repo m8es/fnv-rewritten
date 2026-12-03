@@ -102,3 +102,56 @@ fn parses_all_render_records() {
     assert!(min_h > -100_000.0 && max_h < 100_000.0);
     let _ = (Cell::default(), Land::default());
 }
+
+/// Weather colour tables must be in the expected order: most weathers have a
+/// blue-leaning day sky, a darker night sky and brighter day sunlight;
+/// climates have plausible sunrise/sunset hours.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn weather_and_climate_tables_are_ordered_as_expected() {
+    use fnv_records::{Climate, SkyColor as C, TimeOfDay as T, Weather};
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    lo.add(
+        "FalloutNV.esm",
+        Plugin::open(dir.join("FalloutNV.esm")).unwrap().unwrap(),
+    )
+    .unwrap();
+    let p = lo.plugin(0).unwrap();
+    let lum = |c: [u8; 3]| c.iter().map(|&v| v as u32).sum::<u32>();
+    let (mut n, mut blue, mut darker, mut climates) = (0, 0, 0, 0);
+    p.plugin
+        .for_each_record(|_, r| {
+            match r.record_type() {
+                RecordType::Wthr => {
+                    let w = Weather::parse(r, p)?;
+                    let d = w.color(C::SkyUpper, T::Day);
+                    n += 1;
+                    blue += (d[2] >= d[0]) as usize;
+                    darker += (lum(w.color(C::SkyUpper, T::Night)) < lum(d)) as usize;
+                }
+                RecordType::Clmt => {
+                    let c = Climate::parse(r, p)?;
+                    if c.sun_times != [0.0; 4] {
+                        let [rb, re, sb, se] = c.sun_times;
+                        assert!(
+                            rb <= re && re <= sb && sb <= se && se <= 24.0,
+                            "{:?}: {:?}",
+                            c.editor_id,
+                            c.sun_times
+                        );
+                        assert!((3.0..10.0).contains(&rb) && (15.0..22.0).contains(&se));
+                    }
+                    climates += 1;
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+    eprintln!("{n} weathers ({blue} blue day skies, {darker} darker nights), {climates} climates");
+    assert!(n > 50 && blue * 4 > n * 3 && darker * 5 > n * 4);
+}

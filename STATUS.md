@@ -73,7 +73,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       uploaded once per path; `assemble_instanced` groups references by mesh.
 - [x] Free-fly camera: `Camera` trait, `FlyCamera`; meshview F toggles fly mode (WASD, Q/E, Shift,
       drag to look, wheel sets speed).
-- [ ] Sky and weather: WTHR/CLMT colours by time of day as the clear colour and light, then a sky dome.
+- [x] Weather/climate records: `Weather` (10 colour types × 6 times, fog), `Climate` (weather list,
+      sunrise/sunset hours).
+- [ ] Sky state by time of day (interpolate colours, sun direction) used for clear colour, sun and
+      ambient light and fog; then a sky dome with clouds.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
 ## Verified against real data
@@ -194,3 +197,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: GPU instancing in fnv-render (instance matrices at vertex locations 4-7) and per-load
   texture cache; fnv-world groups references by mesh; meshview cell modes use it.
 - 2026-12-03: Fly camera; renderer draws with any `Camera`.
+- 2026-12-03: WTHR NAM0 is 10 colour types × 6 times (4 in 8 older records) × RGBA; order checked on
+  real data (50/63 blue day skies, 56/63 darker nights). CLMT TNAM sun times are 10-minute units
+  (e.g. sunrise 6-8, sunset 18-20).
