@@ -756,3 +756,45 @@ fn a_scene_of_several_models_draws_as_one() {
     let drawn: u64 = parts.iter().map(|m| m.drawn().instances).sum();
     assert_eq!(drawn, whole.drawn().instances);
 }
+
+#[test]
+fn surface_layers_are_drawn_before_other_blended_surfaces() {
+    let Some(r) = renderer() else { return };
+    let blended = Some(fnv_nif::Alpha {
+        flags: 0x12ED & !(1 << 9),
+        threshold: 0,
+    });
+    let coloured = |x: f32, rgba: [f32; 4], alpha| {
+        let mut b = wall(1.0, 0);
+        for p in &mut b.positions {
+            p[0] = x;
+        }
+        b.colors = vec![rgba; 4];
+        b.material.alpha = alpha;
+        b
+    };
+    // Red glass in front of a ground whose texture layer is green. The
+    // glass's model comes first, as a neighbouring cell's objects do.
+    let glass = r.load_model(
+        &[coloured(100.0, [1.0, 0.0, 0.0, 0.5], blended)],
+        &mut |_| None,
+    );
+    let mut layer = coloured(200.0, [0.0, 1.0, 0.0, 1.0], blended);
+    layer.surface_layer = true;
+    let ground = r.load_model(
+        &[coloured(200.0, [0.0, 0.0, 0.0, 1.0], None), layer],
+        &mut |_| None,
+    );
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+    let img = r.render_scene_to_rgba(&[&glass, &ground], &cam, 16, 16, &Lighting::default());
+    let centre = &img[(8 * 16 + 8) * 4..][..3];
+    // Half red over green: both channels 0.5 -> sRGB ~188. Drawn the other
+    // way round, the layer would cover the glass and leave no red.
+    assert!(centre[0].abs_diff(188) <= 3, "{centre:?}");
+    assert!(centre[1].abs_diff(188) <= 3, "{centre:?}");
+}

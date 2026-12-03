@@ -37,11 +37,21 @@ to reach them.
       job system (nearer cells first), finished cells upload nearest-first under a per-frame byte budget,
       far cells are dropped and their loads cancelled, with a one-cell margin against border flapping.
       A frame never waits. Tested on a synthetic world.
-- [ ] Streaming, next: a real cell loader (records, meshes shared through a thread-safe cache, terrain,
-      textures) and the viewer flying through a streamed exterior; `--bench` reporting the worst frame
-      while cells arrive; a memory budget (drop least-recently-seen first); interiors behind nearby
+- [x] Real cell loader (`fnv_stream::exterior::ExteriorWorld`: records, terrain, meshes shared through a
+      thread-safe cache, texture files) and the viewer on it: `meshview --exterior` streams around the fly
+      camera; `--bench --streaming` loads cells during the flight and reports cells, MB and the busiest
+      frame. Draw order is now opaque -> terrain layers -> other blended over all models, so a cell's
+      terrain layers never cover a neighbour's see-through objects.
+- [ ] **Shared textures (next):** each cell model uploads its own copy of every texture and binds its own
+      4096-entry array. Measured on the Goodsprings flight (49 cell models, lavapipe): CPU per frame
+      30.8 ms GPU-driven vs 6.5 ms per-draw, where one model was 0.87 ms. Fix: one renderer-wide texture
+      pool (by path, reference-counted, one slot each in a single scene texture array bound once), cell
+      models keeping only their material buffer; loaders skip reading files already in the pool.
+- [ ] Streaming, later: a memory budget (drop least-recently-seen first); interiors behind nearby
       teleport doors pre-loaded (the no-loading-screens goal); split uploads of one large cell across
-      frames; reuse per-frame lists in the streamer.
+      frames; reuse per-frame lists in the streamer; blended objects sorted back to front across cells
+      (the 90 pixels in which the streamed Goodsprings picture differs from the single-model one are
+      Joshua tree leaves whose order between cells changed; neither order is sorted).
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
       on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding. (Terrain
       batches are no longer a CPU cost on this path: a batch is a 20-byte command. A splat shader would
@@ -579,3 +589,7 @@ to reach them.
 - 2026-12-03: New crate `fnv-stream` (no new external dependencies). Streamer rules: request by ring around
   the camera's cell with job priority by ring; upload prepared cells nearest-first until the frame's byte
   budget is used (at least one); drop beyond radius + 1.
+- 2026-12-03: Streaming a real exterior. `MeshCache` is now shared between threads; `fnv_nif::Batch` gained
+  `surface_layer` (set for terrain texture layers) and the renderer a middle draw phase for it. Learned:
+  with one model per cell the GPU-driven path gets slower than per-draw, because every model binds a full
+  texture array; textures must be scene-wide before this goes to the owner's PC.

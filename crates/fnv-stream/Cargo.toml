@@ -8,7 +8,12 @@ license.workspace = true
 [dependencies]
 fnv-jobs = { path = "../fnv-jobs" }
 fnv-render = { path = "../fnv-render" }
+fnv-esm = { path = "../fnv-esm" }
+fnv-records = { path = "../fnv-records" }
+fnv-vfs = { path = "../fnv-vfs" }
+fnv-world = { path = "../fnv-world" }
 
 [dev-dependencies]
+fnv-install = { path = "../fnv-install" }
 fnv-nif = { path = "../fnv-nif" }
 glam = "0.34"

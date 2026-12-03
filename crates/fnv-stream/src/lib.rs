@@ -28,6 +28,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod exterior;
+
 use fnv_jobs::{Handle, JobSystem, Priority};
 use fnv_render::{Model, PreparedModel, Renderer};
 use std::collections::HashMap;

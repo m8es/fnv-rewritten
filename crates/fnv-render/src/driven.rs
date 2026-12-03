@@ -15,7 +15,8 @@
 //!   that share a pipeline is submitted with a single multi-draw call.
 //!
 //! Batches keep the order the per-draw path draws them in (opaque first,
-//! then blended in model order), so the picture is the same.
+//! then surface layers, then other blended batches, each in model order),
+//! so the picture is the same.
 //!
 //! It needs texture binding arrays indexed per pixel and indirect draws
 //! that start at any instance (see [`crate::gpu::Gpu::texture_array_size`]).
@@ -57,6 +58,7 @@ pub(crate) struct DrivenBatch {
 
 /// Consecutive batches drawn with one pipeline.
 pub(crate) struct Run {
+    pub phase: crate::renderer::Phase,
     /// `None` is the opaque pipeline.
     pub pipeline: Option<Rc<wgpu::RenderPipeline>>,
     pub first: u32,

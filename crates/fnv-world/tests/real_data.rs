@@ -124,8 +124,8 @@ fn indexes_the_game_and_assembles_cells() {
         .iter()
         .max_by_key(|c| idx.refs(**c).len())
         .unwrap();
-    let mut cache = scene::MeshCache::default();
-    let (batches, stats) = scene::assemble(&lo, &idx, &vfs, &mut cache, busiest).unwrap();
+    let cache = scene::MeshCache::default();
+    let (batches, stats) = scene::assemble(&lo, &idx, &vfs, &cache, busiest).unwrap();
     eprintln!(
         "busiest interior {busiest}: {} refs, {} placed, {} disabled, {} without model, {} missing meshes, {} broken, {} batches",
         stats.references,

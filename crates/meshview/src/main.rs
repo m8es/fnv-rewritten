@@ -17,6 +17,12 @@
 //!                                                   camera flies from --eye to --to (or,
 //!                                                   without --eye, circles the scene) and
 //!                                                   report frame times against 60 fps
+//!          --streaming                              with --bench on an exterior: start with
+//!                                                   nothing loaded and stream cells in
+//!                                                   during the flight, as the game will
+//!
+//! Exteriors are streamed: cells within --radius of the camera are loaded
+//! on worker threads and follow the camera in fly mode.
 //!
 //! MESH: a path inside the game's archives, e.g.
 //!       meshes\architecture\goodsprings\gsprospectorsaloon.nif
@@ -34,12 +40,15 @@
 #![forbid(unsafe_code)]
 
 use fnv_install::{Install, InstallPaths};
+use fnv_jobs::JobSystem;
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
 use fnv_render::{
     png, Camera, CloudLayer, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera,
     PreparedModel, Renderer, Sky, Target,
 };
+use fnv_stream::exterior::ExteriorWorld;
+use fnv_stream::{grid_of, Grid, Streamer};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -97,6 +106,8 @@ struct Args {
     png: Option<PathBuf>,
     /// Benchmark: number of frames, and where the flight ends.
     bench: Option<(u32, Option<[f32; 3]>)>,
+    /// Benchmark with cells streaming in during the flight.
+    streaming: bool,
     size: (u32, u32),
     /// Starting fly camera, if given.
     eye: Option<FlyCamera>,
@@ -107,7 +118,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut data, mut mesh, mut png, mut size) = (None, None, None, (1280, 720));
     let (mut hour, mut weather) = (12.0f32, None);
     let (mut eye, mut look) = (None, [0.0f32; 2]);
-    let (mut bench, mut to) = (None, None);
+    let (mut bench, mut to, mut streaming) = (None, None, false);
     let float = |s: Option<String>, what: &str| -> Result<f32, String> {
         s.ok_or(format!("{what} needs a number"))?
             .parse::<f32>()
@@ -157,6 +168,7 @@ fn parse_args() -> Result<Args, String> {
                         .ok_or("--bench needs a number of frames")?,
                 )
             }
+            "--streaming" => streaming = true,
             "--to" => {
                 to = Some([
                     float(it.next(), "--to X")?,
@@ -206,6 +218,7 @@ fn parse_args() -> Result<Args, String> {
         weather,
         png,
         bench: bench.map(|frames| (frames, to)),
+        streaming,
         size,
         eye: eye.map(|p| FlyCamera {
             position: p.into(),
@@ -228,7 +241,25 @@ struct Source {
     open_sky: bool,
     /// The weather's cloud layer textures.
     cloud_textures: [Option<String>; 4],
-    vfs: fnv_vfs::Vfs,
+    files: Files,
+    /// For an exterior: where streaming starts and how far it reaches.
+    stream: Option<(Grid, i32)>,
+}
+
+/// Where a source's files come from.
+enum Files {
+    Own(fnv_vfs::Vfs),
+    /// An exterior world, whose cells are streamed.
+    World(Arc<ExteriorWorld>),
+}
+
+impl Files {
+    fn vfs(&self) -> &fnv_vfs::Vfs {
+        match self {
+            Files::Own(vfs) => vfs,
+            Files::World(world) => world.vfs(),
+        }
+    }
 }
 
 fn load_source(args: &Args) -> Result<Source, String> {
@@ -260,7 +291,8 @@ fn load_source(args: &Args) -> Result<Source, String> {
             sky: None,
             open_sky: false,
             cloud_textures: Default::default(),
-            vfs,
+            files: Files::Own(vfs),
+            stream: None,
         });
     }
 
@@ -313,14 +345,28 @@ fn load_source(args: &Args) -> Result<Source, String> {
     if cells.is_empty() {
         return Err("no cells found there".into());
     }
-    let mut cache = fnv_world::scene::MeshCache::default();
+    if let (View::Exterior { x, y, radius, .. }, Some(world)) = (&args.view, world_id) {
+        // Cells are loaded by the streamer; only the sky is needed here.
+        let (sky, cloud_textures) = exterior_sky(&lo, Some(world), args, &find)?;
+        log!("indexed the load order in {:.2?}", t.elapsed());
+        let world = ExteriorWorld::new(lo, index, vfs, world, install.ini.land_uv_per_vertex());
+        return Ok(Source {
+            batches: Vec::new(),
+            instanced: Vec::new(),
+            sky,
+            open_sky: true,
+            cloud_textures,
+            files: Files::World(Arc::new(world)),
+            stream: Some(((*x, *y), *radius)),
+        });
+    }
+    let cache = fnv_world::scene::MeshCache::default();
     let mut terrain = Vec::new();
     let mut groups: std::collections::BTreeMap<String, fnv_world::scene::Instanced> =
         Default::default();
     for (cell, grid) in &cells {
-        let (found, stats) =
-            fnv_world::scene::assemble_instanced(&lo, &index, &vfs, &mut cache, *cell)
-                .map_err(|e| e.to_string())?;
+        let (found, stats) = fnv_world::scene::assemble_instanced(&lo, &index, &vfs, &cache, *cell)
+            .map_err(|e| e.to_string())?;
         log!(
             "cell {cell}: {} references, {} placed, {} missing meshes",
             stats.references,
@@ -374,7 +420,8 @@ fn load_source(args: &Args) -> Result<Source, String> {
         open_sky,
         cloud_textures,
         sky,
-        vfs,
+        files: Files::Own(vfs),
+        stream: None,
     })
 }
 
@@ -447,9 +494,58 @@ fn prepare_model(src: &Source) -> PreparedModel {
     fnv_render::prepare(&meshes, &mut |tex| read_texture(src, tex))
 }
 
-fn build_model(r: &Renderer, src: &Source) -> Model {
+/// Bytes of cell data sent to the GPU per frame while streaming.
+const UPLOAD_BUDGET: u64 = 16 << 20;
+
+/// What is drawn: one model, or the streamed cells of an exterior.
+enum Scene {
+    Single(Model),
+    Streamed(Streamer),
+}
+
+impl Scene {
+    fn models(&self) -> Vec<&Model> {
+        match self {
+            Scene::Single(model) => vec![model],
+            Scene::Streamed(streamer) => streamer.models(),
+        }
+    }
+
+    /// The box around everything loaded.
+    fn bounds(&self) -> (fnv_render::camera::Vec3, fnv_render::camera::Vec3) {
+        let models = self.models();
+        let mut bounds = models.first().map(|m| (m.bounds_min, m.bounds_max));
+        for m in models.iter().skip(1) {
+            bounds = bounds.map(|(lo, hi)| (lo.min(m.bounds_min), hi.max(m.bounds_max)));
+        }
+        bounds.unwrap_or((glam_zero(), glam_zero()))
+    }
+}
+
+/// A streamer for an exterior source, with nothing loaded yet.
+fn streamer(src: &Source) -> Option<(Streamer, Grid)> {
+    let (Files::World(world), Some((centre, radius))) = (&src.files, src.stream) else {
+        return None;
+    };
+    let jobs = JobSystem::with_default_threads();
+    Some((Streamer::new(jobs, radius, world.loader()), centre))
+}
+
+/// Load the whole scene and wait for it: for pictures and benchmarks.
+fn build_scene(r: &Renderer, src: &Source) -> Scene {
     load_clouds(r, src);
-    r.upload(prepare_model(src))
+    match streamer(src) {
+        Some((mut streamer, centre)) => {
+            let t = Instant::now();
+            let update = streamer.settle(r, centre);
+            log!("streamed in {} cells in {:.2?}", update.ready, t.elapsed());
+            for (grid, error) in streamer.errors() {
+                log!("cell {},{}: {error}", grid.0, grid.1);
+            }
+            Scene::Streamed(streamer)
+        }
+        None => Scene::Single(r.upload(prepare_model(src))),
+    }
 }
 
 /// A texture by its path, with or without the `textures\\` prefix.
@@ -460,7 +556,7 @@ fn read_texture(src: &Source, tex: &str) -> Option<Vec<u8>> {
     } else {
         format!("textures\\{lower}")
     };
-    src.vfs.read(&path).ok().flatten()
+    src.files.vfs().read(&path).ok().flatten()
 }
 
 /// The game's sky dome (`meshes\\sky\\atmosphere.nif`) and cloud dome
@@ -470,7 +566,13 @@ fn read_texture(src: &Source, tex: &str) -> Option<Vec<u8>> {
 fn load_clouds(r: &Renderer, src: &Source) {
     let dome = src
         .open_sky
-        .then(|| src.vfs.read("meshes\\sky\\atmosphere.nif").ok().flatten())
+        .then(|| {
+            src.files
+                .vfs()
+                .read("meshes\\sky\\atmosphere.nif")
+                .ok()
+                .flatten()
+        })
         .flatten()
         .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
         .map(|nif| fnv_nif::flatten(&nif))
@@ -478,7 +580,13 @@ fn load_clouds(r: &Renderer, src: &Source) {
     r.set_sky_dome(&dome);
     let nif = src
         .open_sky
-        .then(|| src.vfs.read("meshes\\sky\\clouds.nif").ok().flatten())
+        .then(|| {
+            src.files
+                .vfs()
+                .read("meshes\\sky\\clouds.nif")
+                .ok()
+                .flatten()
+        })
         .flatten()
         .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok());
     let Some(nif) = nif else {
@@ -528,14 +636,15 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     let gpu = Gpu::headless().map_err(|e| e.to_string())?;
     log!("rendering on {}", gpu.adapter_name());
     let r = Renderer::new(gpu, COLOR_FORMAT);
-    let model = build_model(&r, src);
-    let orbit = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let scene = build_scene(&r, src);
+    let (lo, hi) = scene.bounds();
+    let orbit = OrbitCamera::framing(lo, hi);
     let cam: &dyn Camera = match &args.eye {
         Some(eye) => eye,
         None => &orbit,
     };
     let (w, h) = args.size;
-    let img = r.render_to_rgba(&model, cam, w, h, &lighting(src));
+    let img = r.render_scene_to_rgba(&scene.models(), cam, w, h, &lighting(src));
     std::fs::write(out, png::encode_rgba(w, h, &img)).map_err(|e| format!("{}: {e}", out.display()))
 }
 
@@ -549,18 +658,36 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
     let gpu = Gpu::headless().map_err(|e| e.to_string())?;
     log!("benchmark on {}", gpu.adapter_name());
     let r = Renderer::new(gpu, COLOR_FORMAT);
-    let model = build_model(&r, src);
+    // Streaming during the flight starts with nothing loaded.
+    let live = if args.streaming { streamer(src) } else { None };
+    let mut scene = match live {
+        Some((streamer, _)) => {
+            load_clouds(&r, src);
+            Scene::Streamed(streamer)
+        }
+        None => build_scene(&r, src),
+    };
     let light = lighting(src);
     let (w, h) = args.size;
     let target = r.offscreen(w, h);
-    let stats = model.stats();
-    log!(
-        "{w}x{h}; scene: {} draw calls, {} instances, {} triangles",
-        stats.draws,
-        stats.instances,
-        stats.triangles
-    );
-    let orbit = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    if !args.streaming {
+        let mut stats = fnv_render::ModelStats::default();
+        for m in scene.models() {
+            let s = m.stats();
+            stats.draws += s.draws;
+            stats.instances += s.instances;
+            stats.triangles += s.triangles;
+        }
+        log!(
+            "{w}x{h}; scene: {} draw calls, {} instances, {} triangles",
+            stats.draws,
+            stats.instances,
+            stats.triangles
+        );
+    }
+    let (lo, hi) = scene.bounds();
+    let orbit = OrbitCamera::framing(lo, hi);
+    let (mut uploads, mut uploaded_bytes, mut busiest) = (0usize, 0u64, 0u64);
     let mut times = Vec::with_capacity(frames as usize);
     let mut cpu_times = Vec::with_capacity(frames as usize);
     let (mut draws, mut triangles) = (0u64, 0u64);
@@ -568,26 +695,35 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
     for frame in 0..frames + BENCH_WARMUP {
         let t = frame.saturating_sub(BENCH_WARMUP) as f32 / frames.max(2).saturating_sub(1) as f32;
         let start = Instant::now();
-        let cpu = match &args.eye {
-            Some(eye) => {
-                let mut cam = FlyCamera { ..*eye };
-                if let Some(to) = to {
-                    cam.position = cam.position.lerp(to.into(), t);
-                }
-                r.render_offscreen(&target, &model, &cam, &light)
-            }
+        let mut fly = args.eye;
+        if let (Some(cam), Some(to)) = (&mut fly, to) {
+            cam.position = cam.position.lerp(to.into(), t);
+        }
+        // The streamer's work is part of the frame it happens in.
+        if let (Scene::Streamed(streamer), Some(cam), true) = (&mut scene, &fly, args.streaming) {
+            let update =
+                streamer.update(&r, grid_of(cam.position.x, cam.position.y), UPLOAD_BUDGET);
+            uploads += update.uploaded;
+            uploaded_bytes += update.uploaded_bytes;
+            busiest = busiest.max(update.uploaded_bytes);
+        }
+        let models = scene.models();
+        let cpu = match &fly {
+            Some(cam) => r.render_scene_offscreen(&target, &models, cam, &light),
             None => {
                 let mut cam = OrbitCamera { ..orbit };
                 cam.yaw += t * std::f32::consts::TAU;
-                r.render_offscreen(&target, &model, &cam, &light)
+                r.render_scene_offscreen(&target, &models, &cam, &light)
             }
         };
         if frame >= BENCH_WARMUP {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
             cpu_times.push(cpu.as_secs_f64() * 1000.0);
-            let drawn = model.drawn();
-            draws += drawn.draws as u64;
-            triangles += drawn.triangles;
+            for m in &models {
+                let drawn = m.drawn();
+                draws += drawn.draws as u64;
+                triangles += drawn.triangles;
+            }
         }
     }
     let summary = fnv_profile::Summary::of(&times, &mut Vec::new());
@@ -606,6 +742,13 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
         summary.p99,
         summary.max
     );
+    if args.streaming {
+        log!(
+            "streamed during the flight: {uploads} cells, {:.1} MB in all, {:.1} MB in the busiest frame",
+            uploaded_bytes as f64 / 1e6,
+            busiest as f64 / 1e6
+        );
+    }
     let cpu = fnv_profile::Summary::of(&cpu_times, &mut Vec::new());
     log!(
         "of which preparing and submitting on the CPU: mean {:.2} ms, p99 {:.2}, max {:.2}",
@@ -633,7 +776,9 @@ struct Live {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
-    model: Model,
+    scene: Scene,
+    /// The orbit camera has been framed on the loaded scene.
+    framed: bool,
     depth: wgpu::TextureView,
 }
 
@@ -659,6 +804,10 @@ struct App {
     profiler: Profiler,
     last_title: Instant,
     error: Option<String>,
+    /// Where a streamed exterior is centred while in orbit mode.
+    centre: Grid,
+    /// Cells still on their way.
+    streaming: usize,
 }
 
 impl App {
@@ -688,7 +837,8 @@ impl App {
             surface,
             config,
             renderer,
-            model,
+            scene: Scene::Single(model),
+            framed: false,
             depth,
         });
         Ok(())
@@ -744,10 +894,16 @@ impl App {
         self.loading = None;
         let t = Instant::now();
         load_clouds(&l.renderer, &src);
-        l.model = l.renderer.upload(prepared);
+        l.scene = match streamer(&src) {
+            // Cells arrive over the coming frames.
+            Some((streamer, centre)) => {
+                self.centre = centre;
+                Scene::Streamed(streamer)
+            }
+            None => Scene::Single(l.renderer.upload(prepared)),
+        };
         log!("uploaded to the GPU in {:.2?}", t.elapsed());
-        self.home = OrbitCamera::framing(l.model.bounds_min, l.model.bounds_max);
-        self.camera = self.home;
+        l.framed = false;
         self.light = lighting(&src);
         self.src = Some(src);
         true
@@ -755,6 +911,25 @@ impl App {
 
     fn redraw(&mut self) {
         self.update_fly();
+        let Some(l) = &mut self.live else { return };
+        // Keep the cells around the camera loaded; frame the orbit camera
+        // once something (for a streamed scene, everything) is there.
+        let mut settled = self.loading.is_none();
+        if let Scene::Streamed(streamer) = &mut l.scene {
+            let centre = match &self.fly {
+                Some(fly) => grid_of(fly.position.x, fly.position.y),
+                None => self.centre,
+            };
+            let update = streamer.update(&l.renderer, centre, UPLOAD_BUDGET);
+            settled = update.pending == 0;
+            self.streaming = update.pending;
+        }
+        if settled && !l.framed {
+            let (lo, hi) = l.scene.bounds();
+            self.home = OrbitCamera::framing(lo, hi);
+            self.camera = self.home;
+            l.framed = true;
+        }
         let Some(l) = &self.live else { return };
         self.profiler.begin_frame();
         let frame = match l.surface.get_current_texture() {
@@ -792,8 +967,13 @@ impl App {
             None => &self.camera,
         };
         self.profiler.scope("draw", || {
-            l.renderer
-                .draw(&mut encoder, &target, &l.model, camera, &self.light);
+            l.renderer.draw_scene(
+                &mut encoder,
+                &target,
+                &l.scene.models(),
+                camera,
+                &self.light,
+            );
             l.renderer.gpu.queue.submit([encoder.finish()]);
         });
         l.window.pre_present_notify();
@@ -808,9 +988,11 @@ impl App {
                 self.title,
                 l.renderer.gpu.adapter_name(),
                 if self.loading.is_some() {
-                    "loading... - "
+                    "loading... - ".to_string()
+                } else if self.streaming > 0 {
+                    format!("streaming {} cells - ", self.streaming)
                 } else {
-                    ""
+                    String::new()
                 },
                 s.p50,
                 s.p95
@@ -955,6 +1137,8 @@ fn run() -> Result<(), String> {
         profiler: Profiler::new(240),
         last_title: Instant::now(),
         error: None,
+        centre: (0, 0),
+        streaming: 0,
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)

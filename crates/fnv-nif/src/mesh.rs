@@ -48,6 +48,10 @@ pub struct Batch {
     pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
     pub material: MaterialInfo,
+    /// A blended layer lying on a solid surface (terrain texture layers):
+    /// drawn straight after the solid geometry and before any other
+    /// see-through surface, whatever model it belongs to.
+    pub surface_layer: bool,
 }
 
 /// World transform as a matrix + translation, for fast application.
@@ -253,6 +257,7 @@ fn walk(
                     colors: d.colors.clone(),
                     indices: d.triangles.iter().flat_map(|t| t.map(u32::from)).collect(),
                     material: material(nif, &g.av.properties, g.skin.is_some()),
+                    surface_layer: false,
                 });
             }
         }

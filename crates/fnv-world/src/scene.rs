@@ -46,21 +46,27 @@ fn has_model(t: RecordType) -> bool {
     )
 }
 
-/// Caches parsed, flattened meshes by path so each is read once.
+/// Caches parsed, flattened meshes by path so each is read once. It can
+/// be shared between threads: the file is read and parsed outside the
+/// lock, so loads of different meshes run side by side. (Two threads that
+/// miss the same mesh at the same moment both parse it; one result is
+/// kept.)
 #[derive(Default)]
 pub struct MeshCache {
-    meshes: HashMap<String, Option<std::sync::Arc<Vec<Batch>>>>,
+    meshes: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Vec<Batch>>>>>,
 }
 
 impl MeshCache {
     pub fn get(
-        &mut self,
+        &self,
         vfs: &Vfs,
         path: &str,
         stats: &mut AssemblyStats,
     ) -> Option<std::sync::Arc<Vec<Batch>>> {
         let key = path.to_ascii_lowercase();
-        if let Some(hit) = self.meshes.get(&key) {
+        // A poisoned lock still holds a usable map.
+        let lock = || self.meshes.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(hit) = lock().get(&key) {
             return hit.clone();
         }
         let loaded = match vfs.read(&key) {
@@ -76,8 +82,7 @@ impl MeshCache {
                 None
             }
         };
-        self.meshes.insert(key, loaded.clone());
-        loaded
+        lock().entry(key).or_insert(loaded).clone()
     }
 }
 
@@ -104,7 +109,7 @@ pub fn assemble_instanced(
     lo: &LoadOrder,
     index: &CellIndex,
     vfs: &Vfs,
-    cache: &mut MeshCache,
+    cache: &MeshCache,
     cell: GlobalFormId,
 ) -> fnv_esm::Result<(Vec<Instanced>, AssemblyStats)> {
     let mut groups: std::collections::BTreeMap<String, Instanced> =
@@ -172,7 +177,7 @@ pub fn assemble(
     lo: &LoadOrder,
     index: &CellIndex,
     vfs: &Vfs,
-    cache: &mut MeshCache,
+    cache: &MeshCache,
     cell: GlobalFormId,
 ) -> fnv_esm::Result<(Vec<Batch>, AssemblyStats)> {
     let mut out = Vec::new();

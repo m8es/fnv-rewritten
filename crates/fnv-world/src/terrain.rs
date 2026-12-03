@@ -152,6 +152,7 @@ pub fn land_batches(
             flags: ALPHA_BLEND,
             threshold: 0,
         });
+        b.surface_layer = true;
         layers.push(b);
     }
     out.extend(grids);

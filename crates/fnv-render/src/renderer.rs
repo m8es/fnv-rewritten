@@ -93,7 +93,22 @@ struct DrawItem {
     params: [f32; MATERIAL_FLOATS],
     /// Blended pipeline; `None` draws opaque.
     blend: Option<Rc<wgpu::RenderPipeline>>,
+    phase: Phase,
 }
+
+/// When in a frame a batch is drawn. Every model's batches of one phase
+/// are drawn before any batch of the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Phase {
+    /// Solid geometry, writing depth.
+    Opaque,
+    /// Blended layers lying on solid surfaces (terrain texture layers).
+    Surface,
+    /// Everything else that is blended, in model order.
+    Blended,
+}
+
+const PHASES: [Phase; 3] = [Phase::Opaque, Phase::Surface, Phase::Blended];
 
 /// One mesh and every place it is drawn.
 pub struct MeshInstances<'a> {
@@ -129,6 +144,7 @@ struct Prepared {
     diffuse: Option<(String, bool)>,
     normal: Option<(String, bool)>,
     blend: Option<(BlendFactor, BlendFactor)>,
+    phase: Phase,
 }
 
 /// GPU resources for one loaded model.
@@ -404,6 +420,11 @@ pub fn prepare(meshes: &[MeshInstances<'_>], textures: &mut TextureSource<'_>) -
                     .alpha
                     .filter(|a| a.blend())
                     .map(|a| (a.src(), a.dst())),
+                phase: match b.material.alpha.filter(|a| a.blend()) {
+                    None => Phase::Opaque,
+                    Some(_) if b.surface_layer => Phase::Surface,
+                    Some(_) => Phase::Blended,
+                },
             });
         }
     }
@@ -909,6 +930,7 @@ impl Renderer {
                 material_buffer,
                 params: p.params,
                 blend: p.blend.map(|(src, dst)| self.blend_pipeline(src, dst)),
+                phase: p.phase,
             });
         }
         items
@@ -928,16 +950,16 @@ impl Renderer {
         // Every distinct view once, by the address it lives at.
         let mut views: Vec<&wgpu::TextureView> = Vec::new();
         let mut slots: HashMap<*const wgpu::TextureView, u32> = HashMap::new();
-        // Opaque batches first, then blended ones, each in model order: the
-        // order the per-draw path draws in.
-        let order = (0..prepared.len())
-            .filter(|i| prepared[*i].blend.is_none())
-            .chain((0..prepared.len()).filter(|i| prepared[*i].blend.is_some()));
+        // Phase by phase, each in model order: the order the per-draw path
+        // draws in.
+        let order = PHASES
+            .iter()
+            .flat_map(|phase| (0..prepared.len()).filter(move |i| prepared[*i].phase == *phase));
         let (mut vertices, mut indices) = (Vec::new(), Vec::new());
         let mut materials = Vec::with_capacity(prepared.len() * driven::MATERIAL_BYTES);
         let mut batches = Vec::with_capacity(prepared.len());
         let mut runs: Vec<Run> = Vec::new();
-        let mut last_blend = None;
+        let mut last_run = None;
         let mut total_instances = 0u64;
         for i in order {
             let p = &prepared[i];
@@ -960,8 +982,9 @@ impl Renderer {
             indices.extend_from_slice(&p.indices);
             total_instances += sets[p.set].matrices.len() as u64;
             match runs.last_mut() {
-                Some(run) if last_blend == Some(p.blend) => run.count += 1,
+                Some(run) if last_run == Some((p.phase, p.blend)) => run.count += 1,
                 _ => runs.push(Run {
+                    phase: p.phase,
                     pipeline: p
                         .blend
                         .map(|(src, dst)| self.driven_blend_pipeline(path, src, dst)),
@@ -969,7 +992,7 @@ impl Renderer {
                     count: 1,
                 }),
             }
-            last_blend = Some(p.blend);
+            last_run = Some((p.phase, p.blend));
         }
         if batches.is_empty() || views.len() > path.array_size as usize {
             return None;
@@ -1291,9 +1314,10 @@ impl Renderer {
     }
 
     /// Record drawing several models into `target` in one pass, as one
-    /// scene: everything opaque from every model first, then everything
-    /// blended, so a see-through surface of one model shows the solid
-    /// parts of the others behind it.
+    /// scene: everything opaque from every model first, then every
+    /// surface layer (terrain texture layers), then everything else that
+    /// is blended. So a see-through surface of one model shows the solid
+    /// parts and the ground of the others behind it.
     pub fn draw_scene(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1356,21 +1380,21 @@ impl Renderer {
                 });
             }
         }
-        for blended in [false, true] {
+        for phase in PHASES {
             for model in models {
-                self.draw_phase(&mut pass, model, blended);
+                self.draw_phase(&mut pass, model, phase);
             }
         }
     }
 
-    /// Draw a model's opaque batches, or its blended ones (in model
-    /// order), into an open pass.
-    fn draw_phase(&self, pass: &mut wgpu::RenderPass<'_>, model: &Model, blended: bool) {
+    /// Draw a model's batches of one phase (in model order) into an open
+    /// pass.
+    fn draw_phase(&self, pass: &mut wgpu::RenderPass<'_>, model: &Model, phase: Phase) {
         if let (Some(d), Some(path)) = (&model.driven, &self.driven) {
             // Everything is bound once; each run of batches that share a
             // pipeline is one multi-draw.
             let mut bound = false;
-            for run in d.runs.iter().filter(|r| r.pipeline.is_some() == blended) {
+            for run in d.runs.iter().filter(|r| r.phase == phase) {
                 if !bound {
                     pass.set_bind_group(1, &d.group, &[]);
                     pass.set_vertex_buffer(0, d.vertices.slice(..));
@@ -1387,11 +1411,11 @@ impl Renderer {
             }
             return;
         }
-        if !blended {
+        if phase == Phase::Opaque {
             pass.set_pipeline(&self.opaque);
         }
         let mut current: Option<&Rc<wgpu::RenderPipeline>> = None;
-        for item in model.items.iter().filter(|i| i.blend.is_some() == blended) {
+        for item in model.items.iter().filter(|i| i.phase == phase) {
             if let Some(p) = &item.blend {
                 if !current.is_some_and(|c| Rc::ptr_eq(c, p)) {
                     pass.set_pipeline(p);
@@ -1491,8 +1515,20 @@ impl Renderer {
         camera: &dyn Camera,
         light: &Lighting,
     ) -> std::time::Duration {
+        self.render_scene_offscreen(target, &[model], camera, light)
+    }
+
+    /// As [`Renderer::render_offscreen`], for several models drawn as one
+    /// scene.
+    pub fn render_scene_offscreen(
+        &self,
+        target: &Offscreen,
+        models: &[&Model],
+        camera: &dyn Camera,
+        light: &Lighting,
+    ) -> std::time::Duration {
         let start = std::time::Instant::now();
-        let encoder = self.encode_offscreen(target, &[model], camera, light);
+        let encoder = self.encode_offscreen(target, models, camera, light);
         self.gpu.queue.submit([encoder.finish()]);
         let prepared = start.elapsed();
         let _ = self.gpu.device.poll(wgpu::PollType::Wait {
