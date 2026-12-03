@@ -13,8 +13,10 @@
 
 use crate::{Alpha, Block, Nif, Transform};
 
-/// Textures and material settings for one batch.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Textures and material settings for one batch. The default is a plain
+/// opaque material (glossiness 10, alpha 1), as a NIF without a material
+/// property gets.
+#[derive(Debug, Clone, PartialEq)]
 pub struct MaterialInfo {
     /// Texture paths from the shader's texture set: diffuse, normal, glow,
     /// parallax, environment cube map, environment mask.
@@ -28,6 +30,10 @@ pub struct MaterialInfo {
     pub skinned: bool,
     /// Unlit effect material (`BSShaderNoLightingProperty`).
     pub unlit: bool,
+    /// View-angle opacity falloff of unlit effects: cosines of the start
+    /// and stop angles between surface normal and view ray, and the
+    /// opacities there. `None` when both opacities match (no effect).
+    pub falloff: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -100,10 +106,25 @@ impl Xf {
     }
 }
 
+impl Default for MaterialInfo {
+    fn default() -> Self {
+        Self {
+            textures: Default::default(),
+            shader_flags: 0,
+            alpha: None,
+            specular: [0.0; 3],
+            emissive: [0.0; 3],
+            glossiness: 10.0,
+            alpha_multiplier: 1.0,
+            skinned: false,
+            unlit: false,
+            falloff: None,
+        }
+    }
+}
+
 fn material(nif: &Nif, properties: &[u32], skinned: bool) -> MaterialInfo {
     let mut mat = MaterialInfo {
-        glossiness: 10.0,
-        alpha_multiplier: 1.0,
         skinned,
         ..Default::default()
     };
@@ -123,6 +144,10 @@ fn material(nif: &Nif, properties: &[u32], skinned: bool) -> MaterialInfo {
             Some(Block::ShaderNoLighting(s)) => {
                 mat.shader_flags = s.shader_flags;
                 mat.unlit = true;
+                let [_, _, start_opacity, stop_opacity] = s.falloff;
+                mat.falloff = (start_opacity != stop_opacity
+                    && s.falloff.iter().all(|v| v.is_finite()))
+                .then_some(s.falloff);
                 let t = s.texture.trim();
                 if !t.is_empty() && mat.textures[0].is_none() {
                     mat.textures[0] = Some(t.to_string());

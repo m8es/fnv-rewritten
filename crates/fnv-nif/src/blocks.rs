@@ -270,9 +270,58 @@ pub struct Alpha {
     pub threshold: u8,
 }
 
+/// Blend factor in `NiAlphaProperty` flags (4 bits each for source and
+/// destination; Gamebryo's numbering).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlendFactor {
+    One,
+    Zero,
+    SrcColor,
+    InvSrcColor,
+    DstColor,
+    InvDstColor,
+    SrcAlpha,
+    InvSrcAlpha,
+    DstAlpha,
+    InvDstAlpha,
+    SrcAlphaSaturate,
+}
+
+impl BlendFactor {
+    /// Values past the defined range read as `One`, as unknown modes do
+    /// nothing useful either way.
+    fn from_bits(v: u16) -> Self {
+        use BlendFactor::*;
+        [
+            One,
+            Zero,
+            SrcColor,
+            InvSrcColor,
+            DstColor,
+            InvDstColor,
+            SrcAlpha,
+            InvSrcAlpha,
+            DstAlpha,
+            InvDstAlpha,
+            SrcAlphaSaturate,
+        ]
+        .get(v as usize)
+        .copied()
+        .unwrap_or(One)
+    }
+}
+
 impl Alpha {
     pub fn blend(&self) -> bool {
         self.flags & 1 != 0
+    }
+    /// Source factor (flag bits 1–4).
+    pub fn src(&self) -> BlendFactor {
+        BlendFactor::from_bits((self.flags >> 1) & 0xF)
+    }
+    /// Destination factor (flag bits 5–8).
+    pub fn dst(&self) -> BlendFactor {
+        BlendFactor::from_bits((self.flags >> 5) & 0xF)
     }
     pub fn test(&self) -> bool {
         self.flags & (1 << 9) != 0

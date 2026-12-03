@@ -161,8 +161,9 @@ pub fn land_batches(
 
 /// Vertices per quadrant side.
 const QUAD: usize = 17;
-/// `NiAlphaProperty` flag bit for source-alpha blending.
-const ALPHA_BLEND: u16 = 1;
+/// `NiAlphaProperty` flags for ordinary blending: enabled (bit 0), source
+/// factor source-alpha (6 << 1), destination inverse-source-alpha (7 << 5).
+const ALPHA_BLEND: u16 = 1 | 6 << 1 | 7 << 5;
 
 /// Two triangles for the grid square whose south-west vertex is `i`.
 fn quad(i: u32) -> [u32; 6] {
@@ -231,7 +232,15 @@ mod tests {
         let (l0, l1) = (&b[4], &b[5]);
         assert_eq!(l0.material.textures[0].as_deref(), Some("t1"));
         assert_eq!(l1.material.textures[0].as_deref(), Some("t2"));
-        assert!(l0.material.alpha.is_some_and(|a| a.blend()));
+        let a = l0.material.alpha.unwrap();
+        assert!(a.blend() && !a.test());
+        assert_eq!(
+            (a.src(), a.dst()),
+            (
+                fnv_nif::BlendFactor::SrcAlpha,
+                fnv_nif::BlendFactor::InvSrcAlpha
+            )
+        );
         // Same vertices as the quadrant underneath.
         assert_eq!(l0.positions, b[1].positions);
         // Vertex 18 (x 1, y 1) touches four grid squares; vertex 0 one.

@@ -216,3 +216,80 @@ fn sky_runs_from_horizon_to_zenith_with_the_sun_in_front() {
     let centre = px(&img, w / 2, h / 2);
     assert!(centre.iter().all(|&c| c > 240), "sun disc: {centre:?}");
 }
+
+/// A wall at x = 100 facing a camera at the origin looking along +X,
+/// unlit, with vertex alpha `a` and the given alpha flags.
+fn wall(a: f32, flags: u16) -> Batch {
+    let mut b = Batch::default();
+    for (y, z) in [
+        (-1000.0, -1000.0),
+        (1000.0, -1000.0),
+        (1000.0, 1000.0),
+        (-1000.0, 1000.0),
+    ] {
+        b.positions.push([100.0, y, z]);
+        b.normals.push([-1.0, 0.0, 0.0]);
+        b.uvs.push([0.0, 0.0]);
+        b.colors.push([1.0, 1.0, 1.0, a]);
+    }
+    b.indices.extend([0, 1, 2, 0, 2, 3]);
+    b.material.unlit = true;
+    b.material.alpha = Some(fnv_nif::Alpha {
+        flags,
+        threshold: 0,
+    });
+    b
+}
+
+#[test]
+fn blend_modes_follow_the_alpha_property() {
+    let Some(r) = renderer() else { return };
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+    let light = Lighting {
+        background: glam::Vec3::splat(0.4),
+        ..Lighting::default()
+    };
+    let centre = |flags| {
+        let model = r.load_model(&[wall(0.5, flags)], &mut |_| None);
+        r.render_to_rgba(&model, &cam, 16, 16, &light)[(8 * 16 + 8) * 4]
+    };
+    // No texture means white. Additive (source alpha, one): 0.4 + 0.5 =
+    // 0.9 -> sRGB ~243. Ordinary blending: 0.4 * 0.5 + 0.5 = 0.7 -> sRGB ~218.
+    let additive = centre(0x100D);
+    let ordinary = centre(0x12ED & !(1 << 9));
+    assert!(additive.abs_diff(243) <= 3, "additive {additive}");
+    assert!(ordinary.abs_diff(218) <= 3, "ordinary {ordinary}");
+}
+
+#[test]
+fn unlit_falloff_fades_surfaces_seen_edge_on() {
+    let Some(r) = renderer() else { return };
+    let light = Lighting {
+        background: glam::Vec3::splat(0.0),
+        ..Lighting::default()
+    };
+    // Additive wall: the brightness that reaches the screen is its opacity.
+    let mut b = wall(1.0, 0x100D);
+    // Fully opaque face-on (cos 0.9 and up), invisible edge-on (cos 0.2 and down).
+    b.material.falloff = Some([0.9, 0.2, 1.0, 0.0]);
+    let model = r.load_model(&[b], &mut |_| None);
+    let shot = |yaw: f32| {
+        let cam = FlyCamera {
+            position: glam::Vec3::ZERO,
+            yaw,
+            pitch: 0.0,
+            fov_y: 0.2,
+        };
+        r.render_to_rgba(&model, &cam, 16, 16, &light)[(8 * 16 + 8) * 4]
+    };
+    let face_on = shot(0.0);
+    // Looking 82° to the side, the wall is hit past the stop angle (cos ~0.14).
+    let edge_on = shot(82f32.to_radians());
+    assert!(face_on > 180, "face-on {face_on}");
+    assert!(edge_on < 10, "edge-on {edge_on}");
+}

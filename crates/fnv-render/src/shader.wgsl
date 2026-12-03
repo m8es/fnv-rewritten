@@ -3,8 +3,14 @@
 // (docs/rendering.md) replaces this.
 
 struct Material {
-    // x: alpha-test threshold (0 = off), y: use vertex colours, z: unlit
+    // x: alpha-test threshold (0 = off), y: use vertex colours, z: unlit,
+    // w: additive (fog fades it out instead of tinting it)
     params: vec4<f32>,
+    // Unlit effects' view-angle fade: cos start angle, cos stop angle,
+    // opacity at start, opacity at stop (1, 0, 1, 1 = off).
+    falloff: vec4<f32>,
+    // rgb: colour scale (unlit effects' emissive), a: material alpha
+    tint: vec4<f32>,
 };
 
 @group(1) @binding(0) var diffuse_tex: texture_2d<f32>;
@@ -54,19 +60,30 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     if (material.params.y > 0.5) {
         base = base * i.color;
     }
+    base = base * material.tint;
+    let to_eye = normalize(frame.camera_pos.xyz - i.world);
+    // Meshes without normals count as facing the viewer.
+    var facing = 1.0;
+    if (dot(i.normal, i.normal) > 1e-8) {
+        facing = abs(dot(normalize(i.normal), to_eye));
+    }
+    let fo = material.falloff;
+    let ft = clamp((facing - fo.y) / max(fo.x - fo.y, 1e-4), 0.0, 1.0);
+    base.a = base.a * mix(fo.w, fo.z, ft);
     if (material.params.x > 0.0 && base.a < material.params.x) {
         discard;
     }
-    if (material.params.z > 0.5) {
-        return base;
+    var lit = base.rgb;
+    if (material.params.z < 0.5) {
+        let n = normalize(i.normal);
+        let diffuse = max(dot(n, -frame.light_dir.xyz), 0.0);
+        lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
     }
-    let n = normalize(i.normal);
-    let diffuse = max(dot(n, -frame.light_dir.xyz), 0.0);
-    var lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
     if (frame.fog_color.a > 0.5) {
         let d = distance(i.world, frame.camera_pos.xyz);
         let f = clamp((d - frame.fog_params.x) / max(frame.fog_params.y - frame.fog_params.x, 1.0), 0.0, 1.0);
-        lit = mix(lit, frame.fog_color.rgb, f);
+        let fog_target = select(frame.fog_color.rgb, vec3<f32>(0.0), material.params.w > 0.5);
+        lit = mix(lit, fog_target, f);
     }
     return vec4<f32>(lit, base.a);
 }

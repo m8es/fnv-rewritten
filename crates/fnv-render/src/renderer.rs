@@ -6,7 +6,11 @@ use crate::gpu::Gpu;
 use crate::mesh;
 use crate::texture::{self, GpuTexture};
 use fnv_nif::Batch;
+use fnv_nif::BlendFactor;
 use glam::Vec3;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use wgpu::util::DeviceExt;
 
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -70,7 +74,8 @@ struct DrawItem {
     instances: std::rc::Rc<wgpu::Buffer>,
     instance_count: u32,
     material: wgpu::BindGroup,
-    blended: bool,
+    /// Blended pipeline; `None` draws opaque.
+    blend: Option<Rc<wgpu::RenderPipeline>>,
 }
 
 /// One mesh and every place it is drawn.
@@ -94,12 +99,19 @@ pub type TextureSource<'a> = dyn FnMut(&str) -> Option<Vec<u8>> + 'a;
 pub struct Renderer {
     pub gpu: Gpu,
     opaque: wgpu::RenderPipeline,
-    blended: wgpu::RenderPipeline,
+    /// Alpha-blended pipelines, built on first use per blend mode.
+    blend_pipelines: RefCell<HashMap<(BlendFactor, BlendFactor), Rc<wgpu::RenderPipeline>>>,
+    mesh_shader: wgpu::ShaderModule,
+    mesh_layout: wgpu::PipelineLayout,
+    color_format: wgpu::TextureFormat,
     sky: wgpu::RenderPipeline,
     frame_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// Stand-in for a texture that could not be found or read.
     fallback: GpuTexture,
+    /// For materials that name no texture.
+    white: GpuTexture,
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
 }
@@ -165,49 +177,6 @@ impl Renderer {
             bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
             immediate_size: 0,
         });
-        let pipeline = |blend: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if blend {
-                    "static mesh blended"
-                } else {
-                    "static mesh opaque"
-                }),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(mesh::vertex_layout()), Some(mesh::instance_layout())],
-                    compilation_options: Default::default(),
-                },
-                primitive: wgpu::PrimitiveState {
-                    // NIF triangles are wound clockwise; most game meshes
-                    // are single-sided, but some rely on two-sided drawing,
-                    // so culling stays off until materials say otherwise.
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(!blend),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: color_format,
-                        blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
         let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky"),
             source: wgpu::ShaderSource::Wgsl(
@@ -250,8 +219,7 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-        let opaque = pipeline(false);
-        let blended = pipeline(true);
+        let opaque = mesh_pipeline(device, &layout, &shader, color_format, None);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("diffuse"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -262,6 +230,7 @@ impl Renderer {
             ..Default::default()
         });
         let fallback = texture::solid(device, &gpu.queue, [200, 200, 200, 255], "missing texture");
+        let white = texture::solid(device, &gpu.queue, [255; 4], "no texture");
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
             size: FRAME_BYTES as u64,
@@ -279,15 +248,35 @@ impl Renderer {
         Self {
             gpu,
             opaque,
-            blended,
+            blend_pipelines: Default::default(),
+            mesh_shader: shader,
+            mesh_layout: layout,
+            color_format,
             sky,
             frame_layout,
             material_layout,
             sampler,
             fallback,
+            white,
             frame_buffer,
             frame_group,
         }
+    }
+
+    fn blend_pipeline(&self, src: BlendFactor, dst: BlendFactor) -> Rc<wgpu::RenderPipeline> {
+        self.blend_pipelines
+            .borrow_mut()
+            .entry((src, dst))
+            .or_insert_with(|| {
+                Rc::new(mesh_pipeline(
+                    &self.gpu.device,
+                    &self.mesh_layout,
+                    &self.mesh_shader,
+                    self.color_format,
+                    Some(blend_state(src, dst)),
+                ))
+            })
+            .clone()
     }
 
     /// Upload a flattened model drawn once, unmoved.
@@ -373,19 +362,44 @@ impl Renderer {
                         });
                         entry.as_ref().map_or(&self.fallback.view, |t| &t.view)
                     }
-                    None => &self.fallback.view,
+                    // No texture at all (untextured effects, vertex-coloured
+                    // shapes): plain white, so vertex colours show as authored.
+                    None => &self.white.view,
                 };
                 let alpha = b.material.alpha;
                 let threshold = alpha
                     .filter(|a| a.test())
                     .map_or(0.0, |a| a.threshold as f32 / 255.0);
+                let falloff = b.material.falloff.unwrap_or([1.0, 0.0, 1.0, 1.0]);
+                // Unlit effects take their colour from the material's
+                // emissive (black meaning no material property at all), and
+                // every material's alpha scales its opacity.
+                let e = b.material.emissive;
+                let tint = if b.material.unlit && e != [0.0; 3] {
+                    e
+                } else {
+                    [1.0; 3]
+                };
+                let tint = [
+                    tint[0],
+                    tint[1],
+                    tint[2],
+                    b.material.alpha_multiplier.clamp(0.0, 1.0),
+                ];
                 let params: Vec<u8> = [
                     threshold,
                     if b.colors.is_empty() { 0.0 } else { 1.0 },
                     if b.material.unlit { 1.0 } else { 0.0 },
-                    0.0,
+                    // Additive blends fade to nothing in fog, not to the fog colour.
+                    if alpha.is_some_and(|a| a.blend() && a.dst() == BlendFactor::One) {
+                        1.0
+                    } else {
+                        0.0
+                    },
                 ]
                 .iter()
+                .chain(&falloff)
+                .chain(&tint)
                 .flat_map(|v| v.to_le_bytes())
                 .collect();
                 let material_buffer =
@@ -427,7 +441,9 @@ impl Renderer {
                     instances: instances.clone(),
                     instance_count: m.transforms.len() as u32,
                     material,
-                    blended: alpha.is_some_and(|a| a.blend()),
+                    blend: alpha
+                        .filter(|a| a.blend())
+                        .map(|a| self.blend_pipeline(a.src(), a.dst())),
                 });
             }
         }
@@ -526,10 +542,17 @@ impl Renderer {
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
         }
-        // Opaque first, then blended on top.
+        // Opaque first, then blended on top in model order.
+        pass.set_pipeline(&self.opaque);
+        let mut current: Option<&Rc<wgpu::RenderPipeline>> = None;
         for blended in [false, true] {
-            pass.set_pipeline(if blended { &self.blended } else { &self.opaque });
-            for item in model.items.iter().filter(|i| i.blended == blended) {
+            for item in model.items.iter().filter(|i| i.blend.is_some() == blended) {
+                if let Some(p) = &item.blend {
+                    if !current.is_some_and(|c| Rc::ptr_eq(c, p)) {
+                        pass.set_pipeline(p);
+                        current = Some(p);
+                    }
+                }
                 pass.set_bind_group(1, &item.material, &[]);
                 pass.set_vertex_buffer(0, item.vertices.slice(..));
                 pass.set_vertex_buffer(1, item.instances.slice(..));
@@ -650,4 +673,84 @@ impl Renderer {
     pub fn frame_layout(&self) -> &wgpu::BindGroupLayout {
         &self.frame_layout
     }
+}
+
+/// The static-mesh pipeline: opaque (`None`) or alpha-blended with `blend`.
+/// Blended pipelines test depth but do not write it.
+fn mesh_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    color_format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(if blend.is_some() {
+            "static mesh blended"
+        } else {
+            "static mesh opaque"
+        }),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(mesh::vertex_layout()), Some(mesh::instance_layout())],
+            compilation_options: Default::default(),
+        },
+        primitive: wgpu::PrimitiveState {
+            // NIF triangles are wound clockwise; most game meshes are
+            // single-sided, but some rely on two-sided drawing, so culling
+            // stays off until materials say otherwise.
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(blend.is_none()),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn factor(f: BlendFactor) -> wgpu::BlendFactor {
+    use wgpu::BlendFactor as W;
+    match f {
+        BlendFactor::One => W::One,
+        BlendFactor::Zero => W::Zero,
+        BlendFactor::SrcColor => W::Src,
+        BlendFactor::InvSrcColor => W::OneMinusSrc,
+        BlendFactor::DstColor => W::Dst,
+        BlendFactor::InvDstColor => W::OneMinusDst,
+        BlendFactor::SrcAlpha => W::SrcAlpha,
+        BlendFactor::InvSrcAlpha => W::OneMinusSrcAlpha,
+        BlendFactor::DstAlpha => W::DstAlpha,
+        BlendFactor::InvDstAlpha => W::OneMinusDstAlpha,
+        BlendFactor::SrcAlphaSaturate => W::SrcAlphaSaturated,
+    }
+}
+
+/// The same factors for colour and alpha, as the game's fixed-function
+/// blending uses.
+fn blend_state(src: BlendFactor, dst: BlendFactor) -> wgpu::BlendState {
+    let c = wgpu::BlendComponent {
+        src_factor: factor(src),
+        dst_factor: factor(dst),
+        operation: wgpu::BlendOperation::Add,
+    };
+    wgpu::BlendState { color: c, alpha: c }
 }

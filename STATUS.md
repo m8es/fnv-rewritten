@@ -223,3 +223,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   --look YAW PITCH` for fly-camera starts and screenshots. WastelandNV ground at Goodsprings is z~8300.
   Next visual gaps: sky too saturated vs the game's haze, effect meshes (light beams, dust) need their
   blend/shader flags, a few textures not found (4).
+- 2026-12-03: Effect materials: NiAlphaProperty source/destination factors (flag bits 1-4 / 5-8, Gamebryo
+  numbering) now pick a blend pipeline per mode (built on first use); additive glows (0x100D: src-alpha/one)
+  fog towards black. BSShaderNoLighting falloff (cosines of start/stop angle, opacities) fades effects by
+  view angle; unlit colour scales by the material emissive; material alpha scales opacity; untextured
+  materials sample white (missing files keep the grey stand-in). Terrain layers had used flags 1 (= one/one,
+  additive) by mistake; now 0xED. Unlit materials are fogged too.

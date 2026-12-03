@@ -114,3 +114,32 @@ fn editor_markers_are_recognised_by_name() {
     }
     assert!(!crate::mesh::editor_only(&nif, None));
 }
+
+#[test]
+fn alpha_flags_give_blend_factors() {
+    // The usual 0x12ED: blend with source alpha / inverse source alpha, and test.
+    let normal = Alpha {
+        flags: 0x12ED,
+        threshold: 0,
+    };
+    assert!(normal.blend() && normal.test());
+    assert_eq!(
+        (normal.src(), normal.dst()),
+        (BlendFactor::SrcAlpha, BlendFactor::InvSrcAlpha)
+    );
+    // Additive glow (light beams): source alpha / one.
+    let glow = Alpha {
+        flags: 0x100D,
+        threshold: 0,
+    };
+    assert_eq!(
+        (glow.src(), glow.dst()),
+        (BlendFactor::SrcAlpha, BlendFactor::One)
+    );
+    // Undefined factor numbers fall back to One.
+    let odd = Alpha {
+        flags: 0xF << 1,
+        threshold: 0,
+    };
+    assert_eq!(odd.src(), BlendFactor::One);
+}
