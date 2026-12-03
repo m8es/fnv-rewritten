@@ -1,0 +1,20 @@
+//! Rendering on wgpu: devices, cameras, GPU meshes and textures from the
+//! game's NIF and DDS files, a lit static-mesh pipeline, and offscreen
+//! capture for tools and image tests. The full renderer described in
+//! `docs/rendering.md` grows from this.
+
+#![forbid(unsafe_code)]
+
+pub mod camera;
+pub mod gpu;
+pub mod mesh;
+pub mod png;
+pub mod renderer;
+pub mod texture;
+
+pub use camera::OrbitCamera;
+pub use gpu::{Gpu, GpuError};
+pub use renderer::{Lighting, Model, Renderer, Target};
+
+#[cfg(test)]
+mod tests;

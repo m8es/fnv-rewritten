@@ -46,7 +46,11 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [ ] `fnv-nif`: BSShaderNoLightingProperty, NiTexturingProperty + NiSourceTexture, skinning blocks,
       collision (bhk*) for physics later.
 - [x] DDS loader (`fnv-dds`): header, BC1–BC5, uncompressed via masks, mip chains, cube maps, CPU decoder.
-- [ ] `fnv-render`: wgpu renderer skeleton, DDS textures (BC1/BC3/BC5), static mesh drawing.
+- [x] `fnv-render`: wgpu 30 renderer: device selection (GPU, else Mesa llvmpipe over GL), orbit camera,
+      DDS upload (BC direct or CPU-decoded), lit static-mesh pipeline with alpha test/blend, offscreen
+      capture to PNG.
+- [ ] `meshview`: Milestone 2 viewer window (winit): open a NIF by VFS path, orbit/zoom with the mouse,
+      frame-time readout; `--png` headless mode for tests. Improve framing for long thin meshes.
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
 - [x] Engine core: `fnv-jobs` prioritised job system (5 priorities, typed handles, cancel, poll,
       panic isolation).
@@ -145,3 +149,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   `chunks_exact_to_as_chunks`. Fixed the code and pinned the toolchain (`rust-toolchain.toml`,
   1.97.0) so CI, cloud sessions and the owner's PC use the same compiler and lints. Cloud sessions
   can't reach rust-lang.org, so run cargo with `RUSTUP_TOOLCHAIN=stable` there (same 1.97.0).
+- 2026-12-03: `fnv-render`: renders offscreen through Mesa llvmpipe (GL backend) in this workspace, so
+  rendering is tested here and in CI without a GPU. Synthetic cube: lit faces, alpha test verified.
+  Real data: four GRA weapon meshes render with their own textures from the archive (checked
+  visually). glam 0.34 reorganised its camera API, so look-at/perspective are implemented locally.

@@ -1,0 +1,19 @@
+[package]
+name = "fnv-render"
+description = "wgpu renderer: GPU meshes and textures from NIF/DDS, lit shading, offscreen capture"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-nif = { path = "../fnv-nif" }
+fnv-dds = { path = "../fnv-dds" }
+# Graphics API over Vulkan / DX12 / Metal / OpenGL; the GL backend also
+# gives a software path (Mesa llvmpipe) for headless tests and CI.
+wgpu = "30"
+# Small, well-tested vector/matrix library for camera and transforms.
+glam = "0.34"
+pollster = "1"
+
+[dev-dependencies]
+fnv-bsa = { path = "../fnv-bsa" }

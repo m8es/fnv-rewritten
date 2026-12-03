@@ -1,0 +1,134 @@
+//! Cameras. The game's world is Z-up, right-handed, in game units
+//! (about 1.4 cm each); matrices here keep that convention.
+
+use glam::{Mat4, Vec3, Vec4};
+
+/// Right-handed view matrix looking from `eye` toward `center`.
+pub fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
+    let f = (center - eye).normalize();
+    let s = f.cross(up).normalize();
+    let u = s.cross(f);
+    Mat4::from_cols(
+        Vec4::new(s.x, u.x, -f.x, 0.0),
+        Vec4::new(s.y, u.y, -f.y, 0.0),
+        Vec4::new(s.z, u.z, -f.z, 0.0),
+        Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
+    )
+}
+
+/// Right-handed perspective projection with depth mapped to 0..1 (wgpu).
+pub fn perspective_rh(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let h = 1.0 / (fov_y * 0.5).tan();
+    let w = h / aspect;
+    let r = far / (near - far);
+    Mat4::from_cols(
+        Vec4::new(w, 0.0, 0.0, 0.0),
+        Vec4::new(0.0, h, 0.0, 0.0),
+        Vec4::new(0.0, 0.0, r, -1.0),
+        Vec4::new(0.0, 0.0, r * near, 0.0),
+    )
+}
+
+/// Orbits a target point: the model viewer's camera.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrbitCamera {
+    pub target: Vec3,
+    pub distance: f32,
+    /// Angle around Z, radians.
+    pub yaw: f32,
+    /// Angle above the XY plane, radians.
+    pub pitch: f32,
+    pub fov_y: f32,
+}
+
+impl OrbitCamera {
+    /// Frame an axis-aligned box so it fills most of the view.
+    pub fn framing(min: Vec3, max: Vec3) -> Self {
+        let target = (min + max) * 0.5;
+        let radius = ((max - min).length() * 0.5).max(1.0);
+        let fov_y = 50f32.to_radians();
+        Self {
+            target,
+            distance: radius / (fov_y * 0.5).sin() * 1.05,
+            yaw: -0.6,
+            pitch: 0.35,
+            fov_y,
+        }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        self.target + Vec3::new(cy * cp, sy * cp, sp) * self.distance
+    }
+
+    pub fn view(&self) -> Mat4 {
+        look_at_rh(self.eye(), self.target, Vec3::Z)
+    }
+
+    /// Projection with a near plane scaled to the distance, so small and
+    /// huge models both keep depth precision.
+    pub fn projection(&self, aspect: f32) -> Mat4 {
+        let near = (self.distance * 0.01).max(0.5);
+        let far = self.distance * 10.0 + 10_000.0;
+        perspective_rh(self.fov_y, aspect.max(1e-3), near, far)
+    }
+
+    pub fn view_projection(&self, aspect: f32) -> Mat4 {
+        self.projection(aspect) * self.view()
+    }
+
+    /// Rotate by mouse-style deltas (radians), keeping pitch off the poles.
+    pub fn rotate(&mut self, dyaw: f32, dpitch: f32) {
+        self.yaw += dyaw;
+        self.pitch = (self.pitch + dpitch).clamp(-1.5, 1.5);
+    }
+
+    /// Zoom by a factor (>1 moves away).
+    pub fn zoom(&mut self, factor: f32) {
+        self.distance = (self.distance * factor).clamp(1.0, 1.0e6);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framing_puts_the_box_in_view() {
+        let cam =
+            OrbitCamera::framing(Vec3::new(-100.0, -50.0, 0.0), Vec3::new(100.0, 50.0, 300.0));
+        let vp = cam.view_projection(16.0 / 9.0);
+        for corner in [
+            Vec3::new(-100.0, -50.0, 0.0),
+            Vec3::new(100.0, 50.0, 300.0),
+            Vec3::new(100.0, -50.0, 0.0),
+        ] {
+            let c = vp.project_point3(corner);
+            assert!(
+                c.x.abs() <= 1.0 && c.y.abs() <= 1.0 && (0.0..=1.0).contains(&c.z),
+                "{corner} -> {c}"
+            );
+        }
+    }
+
+    #[test]
+    fn projection_maps_near_and_far_to_depth_range() {
+        let p = perspective_rh(1.0, 1.5, 2.0, 100.0);
+        assert!((p.project_point3(Vec3::new(0.0, 0.0, -2.0)).z - 0.0).abs() < 1e-5);
+        assert!((p.project_point3(Vec3::new(0.0, 0.0, -100.0)).z - 1.0).abs() < 1e-5);
+        // Camera at +X looking at the origin: the origin is straight ahead.
+        let v = look_at_rh(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, Vec3::Z);
+        let o = v.transform_point3(Vec3::ZERO);
+        assert!(o.x.abs() < 1e-5 && o.y.abs() < 1e-5 && (o.z + 10.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn pitch_is_clamped() {
+        let mut cam = OrbitCamera::framing(Vec3::ZERO, Vec3::ONE);
+        cam.rotate(0.0, 10.0);
+        assert!(cam.pitch <= 1.5);
+        cam.zoom(0.0);
+        assert!(cam.distance >= 1.0);
+    }
+}

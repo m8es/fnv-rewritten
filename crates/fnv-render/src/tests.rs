@@ -1,0 +1,103 @@
+//! Renders through whatever adapter is available (llvmpipe in CI and cloud
+//! sessions). Skips with a message if there is no adapter at all.
+
+use super::*;
+use fnv_nif::Batch;
+
+/// A unit cube centred on the origin, 200 units across, with normals.
+fn cube() -> Batch {
+    let mut b = Batch::default();
+    let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+    ];
+    for (n, u, v) in faces {
+        let base = b.positions.len() as u32;
+        for (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            b.positions.push(std::array::from_fn(|k| {
+                100.0 * (n[k] + su * u[k] + sv * v[k])
+            }));
+            b.normals.push(n);
+            b.uvs.push([(su + 1.0) / 2.0, (sv + 1.0) / 2.0]);
+        }
+        b.indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    b
+}
+
+fn renderer() -> Option<Renderer> {
+    match Gpu::headless() {
+        Ok(gpu) => {
+            eprintln!("rendering on {}", gpu.adapter_name());
+            Some(Renderer::new(gpu, renderer::COLOR_FORMAT))
+        }
+        Err(e) => {
+            eprintln!("no adapter, skipping: {e}");
+            None
+        }
+    }
+}
+
+#[test]
+fn renders_a_lit_cube() {
+    let Some(r) = renderer() else { return };
+    let model = r.load_model(&[cube()], &mut |_| None);
+    assert_eq!(model.bounds_max, glam::Vec3::splat(100.0));
+    let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let (w, h) = (128, 96);
+    let img = r.render_to_rgba(&model, &cam, w, h, &Lighting::default());
+    assert_eq!(img.len(), (w * h * 4) as usize);
+
+    let px = |x: u32, y: u32| &img[((y * w + x) * 4) as usize..((y * w + x) * 4 + 4) as usize];
+    let background = px(0, 0).to_vec();
+    let centre = px(w / 2, h / 2).to_vec();
+    assert_ne!(background, centre, "the cube should cover the centre");
+    // The cube covers a solid share of the image, and faces get different
+    // shading from the directional light.
+    let covered = img
+        .chunks(4)
+        .filter(|p| *p != background.as_slice())
+        .count();
+    assert!(
+        covered > (w * h / 6) as usize && covered < (w * h) as usize,
+        "covered {covered}"
+    );
+    let mut shades: Vec<u8> = img
+        .chunks(4)
+        .filter(|p| *p != background.as_slice())
+        .map(|p| p[0])
+        .collect();
+    shades.sort_unstable();
+    shades.dedup();
+    assert!(
+        shades.len() >= 2,
+        "expected at least two differently lit faces"
+    );
+
+    let png = png::encode_rgba(w, h, &img);
+    if let Some(dir) = std::env::var_os("FNV_RENDER_OUT") {
+        std::fs::write(std::path::Path::new(&dir).join("cube.png"), png).unwrap();
+    }
+}
+
+#[test]
+fn alpha_tested_pixels_are_discarded() {
+    let Some(r) = renderer() else { return };
+    let mut b = cube();
+    // Vertex colours with zero alpha, alpha test at 50%: nothing drawn.
+    b.colors = vec![[1.0, 1.0, 1.0, 0.0]; b.positions.len()];
+    b.material.alpha = Some(fnv_nif::Alpha {
+        flags: 1 << 9,
+        threshold: 128,
+    });
+    let model = r.load_model(&[b], &mut |_| None);
+    let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let img = r.render_to_rgba(&model, &cam, 64, 64, &Lighting::default());
+    let bg = img[..4].to_vec();
+    assert!(img.chunks(4).all(|p| p == bg.as_slice()));
+}

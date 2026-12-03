@@ -25,6 +25,11 @@ contains no game files, and none are ever committed. Point the tools at your own
 | `fnv-script` | working | Command tables read from the player's FalloutNV.exe; argument, expression and statement decoding for all compiled scripts |
 | `fnv-bsa` / `bsadump` | working | BSA v104 archives: index, compressed files, threaded positioned reads |
 | `fnv-vfs` | working | Archives in game priority order + loose-file overrides |
+| `fnv-records` | working | Typed render records: objects, references, cells, worldspaces, terrain, texture sets |
+| `fnv-nif` | working | NIF meshes: strict block decoding, scene-graph flattening into render batches |
+| `fnv-dds` | working | DDS textures: BC1–BC5, uncompressed, mips, cube maps, CPU decoder |
+| `fnv-jobs` / `fnv-profile` | working | Prioritised background jobs; frame timing and regression gate |
+| `fnv-render` | early | wgpu renderer: meshes, textures, lit shading, offscreen capture |
 | `fnvtool` | working | Whole-install inspector: load order, records with overrides, assets, scripts |
 
 ```sh
