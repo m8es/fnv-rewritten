@@ -43,16 +43,16 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-nif` mesh flattening: walk the scene graph from the roots, apply transforms, and emit
       render batches (positions, normals, tangents, UVs, colours, indices) per material with texture
       paths, alpha mode and shader flags. Skip hidden nodes, collision and editor markers.
-- [ ] `fnv-nif`: BSShaderNoLightingProperty, NiTexturingProperty + NiSourceTexture, skinning blocks,
-      collision (bhk*) for physics later.
+- [ ] `fnv-nif`: skinning blocks, collision (bhk*) for physics later.
 - [x] DDS loader (`fnv-dds`): header, BC1–BC5, uncompressed via masks, mip chains, cube maps, CPU decoder.
 - [x] `fnv-render`: wgpu 30 renderer: device selection (GPU, else Mesa llvmpipe over GL), orbit camera,
       DDS upload (BC direct or CPU-decoded), lit static-mesh pipeline with alpha test/blend, offscreen
       capture to PNG.
 - [x] `meshview`: Milestone 2 viewer window (winit 0.30): open a NIF by VFS path or file, orbit/zoom,
       R resets, median/p95 frame time in the title; `--png` headless mode.
-- [ ] Viewer polish: tighter framing for long thin meshes, NoLighting/NiTexturingProperty textures,
-      normal maps.
+- [x] Viewer polish: corner-fitting camera framing; BSShaderNoLightingProperty, NiTexturingProperty and
+      NiSourceTexture decoded (strict sizes) and used for materials; unlit effect shading.
+- [ ] Normal maps and specular in the static-mesh shader (tangent space from NIF tangents/bitangents).
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
 - [x] Engine core: `fnv-jobs` prioritised job system (5 priorities, typed handles, cancel, poll,
       panic isolation).
@@ -161,3 +161,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   README disclaimer/build/contributing/license sections, CONTRIBUTING.md (no game content, clean-room
   rule, quality bar), CLAUDE.md switched from "keep private" to clean-room rules. Audit: no game data
   in history; decomp-derived items are compatibility facts (table addresses, opcode ranges, quirks).
+- 2026-12-03: NoLighting (123), NiTexturingProperty (43) and NiSourceTexture (41) blocks decode at
+  exactly their declared sizes across the 207 real meshes. Camera framing now fits all eight box
+  corners from the viewing angle (weapon meshes cover ~20-25% more of the frame).

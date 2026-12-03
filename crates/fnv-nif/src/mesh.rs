@@ -26,6 +26,8 @@ pub struct MaterialInfo {
     pub glossiness: f32,
     pub alpha_multiplier: f32,
     pub skinned: bool,
+    /// Unlit effect material (`BSShaderNoLightingProperty`).
+    pub unlit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -114,6 +116,34 @@ fn material(nif: &Nif, properties: &[u32], skinned: bool) -> MaterialInfo {
                         let path = path.trim();
                         if !path.is_empty() {
                             *slot = Some(path.to_string());
+                        }
+                    }
+                }
+            }
+            Some(Block::ShaderNoLighting(s)) => {
+                mat.shader_flags = s.shader_flags;
+                mat.unlit = true;
+                let t = s.texture.trim();
+                if !t.is_empty() && mat.textures[0].is_none() {
+                    mat.textures[0] = Some(t.to_string());
+                }
+            }
+            Some(Block::Texturing(t)) => {
+                // Base map into the diffuse slot, normal map into slot 1,
+                // unless a shader texture set already provided them.
+                for (slot, name) in [(0, "base"), (1, "normal"), (2, "glow")] {
+                    let file =
+                        t.slot(name)
+                            .and_then(|s| s.source)
+                            .and_then(|i| match nif.block(i) {
+                                Some(Block::SourceTexture(src)) if src.external => {
+                                    nif.string(src.file_name)
+                                }
+                                _ => None,
+                            });
+                    if let (Some(f), None) = (file, &mat.textures[slot]) {
+                        if !f.trim().is_empty() {
+                            mat.textures[slot] = Some(f.trim().to_string());
                         }
                     }
                 }

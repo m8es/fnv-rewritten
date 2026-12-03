@@ -11,7 +11,7 @@ struct Frame {
 };
 
 struct Material {
-    // x: alpha-test threshold (0 = off), y: use vertex colours
+    // x: alpha-test threshold (0 = off), y: use vertex colours, z: unlit
     params: vec4<f32>,
 };
 
@@ -53,6 +53,9 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     }
     if (material.params.x > 0.0 && base.a < material.params.x) {
         discard;
+    }
+    if (material.params.z > 0.5) {
+        return base;
     }
     let n = normalize(i.normal);
     let diffuse = max(dot(n, -frame.light_dir.xyz), 0.0);

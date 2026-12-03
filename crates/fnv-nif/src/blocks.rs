@@ -216,6 +216,53 @@ pub mod shader_flags {
     pub const VERTEX_COLORS2: u32 = 1 << 5;
 }
 
+/// `BSShaderNoLightingProperty`: unlit material (effects, glow cards) with
+/// one texture named directly and a distance-based alpha falloff.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShaderNoLighting {
+    pub net: ObjectNet,
+    pub shader_flags: u32,
+    pub shader_flags2: u32,
+    pub clamp_mode: u32,
+    pub texture: String,
+    /// Falloff: start angle, stop angle, start opacity, stop opacity.
+    pub falloff: [f32; 4],
+}
+
+/// One texture slot of `NiTexturingProperty`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TexSlot {
+    /// `NiSourceTexture` block.
+    pub source: Option<u32>,
+    pub flags: u16,
+    pub uv_set: u32,
+}
+
+/// `NiTexturingProperty`: the older multi-slot texturing used by some
+/// meshes (mostly effects and a few statics).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Texturing {
+    pub net: ObjectNet,
+    pub flags: u16,
+    /// Base, dark, detail, gloss, glow, bump, normal, parallax, then decals.
+    pub slots: Vec<(&'static str, TexSlot)>,
+}
+
+impl Texturing {
+    pub fn slot(&self, name: &str) -> Option<TexSlot> {
+        self.slots.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+    }
+}
+
+/// `NiSourceTexture`: an external texture file name (internal pixel data
+/// is not used by the game's meshes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceTexture {
+    pub net: ObjectNet,
+    pub external: bool,
+    pub file_name: Option<u32>,
+}
+
 /// `NiAlphaProperty`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Alpha {
@@ -252,6 +299,9 @@ pub enum Block {
     TextureSet(Vec<String>),
     Alpha(Alpha),
     Material(Material),
+    ShaderNoLighting(ShaderNoLighting),
+    Texturing(Texturing),
+    SourceTexture(SourceTexture),
     Raw {
         kind: String,
         bytes: Vec<u8>,
@@ -292,6 +342,9 @@ impl Block {
             Block::TextureSet(_) => "BSShaderTextureSet",
             Block::Alpha(_) => "NiAlphaProperty",
             Block::Material(_) => "NiMaterialProperty",
+            Block::ShaderNoLighting(_) => "BSShaderNoLightingProperty",
+            Block::Texturing(_) => "NiTexturingProperty",
+            Block::SourceTexture(_) => "NiSourceTexture",
             Block::Raw { kind, .. } => kind,
         }
     }
@@ -357,6 +410,92 @@ impl Block {
                 Block::Alpha(Alpha {
                     flags: r.u16()?,
                     threshold: r.u8()?,
+                })
+            }
+            "BSShaderNoLightingProperty" => {
+                let net = ObjectNet::parse(&mut r)?;
+                let _flags = r.u16()?;
+                let _shader_type = r.u32()?;
+                let shader_flags = r.u32()?;
+                let shader_flags2 = r.u32()?;
+                let _env_map_scale = r.f32()?;
+                let clamp_mode = r.u32()?;
+                let texture = r.sized_string()?;
+                let falloff = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+                Block::ShaderNoLighting(ShaderNoLighting {
+                    net,
+                    shader_flags,
+                    shader_flags2,
+                    clamp_mode,
+                    texture,
+                    falloff,
+                })
+            }
+            "NiTexturingProperty" => {
+                let net = ObjectNet::parse(&mut r)?;
+                let flags = r.u16()?;
+                let count = r.u32()?;
+                let mut slots = Vec::new();
+                let read_slot = |r: &mut Reader| -> Result<TexSlot> {
+                    let source = r.link()?;
+                    let flags = r.u16()?;
+                    if r.bool()? {
+                        // Texture transform: translation, scale, rotation, method, centre.
+                        r.take(8 + 8 + 4 + 4 + 8, "texture transform")?;
+                    }
+                    // UV set index lives in the low bits of the flags in this version.
+                    Ok(TexSlot {
+                        source,
+                        flags,
+                        uv_set: (flags & 0xFF) as u32,
+                    })
+                };
+                for name in ["base", "dark", "detail", "gloss", "glow"] {
+                    if r.bool()? {
+                        slots.push((name, read_slot(&mut r)?));
+                    }
+                }
+                if r.bool()? {
+                    slots.push(("bump", read_slot(&mut r)?));
+                    r.take(4 + 4 + 16, "bump settings")?; // luma scale, offset, 2x2 matrix
+                }
+                if r.bool()? {
+                    slots.push(("normal", read_slot(&mut r)?));
+                }
+                if r.bool()? {
+                    slots.push(("parallax", read_slot(&mut r)?));
+                    r.f32()?; // parallax offset
+                }
+                // Decals: one presence flag per slot beyond the fixed eight.
+                for _ in 8..count.min(16) {
+                    if r.bool()? {
+                        slots.push(("decal", read_slot(&mut r)?));
+                    }
+                }
+                let shader_textures = r.u32()? as usize;
+                for _ in 0..shader_textures.min(64) {
+                    if r.bool()? {
+                        read_slot(&mut r)?;
+                        r.u32()?; // map id
+                    }
+                }
+                Block::Texturing(Texturing { net, flags, slots })
+            }
+            "NiSourceTexture" => {
+                let net = ObjectNet::parse(&mut r)?;
+                let external = r.bool()?;
+                let file_name = r.string()?;
+                let _pixel_data_or_unknown = r.link()?;
+                let _pixel_layout = r.u32()?;
+                let _mipmaps = r.u32()?;
+                let _alpha_format = r.u32()?;
+                let _is_static = r.u8()?;
+                let _direct_render = r.bool()?;
+                let _persist = r.bool()?;
+                Block::SourceTexture(SourceTexture {
+                    net,
+                    external,
+                    file_name,
                 })
             }
             "NiMaterialProperty" => {

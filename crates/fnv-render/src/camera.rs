@@ -42,18 +42,39 @@ pub struct OrbitCamera {
 }
 
 impl OrbitCamera {
-    /// Frame an axis-aligned box so it fills most of the view.
+    /// Frame an axis-aligned box from the default viewing angle, moving
+    /// back just far enough that all eight corners fit with a small margin
+    /// (assuming a 16:9 view; narrower views zoom out slightly further).
     pub fn framing(min: Vec3, max: Vec3) -> Self {
-        let target = (min + max) * 0.5;
-        let radius = ((max - min).length() * 0.5).max(1.0);
-        let fov_y = 50f32.to_radians();
-        Self {
-            target,
-            distance: radius / (fov_y * 0.5).sin() * 1.05,
+        let mut cam = Self {
+            target: (min + max) * 0.5,
+            distance: 1.0,
             yaw: -0.6,
             pitch: 0.35,
-            fov_y,
+            fov_y: 50f32.to_radians(),
+        };
+        let half_v = (cam.fov_y * 0.5).tan() * 0.9;
+        let half_h = half_v * (16.0 / 9.0);
+        // View-space axes for this yaw/pitch.
+        let fwd = (cam.target - cam.eye()).normalize();
+        let right = fwd.cross(Vec3::Z).normalize();
+        let up = right.cross(fwd);
+        let mut needed: f32 = 1.0;
+        for i in 0..8 {
+            let c = Vec3::new(
+                if i & 1 == 0 { min.x } else { max.x },
+                if i & 2 == 0 { min.y } else { max.y },
+                if i & 4 == 0 { min.z } else { max.z },
+            ) - cam.target;
+            // Distance from the target to the camera so this corner fits:
+            // depth along the view axis plus what the lateral offset needs.
+            let depth = c.dot(fwd);
+            let need_h = c.dot(right).abs() / half_h;
+            let need_v = c.dot(up).abs() / half_v;
+            needed = needed.max(need_h.max(need_v) - depth);
         }
+        cam.distance = needed;
+        cam
     }
 
     pub fn eye(&self) -> Vec3 {

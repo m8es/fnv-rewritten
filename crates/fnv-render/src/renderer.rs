@@ -247,7 +247,7 @@ impl Renderer {
             let params: Vec<u8> = [
                 threshold,
                 if b.colors.is_empty() { 0.0 } else { 1.0 },
-                0.0,
+                if b.material.unlit { 1.0 } else { 0.0 },
                 0.0,
             ]
             .iter()
