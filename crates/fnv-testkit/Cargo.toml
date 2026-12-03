@@ -1,0 +1,9 @@
+[package]
+name = "fnv-testkit"
+description = "Test-only helpers: deterministic PRNG and input mutation for fuzz tests"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]

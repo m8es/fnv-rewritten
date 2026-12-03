@@ -89,3 +89,12 @@ fn strips_become_triangles_with_consistent_winding() {
     let t: Vec<_> = strip_to_triangles(&[0, 1, 2, 3, 3, 4]).collect();
     assert_eq!(t, vec![[0, 1, 2], [1, 3, 2]]); // degenerate ones dropped
 }
+
+#[test]
+fn corrupted_meshes_never_panic() {
+    fnv_testkit::fuzz(0xBEEF, 30_000, &[tiny()], |d| {
+        if let Ok(nif) = Nif::parse(&d) {
+            let _ = crate::flatten(&nif);
+        }
+    });
+}

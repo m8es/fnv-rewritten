@@ -17,6 +17,8 @@
 //! Everything is read from a byte buffer without copying, except
 //! compressed record bodies, which are inflated on demand.
 
+#![forbid(unsafe_code)]
+
 pub mod inflate;
 pub mod load_order;
 mod reader;
@@ -631,5 +633,7 @@ impl Plugin {
     }
 }
 
+#[cfg(test)]
+mod fuzz;
 #[cfg(test)]
 mod tests;

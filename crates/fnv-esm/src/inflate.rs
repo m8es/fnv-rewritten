@@ -50,7 +50,12 @@ pub fn zlib_decompress(input: &[u8], size_hint: usize) -> Result<Vec<u8>, Inflat
         return Err(InflateError::PresetDictionary);
     }
     let mut br = BitReader::new(&input[2..]);
-    let mut out = Vec::with_capacity(size_hint);
+    // The hint comes from file data; never trust it for more than a
+    // generous bound (deflate expands at most ~1032:1).
+    let cap = size_hint
+        .min(input.len().saturating_mul(1032))
+        .min(256 << 20);
+    let mut out = Vec::with_capacity(cap);
     inflate(&mut br, &mut out)?;
     // The Adler-32 trailer is deliberately not checked. The game's zlib 1.2.1
     // is patched to skip it (see fnv_decomp patches/zlib-1.2.1-fnv-inflate.patch),

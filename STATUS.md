@@ -122,3 +122,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   (verified exactly on McCarran wallDmg02.NIF against its STAT OBND). Rotations are row-major applied
   to column vectors (scores 38 vs 31 against the transposed convention). Many Update.bsa meshes no
   longer match their records' OBND because the bounds were computed for the unpatched meshes.
+- 2026-12-03: Hardening pass for the owner's quality bar: bounded allocations from untrusted sizes
+  (BSA index and file extents checked against file length; zlib capacity hint capped), shared
+  `fnv-testkit` (deterministic PRNG + mutation), fuzz tests for plugins, zlib, BSA, NIF and script
+  statements/expressions (~140k corrupted inputs per run, no panics), `#![forbid(unsafe_code)]`
+  in every crate, quality bar written into CLAUDE.md.

@@ -267,3 +267,46 @@ fn empty_compressed_file_has_no_zlib_stream() {
     assert_eq!(a.read_path("menus\\empty.txt").unwrap().unwrap(), b"");
     assert_eq!(a.read_path("menus\\after.txt").unwrap().unwrap(), b"after");
 }
+
+#[test]
+fn corrupted_archives_never_panic() {
+    let bases = vec![
+        build(
+            flags::DIRECTORY_NAMES | flags::FILE_NAMES | flags::COMPRESSED | flags::EMBEDDED_NAMES,
+            &[
+                File_ {
+                    folder: "a",
+                    name: "x.nif",
+                    data: b"hello",
+                    toggle: false,
+                },
+                File_ {
+                    folder: "b",
+                    name: "y.dds",
+                    data: b"",
+                    toggle: true,
+                },
+            ],
+        ),
+        build(
+            flags::DIRECTORY_NAMES | flags::FILE_NAMES,
+            &[File_ {
+                folder: "c",
+                name: "z.txt",
+                data: b"zz",
+                toggle: false,
+            }],
+        ),
+    ];
+    let dir = std::env::temp_dir().join(format!("fnv-bsa-fuzz-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("f.bsa");
+    fnv_testkit::fuzz(0xB5A, 5_000, &bases, |d| {
+        std::fs::write(&path, &d).unwrap();
+        if let Ok(a) = Archive::open(&path) {
+            for e in a.entries() {
+                let _ = a.read(e);
+            }
+        }
+    });
+}

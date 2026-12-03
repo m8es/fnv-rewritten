@@ -21,6 +21,8 @@
 //! reads, so archives of any size use little memory and can be read from
 //! many threads at once without locking.
 
+#![forbid(unsafe_code)]
+
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
@@ -198,9 +200,16 @@ impl Archive {
             return Err(Error::NoNames);
         }
 
-        // Folder records, file blocks and the name block are contiguous.
-        let index_len =
-            folder_count * 16 + folder_count + folder_names_len + file_count * 16 + file_names_len;
+        // Folder records, file blocks and the name block are contiguous, and
+        // must fit in the file (checked before allocating anything).
+        let file_len = file.metadata()?.len();
+        let index_len = folder_count
+            .checked_mul(17)
+            .and_then(|n| n.checked_add(folder_names_len))
+            .and_then(|n| n.checked_add(file_count.checked_mul(16)?))
+            .and_then(|n| n.checked_add(file_names_len))
+            .filter(|&n| (n as u64).saturating_add(folders_offset) <= file_len)
+            .ok_or(Error::Corrupt("index larger than the file"))?;
         let mut index = vec![0u8; index_len];
         read_exact_at(&file, &mut index, folders_offset)
             .map_err(|_| Error::Corrupt("index runs past end of file"))?;
@@ -244,12 +253,16 @@ impl Archive {
             } else {
                 format!("{folder}\\{name}")
             });
+            let stored_size = size & !SIZE_COMPRESSION_TOGGLE;
+            if offset as u64 + stored_size as u64 > file_len {
+                return Err(Error::Corrupt("file data runs past the end of the archive"));
+            }
             by_path.insert(path.clone(), entries.len());
             entries.push(Entry {
                 path,
                 hash,
                 offset: offset as u64,
-                stored_size: size & !SIZE_COMPRESSION_TOGGLE,
+                stored_size,
                 compressed: default_compressed != (size & SIZE_COMPRESSION_TOGGLE != 0),
             });
         }

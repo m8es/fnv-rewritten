@@ -9,6 +9,8 @@
 //! References between blocks are `i32` indices (`-1` = none); strings are
 //! `i32` indices into the header's string table.
 
+#![forbid(unsafe_code)]
+
 use std::fmt;
 
 mod blocks;

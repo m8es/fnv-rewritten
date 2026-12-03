@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 fnv-esm = { path = "../fnv-esm" }
+
+[dev-dependencies]
+fnv-testkit = { path = "../fnv-testkit" }

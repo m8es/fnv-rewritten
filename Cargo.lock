@@ -22,11 +22,15 @@ name = "fnv-bsa"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-testkit",
 ]
 
 [[package]]
 name = "fnv-esm"
 version = "0.1.0"
+dependencies = [
+ "fnv-testkit",
+]
 
 [[package]]
 name = "fnv-nif"
@@ -35,6 +39,7 @@ dependencies = [
  "fnv-bsa",
  "fnv-esm",
  "fnv-records",
+ "fnv-testkit",
 ]
 
 [[package]]
@@ -49,7 +54,12 @@ name = "fnv-script"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-testkit",
 ]
+
+[[package]]
+name = "fnv-testkit"
+version = "0.1.0"
 
 [[package]]
 name = "fnv-vfs"

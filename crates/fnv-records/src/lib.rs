@@ -5,6 +5,8 @@
 //! Unknown subrecords are ignored; known ones with the wrong size are
 //! errors, which keeps layout mistakes from passing silently.
 
+#![forbid(unsafe_code)]
+
 use fnv_esm::load_order::LoadedPlugin;
 use fnv_esm::{Error, FormId, GlobalFormId, Record, RecordType, Result, SubReader, Subrecord};
 

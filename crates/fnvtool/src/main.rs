@@ -15,6 +15,8 @@
 //!                   then Fallout_default.ini next to Data)
 //! ```
 
+#![forbid(unsafe_code)]
+
 use fnv_esm::script::{self, EmbeddedScript};
 use fnv_esm::{GlobalFormId, LoadOrder, Plugin};
 use fnv_script::ExeTables;

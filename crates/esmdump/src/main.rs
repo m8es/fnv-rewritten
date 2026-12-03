@@ -10,6 +10,8 @@
 //! Set FNV_EXE to the game's FalloutNV.exe to show command names in listings.
 //! ```
 
+#![forbid(unsafe_code)]
+
 use fnv_esm::script::{self, EmbeddedScript, OpcodeRange};
 use fnv_esm::{Plugin, Sig};
 use fnv_script::ExeTables;

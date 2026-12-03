@@ -7,6 +7,8 @@
 //! bsadump <archive.bsa> --extract PATH OUT write one file to OUT
 //! ```
 
+#![forbid(unsafe_code)]
+
 use fnv_bsa::Archive;
 use std::collections::BTreeMap;
 use std::process::ExitCode;

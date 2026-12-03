@@ -562,4 +562,27 @@ mod tests {
             })
         ));
     }
+
+    #[test]
+    fn corrupted_statements_never_panic() {
+        let t = tables();
+        let bases = vec![
+            hex("96 00 09 00 20 73 0d 00 20 30 20 3d 3d"),
+            hex("01 00 0b 00 20 58 69 10 05 00 01 00 72 01 00"),
+            hex("72 02 00 73 01 00 02 00 20 30"),
+            hex("1a 00 4c 00 00 00 01 00 72 03 00"),
+            b" s\x01\x00 2 + 3 * s\x02\x00 ~ >".to_vec(),
+        ];
+        let ops = [
+            0x10u16, 0x15, 0x16, 0x17, 0x18, 0x1A, 0x1069, 0x1000, 0x127F,
+        ];
+        let mut k = 0usize;
+        fnv_testkit::fuzz(0x5C21, 50_000, &bases, |d| {
+            k += 1;
+            let _ = decode_stmt(&t, ops[k % ops.len()], None, &d);
+            if let Ok(e) = decode_expr(&t, &d) {
+                let _ = to_infix(&e, &|v| format!("{v:?}"));
+            }
+        });
+    }
 }

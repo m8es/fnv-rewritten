@@ -14,6 +14,8 @@
 //! Later archives override earlier ones for the same path. Lookups are
 //! case-insensitive and accept either slash, like the game.
 
+#![forbid(unsafe_code)]
+
 use fnv_bsa::{normalize, Archive};
 use std::collections::HashMap;
 use std::fmt;

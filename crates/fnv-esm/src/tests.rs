@@ -50,6 +50,14 @@ const COMPRESSED: [u8; 35] = [
     0xCE, 0x12, 0xC2,
 ];
 
+pub(crate) fn sample_plugin_bytes() -> Vec<u8> {
+    sample_plugin()
+}
+
+pub(crate) fn compressed_sample() -> Vec<u8> {
+    COMPRESSED.to_vec()
+}
+
 fn sample_plugin() -> Vec<u8> {
     let mut file = header_record();
 

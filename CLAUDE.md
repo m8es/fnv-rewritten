@@ -32,6 +32,27 @@ allocations in hot paths, data-oriented layouts for anything iterated per frame,
 for every system that runs per frame. Default behaviour and look are faithful to the original;
 enhancements (docs/rendering.md) are optional settings.
 
+## Quality bar (every change)
+
+The owner wants this extremely organised, efficient, stable, optimised and bug-free. Concretely:
+
+- **Organisation.** One crate per subsystem (`fnv-<area>`); tools are separate binary crates. Each
+  module starts with a `//!` doc that explains the format or system it handles. Public items have
+  doc comments. No dead code, no commented-out code, no scratch examples left in the tree.
+- **No panics on data.** Parsers return errors for any malformed input; `unwrap`/`expect`/indexing
+  that can fail on file contents are bugs. Sizes and counts read from files are checked against the
+  available bytes before allocating.
+- **Fuzzing.** Every parser has a mutation fuzz test (`fnv-testkit::fuzz`) over valid samples, run in
+  debug builds so integer overflow also fails.
+- **Real-data verification.** Every format reader has an `#[ignore]` test that runs over the owner's
+  full install (`FNV_DATA`/`FNV_EXE`) and checks exact sizes or invariants, not just "no error".
+- **No unsafe.** Every crate has `#![forbid(unsafe_code)]`. If a future system (GPU, SIMD, FFI for
+  plugins) truly needs it, isolate it in one module with a safety comment per block.
+- **Performance.** Hot paths get a benchmark before optimisation and a regression gate after.
+  Prefer flat arrays, no per-frame allocation, positioned reads, and work on worker threads.
+- **CI is the gate.** fmt, clippy `-D warnings`, tests and a release build on Linux and Windows must
+  all pass before moving on.
+
 ## Hard rules
 
 - Never commit game data, executables, BSA/ESM contents, extracted assets or bytes from them.

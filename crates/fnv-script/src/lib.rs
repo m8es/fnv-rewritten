@@ -1,6 +1,8 @@
 //! The script engine: command tables, bytecode decoding and, in time, the
 //! VM and the FNVSE64 script extender (see `docs/fnvse64.md`).
 
+#![forbid(unsafe_code)]
+
 pub mod args;
 pub mod exe;
 pub mod expr;
