@@ -75,6 +75,8 @@ pub struct RefState {
     pub cell: Option<GlobalFormId>,
     /// World position in game units.
     pub position: [f32; 3],
+    /// Rotation in radians around X, Y, Z.
+    pub rotation: [f32; 3],
     /// Its winning record is a deletion.
     pub deleted: bool,
 }
@@ -91,6 +93,7 @@ impl RefState {
             persistent: true,
             cell: None,
             position: [0.0; 3],
+            rotation: [0.0; 3],
             deleted: false,
         }
     }
@@ -111,6 +114,7 @@ impl RefState {
             persistent: p.persistent,
             cell,
             position: p.position,
+            rotation: p.rotation,
             deleted: p.deleted,
         }
     }

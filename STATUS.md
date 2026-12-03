@@ -66,8 +66,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       wait on: needs the voice file length), ShowMap, AddAchievement; then layers that consume them.
 - [x] Reference locations (`fnv_game::location`): cell, worldspace and position per reference; GetDistance,
       GetInSameCell, GetInWorldspace, GetInCell. Coverage: 51.3%.
-- [ ] Moving references: MoveTo, MoveToMarker, SetPos/GetPos, the player's cell; PlaceAtMe (run-time
-      references).
+- [x] Moving references: MoveTo (MoveToMarker), SetPos, GetPos, GetAngle. Coverage: 53.8%.
+- [ ] Movement follow-ups: SetAngle (rules to verify), references that cannot be moved, PlaceAtMe (run-time
+      references), MarkForDelete.
 - [ ] Next by use across all scripts: actor life state (GetDead/KillActor/ResurrectActor: essential actors,
       "starts dead"), actor values, SetFactionRank/ModFactionRank (rules to verify), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
       GetLinkedRef, MarkForDelete, GetSelf/GetActionRef/IsActionRef (needs activation events), messages
@@ -435,3 +436,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   result untouched without a target. GetInCell compares EditorIDs: true when the reference's cell EditorID
   starts with the given cell's, ignoring case. Noting every reference's cell while loading takes
   Game::new on FalloutNV.esm from 33 ms to 61 ms.
+- 2026-12-03: Moving references. The command table has one move command, named MoveToMarker with MoveTo as
+  its short name (opcode 0x109E). It copies the target's position plus offsets, its cell and worldspace, its
+  Z rotation, and clears X rotation; it does nothing for a dead player and refuses references that "cannot
+  be moved" (rule not identified yet). GetPos/SetPos/GetAngle take the axis as the letter's character code;
+  GetAngle converts radians to degrees.

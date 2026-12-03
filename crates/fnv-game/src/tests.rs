@@ -32,6 +32,8 @@ const ADD_FORM_TO_FORM_LIST: u16 = 0x1019;
 const IS_IN_LIST: u16 = 0x101A;
 const PLAY_SOUND: u16 = 0x101B;
 const APPLY_IMAGE_SPACE_MODIFIER: u16 = 0x101C;
+const MOVE_TO: u16 = 0x101D;
+const SET_POS: u16 = 0x101E;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -115,6 +117,8 @@ fn tables() -> ExeTables {
         (IS_IN_LIST, "IsInList", &[0]),
         (PLAY_SOUND, "PlaySound", &[0, 1]),
         (APPLY_IMAGE_SPACE_MODIFIER, "ApplyImageSpaceModifier", &[0]),
+        (MOVE_TO, "MoveToMarker", &[0, 1, 1, 1]),
+        (SET_POS, "SetPos", &[1, 1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -426,6 +430,14 @@ fn load_order() -> LoadOrder {
     b.extend(sub(b"INDX", &120i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[0]));
     b.extend(script_subs(&result120, &[SOUND, BLUR]));
+    // Stage 130: inB.MoveTo out2 1 2 3, then inB.SetPos 'Z' 50; and the
+    // player moves to inA2.
+    let mut result130 = call_on_with(1, MOVE_TO, 2, &[1, 2, 3]);
+    result130.extend(call_on(1, SET_POS, &[b'Z' as i32, 50]));
+    result130.extend(call(MOVE_TO, &[3], &[0, 0, 0]));
+    b.extend(sub(b"INDX", &130i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&result130, &[IN_B, OUT_2, IN_A2]));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -534,7 +546,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 27, "every named command the table has");
+    assert_eq!(g.command_count(), 29, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -1203,4 +1215,38 @@ fn locations() {
     assert!(g.in_cell(id(IN_A1), id(VAULT)) && g.in_cell(id(IN_B), id(VAULT)));
     assert!(g.in_cell(id(IN_A1), id(VAULT_A)) && !g.in_cell(id(IN_A1), id(VAULT_B)));
     assert!(!g.in_cell(id(OUT_1), id(VAULT)) && !g.in_cell(id(CHEST_REF), id(VAULT)));
+}
+
+#[test]
+fn moving_references() {
+    use crate::location::Axis;
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    assert_eq!(g.distance(id(IN_B), id(OUT_2)), Some(f32::MAX));
+    assert!(g.set_stage(B, 130));
+    assert!(g.missing.is_empty() && g.halts.is_empty());
+
+    // Moved next to the target, into its cell; then lifted to Z 50.
+    let moved = g.reference(id(IN_B)).unwrap().clone();
+    assert_eq!(moved.position, [1.0, 302.0, 50.0]);
+    assert_eq!(moved.cell, Some(id(FIELD_2)));
+    assert!(g.in_worldspace(id(IN_B), id(WORLD)));
+    assert_eq!(
+        g.distance(id(IN_B), id(OUT_2)),
+        Some((1.0f32 + 4.0 + 350.0 * 350.0).sqrt())
+    );
+
+    // The result script ran on the player, who is now in the vault.
+    assert_eq!(g.cell_of(PLAYER_REF), Some(id(VAULT_A)));
+    assert_eq!(g.distance(PLAYER_REF, id(IN_A1)), Some(5.0));
+
+    assert_eq!(Axis::from_script(b'y' as i32), Some(Axis::Y));
+    assert_eq!(Axis::from_script(b'W' as i32), None);
+    assert!(g.set_position(id(IN_A1), Axis::X, -2.0));
+    assert_eq!(g.reference(id(IN_A1)).unwrap().position, [-2.0, 0.0, 0.0]);
+    assert!(
+        !g.move_to(id(IN_A1), id(QUEST_A), [0.0; 3]),
+        "not a reference"
+    );
 }

@@ -39,6 +39,8 @@
 //! | `ref.GetInFaction faction` / `ref.GetFactionRank faction` | 1 for a member / the rank or -1 |
 //! | `ref.GetDistance target` | distance, or the largest float across spaces |
 //! | `ref.GetInSameCell ref`, `ref.GetInWorldspace world`, `ref.GetInCell cell` | see [`crate::location`] |
+//! | `ref.GetPos axis`, `ref.SetPos axis value`, `ref.GetAngle axis` | position and rotation (degrees) |
+//! | `ref.MoveToMarker target [x y z]` (written `MoveTo` in scripts) | moves the reference to another |
 //! | `GetRandomPercent` | a whole number from 0 to 99 |
 //! | `ref.GetSelf` / `ref.GetLinkedRef` | the reference itself / the one it is linked to (0 for none) |
 //! | `AddFormToFormList list form` | adds to a form list (no duplicates) |
@@ -54,6 +56,7 @@
 
 use crate::events::Event;
 use crate::inventory::Items;
+use crate::location::Axis;
 use crate::reputation::Standing;
 use crate::{ConditionFn, Game, Subject};
 use fnv_esm::{FormId, GlobalFormId};
@@ -68,7 +71,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 54] {
+fn table<'a>() -> [Command<'a>; 58] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -96,6 +99,10 @@ fn table<'a>() -> [Command<'a>; 54] {
             Some(c_get_in_worldspace),
         ),
         ("GetInCell", get_in_cell, Some(c_get_in_cell)),
+        ("GetPos", get_pos, Some(c_get_pos)),
+        ("SetPos", set_pos, None),
+        ("GetAngle", get_angle, Some(c_get_angle)),
+        ("MoveToMarker", move_to, None),
         ("GetSelf", get_self, None),
         ("GetLinkedRef", get_linked_ref, None),
         ("AddFormToFormList", add_form_to_form_list, None),
@@ -778,4 +785,62 @@ fn c_get_in_cell(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
     let cell = param_form(g, on.plugin, p[0]);
     let id = asked_about(g, on, p[1]);
     flag(id.is_some_and(|id| g.in_cell(id, cell)))
+}
+
+/// One coordinate of a reference's position; nothing (0) without a
+/// reference or for an unknown axis.
+fn position(g: &mut Game<'_>, id: Option<GlobalFormId>, axis: i32) -> f64 {
+    match (id.and_then(|id| g.reference(id)), Axis::from_script(axis)) {
+        (Some(r), Some(axis)) => r.position[axis as usize] as f64,
+        _ => 0.0,
+    }
+}
+
+/// Rotation around one axis in degrees.
+fn angle(g: &mut Game<'_>, id: Option<GlobalFormId>, axis: i32) -> f64 {
+    match (id.and_then(|id| g.reference(id)), Axis::from_script(axis)) {
+        (Some(r), Some(axis)) => (r.rotation[axis as usize] as f64).to_degrees(),
+        _ => 0.0,
+    }
+}
+
+fn get_pos(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let axis = g.arg_number(call.script, call.args.first())? as i32;
+    let id = g.target(call.on);
+    Some(position(g, id, axis))
+}
+
+fn c_get_pos(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    position(g, on.reference, p[0] as i32)
+}
+
+fn get_angle(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let axis = g.arg_number(call.script, call.args.first())? as i32;
+    let id = g.target(call.on);
+    Some(angle(g, id, axis))
+}
+
+fn c_get_angle(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    angle(g, on.reference, p[0] as i32)
+}
+
+fn set_pos(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let axis = g.arg_number(call.script, call.args.first())? as i32;
+    let value = g.arg_number(call.script, call.args.get(1))? as f32;
+    if let (Some(id), Some(axis)) = (g.target(call.on), Axis::from_script(axis)) {
+        g.set_position(id, axis, value);
+    }
+    Some(0.0)
+}
+
+fn move_to(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let target = g.arg_form(call.script, call.args.first())?;
+    let mut offset = [0.0f32; 3];
+    for (slot, arg) in offset.iter_mut().zip(call.args.iter().skip(1)) {
+        *slot = g.arg_number(call.script, Some(arg))? as f32;
+    }
+    if let Some(id) = g.target(call.on) {
+        g.move_to(id, target, offset);
+    }
+    Some(0.0)
 }
