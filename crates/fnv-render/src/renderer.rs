@@ -6,7 +6,7 @@ use crate::driven::{self, DrivenBatch, DrivenModel, DrivenPath, Run};
 use crate::gpu::Gpu;
 use crate::mesh;
 use crate::pool::{self, Pins, Pooled, TextureIndex, TexturePool};
-use crate::resolve::{Resolve, SceneTarget, SCENE_FORMAT};
+use crate::resolve::{Resolve, SceneTarget, MOTION_FORMAT, SCENE_FORMAT};
 use crate::texture::{self, GpuTexture};
 use fnv_nif::Batch;
 use fnv_nif::BlendFactor;
@@ -280,6 +280,8 @@ pub struct Renderer {
     mesh_layout: wgpu::PipelineLayout,
     /// The pass that writes the finished scene to the picture.
     resolve: Resolve,
+    /// The view-projection of the last frame drawn.
+    prev_view_proj: Cell<Option<glam::Mat4>>,
     /// The target the scene is drawn in, remade when the size changes.
     scene_target: RefCell<Option<SceneTarget>>,
     sky: wgpu::RenderPipeline,
@@ -480,7 +482,7 @@ pub fn prepare_sharing(
 }
 
 /// Size of `Frame` in frame.wgsl: two matrices and eleven vectors.
-const FRAME_BYTES: usize = 64 * 2 + 16 * 11;
+const FRAME_BYTES: usize = 64 * 3 + 16 * 12;
 
 impl Renderer {
     /// A renderer on the best drawing path the device supports.
@@ -597,11 +599,19 @@ impl Renderer {
                 fragment: Some(wgpu::FragmentState {
                     module: &sky_shader,
                     entry_point: Some(entry),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: SCENE_FORMAT,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: &[
+                        Some(wgpu::ColorTargetState {
+                            format: SCENE_FORMAT,
+                            blend,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }),
+                        // The sky writes no motion.
+                        Some(wgpu::ColorTargetState {
+                            format: MOTION_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::empty(),
+                        }),
+                    ],
                     compilation_options: Default::default(),
                 }),
                 multiview_mask: None,
@@ -739,6 +749,7 @@ impl Renderer {
             mesh_shader: shader,
             mesh_layout: layout,
             resolve,
+            prev_view_proj: Cell::new(None),
             scene_target: RefCell::new(None),
             sky,
             frame_layout,
@@ -1216,6 +1227,11 @@ impl Renderer {
 
     fn write_frame(&self, camera: &dyn Camera, aspect: f32, light: &Lighting) {
         let view_proj = camera.view_projection(aspect);
+        // The frame before, for motion vectors; this one if there is none.
+        let prev_view_proj = self
+            .prev_view_proj
+            .replace(Some(view_proj))
+            .unwrap_or(view_proj);
         let (fog_color, fog_near, fog_far, fog_on) = match light.fog {
             Some((c, n, f)) => (c, n, f, 1.0),
             None => (Vec3::ZERO, 0.0, 1.0, 0.0),
@@ -1251,7 +1267,10 @@ impl Renderer {
             .to_cols_array()
             .into_iter()
             .chain(view_proj.inverse().to_cols_array())
-            .chain(vectors.iter().flat_map(|v| v.to_array()));
+            .chain(prev_view_proj.to_cols_array())
+            .chain(vectors.iter().flat_map(|v| v.to_array()))
+            // No jitter yet.
+            .chain([0.0; 4]);
         // Fixed-size staging: no allocation per frame.
         let mut bytes = [0u8; FRAME_BYTES];
         for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
@@ -1394,15 +1413,26 @@ impl Renderer {
         let scene_group = self.scene_group.borrow();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("model"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &scene.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(clear),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &scene.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &scene.motion_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+            ],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(wgpu::Operations {
@@ -1490,6 +1520,72 @@ impl Renderer {
     /// ([`prepare_sharing`]).
     pub fn texture_index(&self) -> Arc<TextureIndex> {
         self.textures.index()
+    }
+
+    /// Forget the frame before: the next frame's motion vectors are zero.
+    /// For a change of scene (through a door, a fast travel, a new view)
+    /// where "where was this the frame before" has no meaning.
+    pub fn reset_history(&self) {
+        self.prev_view_proj.set(None);
+    }
+
+    /// The motion vectors of the last frame drawn, one per pixel in rows
+    /// from the top: how far the surface there moved on screen since the
+    /// frame before, in screen widths (x, to the right) and heights (y,
+    /// down). Zero where nothing solid was drawn. Reads the target back
+    /// from the GPU: for tests and debugging views, not for every frame.
+    pub fn read_motion(&self) -> Vec<[f32; 2]> {
+        let scene = self.scene_target.borrow();
+        let Some(scene) = scene.as_ref() else {
+            return Vec::new();
+        };
+        let (width, height) = scene.size;
+        let device = &self.gpu.device;
+        // Two 16-bit floats per pixel.
+        let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("motion readback"),
+            size: row as u64 * height as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            scene.motion.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        let Ok(data) = slice.get_mapped_range() else {
+            return Vec::new();
+        };
+        let mut motion = Vec::with_capacity((width * height) as usize);
+        for line in data.chunks_exact(row as usize) {
+            for texel in line[..(width * 4) as usize].chunks_exact(4) {
+                motion.push([
+                    crate::resolve::half_to_f32(u16::from_le_bytes([texel[0], texel[1]])),
+                    crate::resolve::half_to_f32(u16::from_le_bytes([texel[2], texel[3]])),
+                ]);
+            }
+        }
+        motion
     }
 
     /// Number of texture files on the GPU now, each counted once however
@@ -1739,6 +1835,9 @@ fn mesh_pipeline(
     depth_compare: wgpu::CompareFunction,
     instances: wgpu::VertexBufferLayout<'static>,
 ) -> wgpu::RenderPipeline {
+    // The mesh shaders write motion; the cloud shader, also drawn through
+    // here, is always blended and does not.
+    let motion = blend.is_none();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if blend.is_some() {
             "static mesh blended"
@@ -1770,11 +1869,24 @@ fn mesh_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some("fs_main"),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: color_format,
-                blend,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[
+                Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+                // Solid surfaces say how they moved; see-through ones
+                // leave what is behind them.
+                Some(wgpu::ColorTargetState {
+                    format: MOTION_FORMAT,
+                    blend: None,
+                    write_mask: if motion {
+                        wgpu::ColorWrites::ALL
+                    } else {
+                        wgpu::ColorWrites::empty()
+                    },
+                }),
+            ],
             compilation_options: Default::default(),
         }),
         multiview_mask: None,

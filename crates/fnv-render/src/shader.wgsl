@@ -49,6 +49,16 @@ struct VsOut {
     @location(4) along_u: vec3<f32>,
     @location(5) along_v: vec3<f32>,
     @location(6) @interpolate(flat) material: u32,
+    // Where the point is on screen now and where it was the frame before.
+    @location(7) clip_now: vec4<f32>,
+    @location(8) clip_before: vec4<f32>,
+};
+
+struct FsOut {
+    @location(0) color: vec4<f32>,
+    // How far the surface moved on screen since the frame before, in
+    // screen widths and heights (x to the right, y down); see resolve.rs.
+    @location(1) motion: vec2<f32>,
 };
 
 @vertex
@@ -57,6 +67,9 @@ fn vs_main(v: VsIn, inst: Instance) -> VsOut {
     let model = mat4x4<f32>(inst.c0, inst.c1, inst.c2, inst.c3);
     let world = model * vec4<f32>(v.position, 1.0);
     o.clip = frame.view_proj * world;
+    o.clip_now = o.clip;
+    // Static geometry: the same place in the world the frame before.
+    o.clip_before = frame.prev_view_proj * world;
     o.world = world.xyz;
     // Scales are uniform, so the model matrix rotates normals correctly.
     o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
@@ -69,7 +82,7 @@ fn vs_main(v: VsIn, inst: Instance) -> VsOut {
 }
 
 @fragment
-fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
+fn fs_main(i: VsOut) -> FsOut {
     let material = material_of(i.material);
     // Both textures are sampled before any branching, as sampling needs.
     let tex = sample_diffuse(i.material, i.uv);
@@ -119,5 +132,11 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         let fog_target = select(frame.fog_color.rgb, vec3<f32>(0.0), material.params.w > 0.5);
         lit = mix(lit, fog_target, f);
     }
-    return vec4<f32>(lit, base.a);
+    // Jitter is not movement: take it out of both positions.
+    let now = i.clip_now.xy / i.clip_now.w - frame.jitter.xy;
+    let before = i.clip_before.xy / i.clip_before.w - frame.jitter.zw;
+    var o: FsOut;
+    o.color = vec4<f32>(lit, base.a);
+    o.motion = (now - before) * vec2<f32>(0.5, -0.5);
+    return o;
 }

@@ -83,10 +83,14 @@ to reach them.
       (`fnv_render::resolve`) writes it to the picture; `Target` carries its size. Goodsprings picture:
       colours within 3/255 of before (rounding between blended layers), alpha now always opaque; frame
       time unchanged on lavapipe (442 ms vs 439 ms at 1280x720).
-- [ ] Render groundwork for DLSS and effects, next: the game's image-space settings (`IMGS`/`IMAD`: HDR
-      adaptation, bloom, tint) in the resolve pass; previous-frame view-projection and jitter in the
-      frame uniforms; motion-vector and normal targets written by the scene pass; depth kept for later
-      passes.
+- [x] Motion vectors: the frame uniforms carry the previous view-projection and a jitter slot; solid
+      surfaces write screen-space motion to an `Rg16Float` target beside the colour
+      (`Renderer::read_motion`, `reset_history` for scene changes). Tested against projected camera
+      movement on both drawing paths.
+- [ ] Render groundwork for DLSS and effects, next: motion for the sky and for pixels nothing solid
+      covers (from depth and the camera); a normal/albedo target; actually jittering the projection;
+      the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
+      things move (animation, physics); a debug view of the extra targets in the viewer.
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
       on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding. (Terrain
       batches are no longer a CPU cost on this path: a batch is a 20-byte command. A splat shader would
@@ -717,3 +721,5 @@ to reach them.
   0x80, fog power 0x100; 0x40 taken as the directional fade by its place in the list, not yet seen read).
 - 2026-12-03: Scene drawn in HDR and resolved. Reference picture for later comparisons is now made with
   the resolve pass (old pictures differ by up to 3/255 and in alpha).
+- 2026-12-03: Motion vectors. Convention: a pixel at `uv` was at `uv - motion` the frame before (x right,
+  y down, in screen sizes), jitter excluded.

@@ -971,3 +971,62 @@ fn the_picture_is_opaque_and_bright_layers_keep_their_light() {
     // Whatever was blended, the finished picture has no transparency.
     assert!(img.chunks_exact(4).all(|p| p[3] == 255));
 }
+
+#[test]
+fn motion_vectors_follow_the_camera() {
+    let Some(r) = renderer() else { return };
+    let mut solid = wall(1.0, 0);
+    solid.material.alpha = None;
+    let model = r.load_model(&[solid], &mut |_| None);
+    let light = Lighting::default();
+    let at = |y: f32| FlyCamera {
+        position: glam::Vec3::new(0.0, y, 0.0),
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+    let centre = |r: &Renderer| r.read_motion()[8 * 16 + 8];
+    let draw = |cam: &FlyCamera| r.render_to_rgba(&model, cam, 16, 16, &light);
+
+    // The first frame has no frame before it: nothing has moved.
+    r.reset_history();
+    draw(&at(0.0));
+    assert_eq!(r.read_motion().len(), 16 * 16);
+    assert_eq!(centre(&r), [0.0, 0.0]);
+
+    // The camera steps sideways: every point of the wall (which is
+    // parallel to the picture) moves the same way on screen, by the
+    // difference of where its middle is projected now and before.
+    let (before, now) = (at(0.0), at(10.0));
+    draw(&now);
+    let project = |cam: &FlyCamera| {
+        let clip = cam.view_projection(1.0) * glam::Vec4::new(100.0, 0.0, 0.0, 1.0);
+        glam::Vec2::new(clip.x, clip.y) / clip.w
+    };
+    let expected = (project(&now) - project(&before)) * glam::Vec2::new(0.5, -0.5);
+    assert!(
+        expected.x.abs() > 0.01 && expected.y.abs() < 1e-6,
+        "{expected}"
+    );
+    for motion in [centre(&r), r.read_motion()[3 * 16 + 12]] {
+        assert!(
+            (motion[0] - expected.x).abs() < 1e-3,
+            "{motion:?} vs {expected}"
+        );
+        assert!(motion[1].abs() < 1e-3, "{motion:?}");
+    }
+
+    // Standing still again, and after a change of scene: no motion.
+    draw(&now);
+    assert_eq!(centre(&r), [0.0, 0.0]);
+    r.reset_history();
+    draw(&at(500.0));
+    assert_eq!(centre(&r), [0.0, 0.0]);
+
+    // A see-through wall writes no motion of its own.
+    let glass = r.load_model(&[wall(0.5, 0x12ED & !(1 << 9))], &mut |_| None);
+    r.reset_history();
+    r.render_to_rgba(&glass, &at(0.0), 16, 16, &light);
+    r.render_to_rgba(&glass, &at(10.0), 16, 16, &light);
+    assert_eq!(centre(&r), [0.0, 0.0]);
+}

@@ -17,8 +17,33 @@
 //! into range with its image-space settings (`IMGS`), which are the next
 //! thing this pass gets.
 
+//!
+//! Beside the colour, the scene pass writes *motion vectors*
+//! ([`MOTION_FORMAT`]): for every pixel of a solid surface, how far that
+//! surface moved on screen since the frame before, in screen widths (x,
+//! to the right) and heights (y, down). So a pixel at `uv` was at
+//! `uv - motion` one frame ago. Temporal passes (DLSS, anti-aliasing,
+//! motion blur) are built on this. Camera jitter is left out of it. So
+//! far everything drawn is static, so the motion is the camera's; the
+//! sky and see-through surfaces write none (zero).
+
 /// The format the scene is drawn in.
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// The format of the motion vectors.
+pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+
+/// A 16-bit float as an `f32`.
+pub(crate) fn half_to_f32(half: u16) -> f32 {
+    let sign = if half & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let (exponent, fraction) = ((half >> 10) & 0x1F, (half & 0x3FF) as f32);
+    sign * match exponent {
+        0 => fraction * 2f32.powi(-24),
+        0x1F if fraction == 0.0 => f32::INFINITY,
+        0x1F => f32::NAN,
+        e => (1.0 + fraction / 1024.0) * 2f32.powi(e as i32 - 15),
+    }
+}
 
 /// What the resolve pass needs; made once per device.
 pub(crate) struct Resolve {
@@ -30,6 +55,9 @@ pub(crate) struct Resolve {
 pub(crate) struct SceneTarget {
     pub size: (u32, u32),
     pub view: wgpu::TextureView,
+    /// Motion vectors, written beside the colour.
+    pub motion: wgpu::Texture,
+    pub motion_view: wgpu::TextureView,
     group: wgpu::BindGroup,
 }
 
@@ -111,7 +139,30 @@ impl Resolve {
                 resource: wgpu::BindingResource::TextureView(&view),
             }],
         });
-        SceneTarget { size, view, group }
+        let motion = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("motion vectors"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: MOTION_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let motion_view = motion.create_view(&Default::default());
+        SceneTarget {
+            size,
+            view,
+            motion,
+            motion_view,
+            group,
+        }
     }
 
     /// Record the pass that writes `scene` to `output`.
@@ -141,5 +192,26 @@ impl Resolve {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &scene.group, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::half_to_f32;
+
+    #[test]
+    fn half_floats_decode() {
+        for (half, value) in [
+            (0x0000, 0.0),
+            (0x3C00, 1.0),
+            (0xC000, -2.0),
+            (0x3800, 0.5),
+            (0x0001, 2f32.powi(-24)),
+            (0x7BFF, 65504.0),
+        ] {
+            assert_eq!(half_to_f32(half), value, "{half:#06x}");
+        }
+        assert_eq!(half_to_f32(0x7C00), f32::INFINITY);
+        assert!(half_to_f32(0x7E00).is_nan());
     }
 }

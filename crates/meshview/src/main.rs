@@ -1069,6 +1069,8 @@ impl App {
                         "still loading"
                     }
                 );
+                // A new place: nothing on screen was anywhere the frame before.
+                l.renderer.reset_history();
                 self.crossed = Some(Instant::now());
                 self.door = None;
             }

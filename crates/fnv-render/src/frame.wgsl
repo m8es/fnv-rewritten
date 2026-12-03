@@ -4,6 +4,9 @@ struct Frame {
     view_proj: mat4x4<f32>,
     // Clip space back to world space, for sky rays.
     inv_view_proj: mat4x4<f32>,
+    // The view-projection of the frame before, for motion vectors (this
+    // frame's when there is no frame before).
+    prev_view_proj: mat4x4<f32>,
     // xyz: direction the light travels, w unused
     light_dir: vec4<f32>,
     light_color: vec4<f32>,
@@ -20,6 +23,9 @@ struct Frame {
     sun_color: vec4<f32>,
     // xyz: unit vector towards the sun
     to_sun: vec4<f32>,
+    // Sub-pixel offset of the projection in clip units: xy this frame,
+    // zw the frame before (zero while nothing jitters the camera).
+    jitter: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
