@@ -537,3 +537,7 @@ to reach them.
 - 2026-12-03: The owner added a goal: Fallout 4's workshop mode at some locations. Sketched in
   docs/workshop.md as an optional, original engine feature: locations and build catalogues are plugin
   data, scripts drive it through extender commands and events, vanilla is untouched when it is unused.
+- 2026-12-03: Installed on the owner's PC: build b874580 (GPU-driven path). Their MO2 instance has 59 mods:
+  a stability and fixes setup built on xNVSE-era plugins (JIP LN, JohnnyGuitar, ShowOff, kNVSE, lStewieAl's
+  Tweaks, hNVSE, Unofficial Patch NVSE Plus and a set of NVSE fix plugins). Tale of Two Wastelands, The
+  Frontier and New California are not installed there.
