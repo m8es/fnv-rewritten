@@ -25,6 +25,9 @@ const ADD_ITEM: u16 = 0x1012;
 const REMOVE_ITEM: u16 = 0x1013;
 const GET_ITEM_COUNT: u16 = 0x1014;
 const GET_SCRIPT_VARIABLE: u16 = 0x1015;
+const ADD_TO_FACTION: u16 = 0x1016;
+const REMOVE_FROM_FACTION: u16 = 0x1017;
+const GET_FACTION_RANK: u16 = 0x1018;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -41,6 +44,10 @@ const CAPS: u32 = 0x8B0;
 const KEY: u32 = 0x8B1;
 const ITEM_LIST: u32 = 0x8C0;
 const CHEST_REF: u32 = 0x8D0;
+const GUARD_BASE: u32 = 0x8E0;
+const GUARD_REF: u32 = 0x8E8;
+const TOWN_FACTION: u32 = 0x8F0;
+const GANG_FACTION: u32 = 0x8F1;
 
 fn tables() -> ExeTables {
     let cmd = |opcode: u16, name: &str, types: &[u32]| RawCommand {
@@ -83,6 +90,9 @@ fn tables() -> ExeTables {
         (REMOVE_ITEM, "RemoveItem", &[0, 1]),
         (GET_ITEM_COUNT, "GetItemCount", &[0]),
         (GET_SCRIPT_VARIABLE, "GetScriptVariable", &[0, 1]),
+        (ADD_TO_FACTION, "AddToFaction", &[0, 1]),
+        (REMOVE_FROM_FACTION, "RemoveFromFaction", &[0]),
+        (GET_FACTION_RANK, "GetFactionRank", &[0]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -224,6 +234,8 @@ fn condition_on(on: u32, value: f32, opcode: u16, param: u32) -> Vec<u8> {
 ///   disabled, its "opposite" child, and a plain crate reference.
 /// * a chest reference whose base container holds 5 caps, a key item, and
 ///   a form list of caps and key (stage 80 of quest B changes the chest);
+/// * a guard: a placed NPC of rank 2 in the town faction (stage 100 of
+///   quest B moves it to the gang faction);
 /// * a reputation with a maximum of 4, and the game setting
 ///   `fReputationBumpMinor` = 2.5.
 fn load_order() -> LoadOrder {
@@ -334,6 +346,17 @@ fn load_order() -> LoadOrder {
     b.extend(sub(b"INDX", &90i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[0]));
     b.extend(script_subs(&result90, &[CHEST_REF, CRATE_REF, KEY]));
+    // Stage 100: guard.RemoveFromFaction town, guard.AddToFaction gang 3,
+    // chest.AddToFaction gang 1 (not an actor: nothing happens).
+    let mut result100 = call_on_with(1, REMOVE_FROM_FACTION, 2, &[]);
+    result100.extend(call_on_with(1, ADD_TO_FACTION, 3, &[3]));
+    result100.extend(call_on_with(4, ADD_TO_FACTION, 3, &[1]));
+    b.extend(sub(b"INDX", &100i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(
+        &result100,
+        &[GUARD_REF, TOWN_FACTION, GANG_FACTION, CHEST_REF],
+    ));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -387,6 +410,17 @@ fn load_order() -> LoadOrder {
         CHEST_REF,
         &sub(b"NAME", &CHEST_BASE.to_le_bytes()),
     ));
+    // A guard: an NPC of rank 2 in the town faction, placed once.
+    let mut snam = TOWN_FACTION.to_le_bytes().to_vec();
+    snam.extend_from_slice(&[2, 0, 0, 0]);
+    file.extend(record(b"NPC_", GUARD_BASE, &sub(b"SNAM", &snam)));
+    file.extend(record(
+        b"ACHR",
+        GUARD_REF,
+        &sub(b"NAME", &GUARD_BASE.to_le_bytes()),
+    ));
+    file.extend(record(b"FACT", TOWN_FACTION, &[]));
+    file.extend(record(b"FACT", GANG_FACTION, &[]));
     // The plugin sets the size-2 bump; the size-1 bump is the executable's.
     let mut gmst = sub(b"EDID", b"fReputationBumpMinor\0");
     gmst.extend(sub(b"DATA", &2.5f32.to_le_bytes()));
@@ -405,7 +439,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 20, "every named command the table has");
+    assert_eq!(g.command_count(), 23, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -829,4 +863,58 @@ fn reference_script_variables() {
     assert_eq!(conditions.len(), 3);
     assert!(g.conditions_hold(0, None, &conditions));
     assert!(g.missing_conditions.is_empty());
+}
+
+#[test]
+fn factions() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let (guard, town, gang) = (
+        GlobalFormId(GUARD_REF),
+        GlobalFormId(TOWN_FACTION),
+        GlobalFormId(GANG_FACTION),
+    );
+    let rank = |g: &mut Game<'_>, f| g.actor(guard).unwrap().faction_rank(f);
+    assert_eq!((rank(&mut g, town), rank(&mut g, gang)), (Some(2), None));
+    assert!(g.actor(GlobalFormId(CHEST_REF)).is_none(), "not an actor");
+
+    assert!(g.set_stage(B, 100));
+    assert_eq!((rank(&mut g, town), rank(&mut g, gang)), (None, Some(3)));
+    assert!(g.missing.is_empty() && g.halts.is_empty());
+    // Adding again changes the rank.
+    assert!(g.add_to_faction(guard, gang, 0));
+    assert_eq!(g.actor(guard).unwrap().factions, [(gang, 0)]);
+
+    // As conditions on the guard: rank 0 in the gang, -1 in the town; and
+    // -1 for a reference that is not an actor.
+    let hedr = {
+        let mut h = 1.34f32.to_le_bytes().to_vec();
+        h.extend_from_slice(&[0; 8]);
+        h
+    };
+    let mut ctda = condition(false, 0.0, GET_FACTION_RANK, [GANG_FACTION, 0], false);
+    ctda.extend(condition(
+        false,
+        -1.0,
+        GET_FACTION_RANK,
+        [TOWN_FACTION, 0],
+        false,
+    ));
+    let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+    file.extend(record(b"QUST", 0x900, &ctda));
+    let mut other = LoadOrder::new();
+    other
+        .add("C.esm", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    let p = other.plugin(0).unwrap();
+    let mut conditions = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            conditions = Quest::parse(r, p)?.conditions;
+            Ok(())
+        })
+        .unwrap();
+    assert!(g.conditions_hold(0, Some(guard), &conditions));
+    assert!(!g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &conditions));
+    assert!(g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &conditions[1..]));
 }

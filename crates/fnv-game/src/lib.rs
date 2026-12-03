@@ -34,6 +34,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod actors;
 pub mod commands;
 pub mod inventory;
 pub mod references;
@@ -226,6 +227,8 @@ pub struct Game<'a> {
     /// Script variables of the references scripts have asked about
     /// (`None` for a reference without a script).
     ref_locals: HashMap<GlobalFormId, Option<Locals>>,
+    /// Actors scripts have asked about or changed.
+    actors: HashMap<GlobalFormId, actors::ActorState>,
     /// Inventories of the holders scripts have asked about or changed.
     inventories: HashMap<GlobalFormId, HashMap<GlobalFormId, i32>>,
     frames: Vec<Frame>,
@@ -255,6 +258,7 @@ impl<'a> Game<'a> {
             quests: HashMap::new(),
             refs: HashMap::new(),
             ref_locals: HashMap::new(),
+            actors: HashMap::new(),
             inventories: HashMap::new(),
             frames: Vec::new(),
             missing: BTreeMap::new(),

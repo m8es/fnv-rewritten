@@ -52,8 +52,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Conditions run on their subject or on the reference they name; GetDisabled, GetDestroyed, GetLocked,
       GetLockLevel and GetItemCount as condition functions.
 - [x] `fnvtool commands`: command use across all scripts, marking what fnv-game lacks (priority list).
-- [ ] Next by use across all scripts: actor state (GetDead/KillActor/ResurrectActor, actor values, factions:
-      AddToFaction/RemoveFromFaction), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
+- [x] Factions per actor (`fnv_game::actors`): AddToFaction, RemoveFromFaction, GetInFaction, GetFactionRank.
+- [ ] Next by use across all scripts: actor life state (GetDead/KillActor/ResurrectActor: essential actors,
+      "starts dead"), actor values, SetFactionRank/ModFactionRank (rules to verify), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
       GetLinkedRef, MarkForDelete, GetSelf/GetActionRef/IsActionRef (needs activation events), messages
       (ShowMessage as an event for the UI layer), GetRandomPercent.
 - [x] Variables of reference scripts (`Ref.variable`, from the base object's script) and GetScriptVariable.
@@ -394,3 +395,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   MoveToMarker 1,464, Activate 1,308, RewardXP 1,300, AddScriptPackage 1,192, SayTo 994, StartCombat 938,
   PlayGroup 864, GetSecondsPassed 821, ResetAI 711, SetActorValue 710, RemoveFromFaction 684,
   AddFormToFormList 651, Say 623, IsActionRef 614, MarkForDelete 601, KillActor 597, AddToFaction 543.
+- 2026-12-03: Factions. Membership changes belong to the reference (the base record's SNAM list is the
+  start). GetFactionRank is -1 for a non-member or non-actor. The original keeps a one-entry cache of the
+  last GetInFaction (reference, faction) answer; not reproduced. Coverage of all script calls: 41.8%.

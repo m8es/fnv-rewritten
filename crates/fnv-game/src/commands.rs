@@ -35,8 +35,10 @@
 //! | `AddReputationExact rep type amount` / `RemoveReputationExact …` | the same by an amount |
 //! | `ref.AddItem item count` / `ref.RemoveItem item count` | changes an inventory |
 //! | `ref.GetItemCount item` | how many the reference holds |
+//! | `ref.AddToFaction faction rank` / `ref.RemoveFromFaction faction` | changes membership |
+//! | `ref.GetInFaction faction` / `ref.GetFactionRank faction` | 1 for a member / the rank or -1 |
 //!
-//! The inventory commands follow [`crate::inventory`], the reputation
+//! The faction commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
 //! commands [`crate::reputation`] and the reference commands
 //! [`crate::references`]. As condition functions, the `Get…` ones among the
 //! reference and inventory commands answer for the reference the
@@ -57,12 +59,16 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 36] {
+fn table<'a>() -> [Command<'a>; 40] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
         ("AddReputationExact", add_reputation_exact, None),
         ("RemoveReputationExact", remove_reputation_exact, None),
+        ("AddToFaction", add_to_faction, None),
+        ("RemoveFromFaction", remove_from_faction, None),
+        ("GetInFaction", get_in_faction, Some(c_get_in_faction)),
+        ("GetFactionRank", get_faction_rank, Some(c_get_faction_rank)),
         ("AddItem", add_item, None),
         ("RemoveItem", remove_item, None),
         ("GetItemCount", get_item_count, Some(c_get_item_count)),
@@ -529,4 +535,48 @@ fn set_quest_delay(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let seconds = g.arg_number(call.script, call.args.get(1))? as f32;
     g.set_quest_delay(quest, seconds);
     Some(0.0)
+}
+
+fn add_to_faction(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let faction = g.arg_form(call.script, call.args.first())?;
+    let rank = g.arg_number(call.script, call.args.get(1))? as i32;
+    if let Some(actor) = g.target(call.on) {
+        g.add_to_faction(actor, faction, rank as i8);
+    }
+    Some(0.0)
+}
+
+fn remove_from_faction(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let faction = g.arg_form(call.script, call.args.first())?;
+    if let Some(actor) = g.target(call.on) {
+        g.remove_from_faction(actor, faction);
+    }
+    Some(0.0)
+}
+
+/// The actor's rank in the faction, if it is a member.
+fn rank_in(g: &mut Game<'_>, actor: Option<GlobalFormId>, faction: GlobalFormId) -> Option<i8> {
+    g.actor(actor?)?.faction_rank(faction)
+}
+
+fn get_in_faction(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let faction = g.arg_form(call.script, call.args.first())?;
+    let actor = g.target(call.on);
+    Some(flag(rank_in(g, actor, faction).is_some()))
+}
+
+fn c_get_in_faction(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let faction = param_form(g, on.plugin, p[0]);
+    flag(rank_in(g, on.reference, faction).is_some())
+}
+
+fn get_faction_rank(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let faction = g.arg_form(call.script, call.args.first())?;
+    let actor = g.target(call.on);
+    Some(rank_in(g, actor, faction).map_or(-1.0, f64::from))
+}
+
+fn c_get_faction_rank(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let faction = param_form(g, on.plugin, p[0]);
+    rank_in(g, on.reference, faction).map_or(-1.0, f64::from)
 }

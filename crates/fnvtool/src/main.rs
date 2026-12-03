@@ -25,6 +25,7 @@ use fnv_script::program::Program;
 use fnv_script::ExeTables;
 use fnv_vfs::{Source, Vfs};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -305,13 +306,16 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
     );
     let mut rows: Vec<_> = uses.into_iter().collect();
     rows.sort_by_key(|(opcode, (calls, _))| (std::cmp::Reverse(*calls), *opcode));
-    println!("  calls scripts  command");
+    // Written through a handle so a closed pipe (`| head`) ends the
+    // listing instead of panicking.
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "  calls scripts  command");
     for (opcode, (calls, in_scripts)) in rows {
         let mark = if has(opcode) { "+" } else { " " };
-        println!(
-            "{calls:7} {in_scripts:7} {mark} {} ({opcode:04X})",
-            name(opcode)
-        );
+        let name = name(opcode);
+        if writeln!(out, "{calls:7} {in_scripts:7} {mark} {name} ({opcode:04X})").is_err() {
+            break;
+        }
     }
     Ok(())
 }
