@@ -18,18 +18,18 @@ use fnv_records::{Land, LandLayer, LAND_GRID};
 
 pub const CELL_SIZE: f32 = 4096.0;
 const STEP: f32 = CELL_SIZE / (LAND_GRID as f32 - 1.0);
-/// Texture repeats across one quadrant. Visual tuning value; checked on the
-/// owner's PC at Milestone 3.
-pub const UV_REPEATS_PER_QUADRANT: f32 = 4.0;
-
 /// Four batches (one per quadrant) for the cell at grid (`cell_x`, `cell_y`).
 /// `texture` maps a quadrant's base `LTEX` (or `None` for the default) to a
 /// diffuse texture path. Cells without height data sit at `default_height`.
+/// Texture coordinates advance `uv_per_vertex` per grid vertex within a
+/// quadrant, starting at 0 on its south-west corner (see
+/// `fnv_install::Ini::land_uv_per_vertex`; 0.5 with the shipped settings).
 pub fn land_batches(
     land: &Land,
     cell_x: i32,
     cell_y: i32,
     default_height: f32,
+    uv_per_vertex: f32,
     texture: &mut dyn FnMut(Option<GlobalFormId>) -> Option<String>,
 ) -> Vec<Batch> {
     let n = LAND_GRID;
@@ -60,7 +60,7 @@ pub fn land_batches(
     let quad_vertex = |q: usize| {
         let (qx, qy) = ((q % 2) * 16, (q / 2) * 16);
         let mut b = Batch::default();
-        let s = UV_REPEATS_PER_QUADRANT / 16.0;
+        let s = uv_per_vertex;
         for y in qy..=qy + 16 {
             for x in qx..=qx + 16 {
                 b.positions.push([
@@ -187,7 +187,7 @@ mod tests {
         let mut land = flat(100.0);
         land.base[3] = Some(GlobalFormId(7));
         let mut asked = Vec::new();
-        let b = land_batches(&land, 2, -1, 0.0, &mut |t| {
+        let b = land_batches(&land, 2, -1, 0.0, 0.5, &mut |t| {
             asked.push(t);
             t.map(|_| "landscape\\dirt.dds".to_string())
         });
@@ -226,7 +226,9 @@ mod tests {
             // No opacity anywhere: nothing to draw.
             layer(3, 2, 0, vec![(5, 0.0)]),
         ];
-        let b = land_batches(&land, 0, 0, 0.0, &mut |t| t.map(|t| format!("t{}", t.0)));
+        let b = land_batches(&land, 0, 0, 0.0, 0.5, &mut |t| {
+            t.map(|t| format!("t{}", t.0))
+        });
         assert_eq!(b.len(), 6);
         assert!(b[..4].iter().all(|q| q.material.alpha.is_none()));
         let (l0, l1) = (&b[4], &b[5]);
@@ -243,6 +245,9 @@ mod tests {
         );
         // Same vertices as the quadrant underneath.
         assert_eq!(l0.positions, b[1].positions);
+        // Coordinates restart at each quadrant's corner: 16 squares x 0.5.
+        assert_eq!(b[1].uvs[0], [0.0, 0.0]);
+        assert_eq!(b[1].uvs[QUAD * QUAD - 1], [8.0, 8.0]);
         // Vertex 18 (x 1, y 1) touches four grid squares; vertex 0 one.
         assert_eq!(l0.indices.len(), 4 * 6);
         assert_eq!(l1.indices.len(), 6);
@@ -259,14 +264,14 @@ mod tests {
             .map(|i| (i % LAND_GRID) as f32 * STEP)
             .collect();
         land.heights = Some(h.into_boxed_slice());
-        let b = land_batches(&land, 0, 0, 0.0, &mut |_| None);
+        let b = land_batches(&land, 0, 0, 0.0, 0.5, &mut |_| None);
         let n = b[0].normals[17 * 8 + 8];
         assert!(
             (n[0] + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4 && n[1].abs() < 1e-4,
             "{n:?}"
         );
         // No height data: flat at the default height.
-        let none = land_batches(&Land::default(), 0, 0, -2048.0, &mut |_| None);
+        let none = land_batches(&Land::default(), 0, 0, -2048.0, 0.5, &mut |_| None);
         assert!(none[2].positions.iter().all(|p| p[2] == -2048.0));
     }
 }

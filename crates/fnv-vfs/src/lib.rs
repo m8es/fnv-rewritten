@@ -79,32 +79,6 @@ impl fmt::Debug for Vfs {
     }
 }
 
-/// Parse `SArchiveList` from INI text (the last occurrence wins, as with
-/// layered INI files). Names are trimmed; empty entries are dropped.
-pub fn archive_list_from_ini(ini: &str) -> Option<Vec<String>> {
-    let mut section = String::new();
-    let mut found = None;
-    for line in ini.lines() {
-        let line = line.trim();
-        if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = s.trim().to_ascii_lowercase();
-        } else if section == "archive" {
-            if let Some((k, v)) = line.split_once('=') {
-                if k.trim().eq_ignore_ascii_case("SArchiveList") {
-                    found = Some(
-                        v.split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(String::from)
-                            .collect(),
-                    );
-                }
-            }
-        }
-    }
-    found
-}
-
 /// Archives in `data_dir` that belong to `plugin` (e.g. `DeadMoney.esm` ->
 /// `DeadMoney - Main.bsa`, `DeadMoney - Sounds.bsa`), sorted by name.
 pub fn plugin_archives(data_dir: &Path, plugin: &str) -> Result<Vec<String>> {
@@ -387,15 +361,5 @@ mod tests {
                 "DeadMoney.bsa"
             ]
         );
-    }
-
-    #[test]
-    fn reads_archive_list_from_ini() {
-        let ini = "[General]\nSArchiveList=wrong.bsa\n[Archive]\nbInvalidateOlderFiles=1\nSArchiveList=A.bsa, B - X.bsa,  C.bsa,\n";
-        assert_eq!(
-            archive_list_from_ini(ini).unwrap(),
-            vec!["A.bsa", "B - X.bsa", "C.bsa"]
-        );
-        assert!(archive_list_from_ini("[Archive]\n").is_none());
     }
 }

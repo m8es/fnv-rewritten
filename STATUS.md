@@ -67,7 +67,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Terrain: LAND to four quadrant batches (heights, normals or slope fallback, vertex colours, base
       texture via LTEX→TXST).
 - [x] Terrain texture layers (ATXT/VTXT opacity blending).
-- [ ] Terrain UV tiling check on the owner's PC (needs Fallout - Textures.bsa; too big to stage).
+- [x] Terrain UV tiling: from `[Landscape] fLandTextureTilingMult` like the game (0.5 per vertex by default).
 - [x] `meshview --cell EDID` and `--exterior X Y [--radius R] [--world EDID]`: assembled cells with
       terrain (Goodsprings is `--exterior -18 0`).
 - [x] GPU instancing: each unique mesh uploaded once with a per-instance matrix buffer; textures
@@ -238,3 +238,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   uv offset + no-fog vector, visible to the vertex stage.
 - 2026-12-03: Tests no longer leave folders in the temp dir: fnv-testkit::ScratchDir (unique, removed on drop
   even after a panic) used by the fnv-bsa, fnv-vfs and fnv-install tests.
+- 2026-12-03: Terrain tiling from the game's rule: UV per vertex = fLandTextureTilingMult / 4 (shipped INI: 2,
+  so 8 repeats per quadrant; 0 falls back to 16 with a warning in the game), restarting at each quadrant's
+  south-west corner. INI reading moved into fnv-install::Ini (first occurrence of a key wins, like the
+  profile-string lookup); Install keeps the parsed settings.

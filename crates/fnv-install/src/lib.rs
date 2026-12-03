@@ -5,16 +5,20 @@
 //!   (lines may start with `*`; `#` starts a comment), otherwise the official
 //!   masters that exist. `FalloutNV.esm` is always first, and masters (`.esm`)
 //!   load before plugins (`.esp`), as in the game.
-//! * **Archive list**: `[Archive] SArchiveList` from an explicit INI, then
-//!   `Documents\My Games\FalloutNV\Fallout.ini`, then `Fallout_default.ini`
-//!   next to the Data folder.
+//! * **Settings**: the first INI found of an explicit one,
+//!   `Documents\My Games\FalloutNV\Fallout.ini`, and `Fallout_default.ini`
+//!   next to the Data folder. Its `[Archive] SArchiveList` gives the base
+//!   archives.
 //! * **Executable**: given explicitly, `FNV_EXE`, or `FalloutNV.exe` next
 //!   to the Data folder.
 
 #![forbid(unsafe_code)]
 
 use fnv_esm::{LoadOrder, Plugin};
-use fnv_vfs::{archive_list_from_ini, Vfs};
+use fnv_vfs::Vfs;
+
+pub mod ini;
+pub use ini::Ini;
 use std::path::{Path, PathBuf};
 
 /// Official masters in the order the launcher activates them.
@@ -48,6 +52,8 @@ pub struct Install {
     pub plugins: Vec<String>,
     /// Archives from the INI, in priority order (lowest first).
     pub ini_archives: Vec<String>,
+    /// The game settings in use (empty when no INI was found).
+    pub ini: Ini,
 }
 
 fn user_file(var: &str, rest: &[&str]) -> Option<PathBuf> {
@@ -125,17 +131,18 @@ impl Install {
             ),
             data.parent().map(|p| p.join("Fallout_default.ini")),
         ];
-        let ini_archives = ini_candidates
+        let ini = ini_candidates
             .into_iter()
             .flatten()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .find_map(|t| archive_list_from_ini(&t))
+            .find_map(|p| std::fs::read_to_string(p).ok())
+            .map(|t| Ini::parse(&t))
             .unwrap_or_default();
         Ok(Self {
             data,
             exe,
             plugins,
-            ini_archives,
+            ini_archives: ini.archive_list().unwrap_or_default(),
+            ini,
         })
     }
 

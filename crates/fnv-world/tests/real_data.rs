@@ -76,7 +76,7 @@ fn indexes_the_game_and_assembles_cells() {
             let Some(loc) = idx.land(cell) else { continue };
             let (o, r) = lo.record_at(loc).unwrap();
             let land = fnv_records::Land::parse(&r, o).unwrap();
-            let b = fnv_world::terrain::land_batches(&land, cx + dx, cy + dy, 0.0, &mut |t| {
+            let b = fnv_world::terrain::land_batches(&land, cx + dx, cy + dy, 0.0, 0.5, &mut |t| {
                 t.and_then(|t| scene::land_texture_path(&lo, t))
             });
             for q in &b {
