@@ -1165,3 +1165,74 @@ fn jitter_shifts_the_picture_but_is_not_motion() {
     draw();
     assert!(plain == draw());
 }
+
+#[test]
+fn point_lights_light_what_is_within_their_reach() {
+    let Some(r) = renderer() else { return };
+    let mut wall = lit_wall();
+    wall.material.textures[1] = None;
+    let batches = [wall];
+    let at = [glam::Mat4::IDENTITY];
+    let lit_by = |lights: Vec<crate::PointLight>| {
+        let prepared = crate::prepare(
+            &[MeshInstances {
+                batches: &batches,
+                transforms: &at,
+            }],
+            &mut |_| None,
+        );
+        r.upload(prepared.with_lights(lights))
+    };
+    // No sun and no ambient light: only the lamps count.
+    let dark = Lighting {
+        color: glam::Vec3::ZERO,
+        ambient: glam::Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+    let lamp = |x: f32, radius: f32| crate::PointLight {
+        position: glam::Vec3::new(x, 0.0, 0.0),
+        radius,
+        color: glam::Vec3::new(1.0, 0.5, 0.0),
+    };
+    let picture = |model: &Model| r.render_to_rgba(model, &cam, 16, 16, &dark);
+    let pixel = |img: &[u8], x: usize, y: usize| [img[(y * 16 + x) * 4], img[(y * 16 + x) * 4 + 1]];
+
+    // Without a lamp the wall is black.
+    assert_eq!(pixel(&picture(&lit_by(Vec::new())), 8, 8), [0, 0]);
+
+    // A lamp 50 units in front of the wall, reaching 200: straight ahead
+    // of it the wall gets 1 - (50/200)^2 = 0.9375 of its light (sRGB ~248
+    // for red, ~182 for the half-strength green), less towards the edges.
+    let img = picture(&lit_by(vec![lamp(50.0, 200.0)]));
+    let (middle, corner) = (pixel(&img, 8, 8), pixel(&img, 1, 1));
+    assert!(
+        middle[0].abs_diff(248) <= 3 && middle[1].abs_diff(182) <= 3,
+        "{middle:?}"
+    );
+    assert!(corner[0] < middle[0] && corner[1] < middle[1], "{corner:?}");
+
+    // Out of reach: nothing. Behind the wall: nothing either.
+    assert_eq!(
+        pixel(&picture(&lit_by(vec![lamp(50.0, 40.0)])), 8, 8),
+        [0, 0]
+    );
+    assert_eq!(
+        pixel(&picture(&lit_by(vec![lamp(150.0, 200.0)])), 8, 8),
+        [0, 0]
+    );
+
+    // More lamps than the shaders take: the nearest ones are used, so the
+    // one that lights the middle (nearest the camera) is still there.
+    let mut many: Vec<_> = (0..crate::MAX_POINT_LIGHTS + 20)
+        .map(|i| lamp(-5000.0 - i as f32, 10.0))
+        .collect();
+    many.push(lamp(50.0, 200.0));
+    let crowded = pixel(&picture(&lit_by(many)), 8, 8);
+    assert!(crowded[0].abs_diff(248) <= 3, "{crowded:?}");
+}

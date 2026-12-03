@@ -99,9 +99,15 @@ to reach them.
       Real data: 731 light records in the game and DLC, none of them a spot light.
 - [x] Lights, step 2: `fnv_world::scene::cell_lights` (the lights of a cell that are on, in linear
       colour). Real data: 24 in the Prospector Saloon, 10,014 over all interiors.
-- [ ] Lights, next: pass the lights near the camera to the shaders (a light list per frame
-      first, clustered later) and add them to lit surfaces; the original's attenuation curve and
-      flicker/pulse from the reference source (facts only); then shadows.
+- [x] Lights, step 3: point lights in the renderer (`PointLight`, the 64 nearest the camera per frame in
+      a uniform buffer, added to lit surfaces) and each cell's lights carried by its model, so streamed
+      cells and interiors behind doors bring their lamps. Tested on both paths. Cost on lavapipe at
+      1280x720: frame 422 ms -> 581 ms, because every pixel loops over every light: clustering is next.
+- [ ] Lights, next: the attenuation is provisional (full at the light, fading with the square of the
+      distance to zero at the radius; to be checked against the original's shaders), the falloff
+      exponent, flicker and pulse are unused; lights per cluster or tile instead of a loop over all;
+      the light at night only (exterior lamps follow the time of day in the original? to establish);
+      specular from point lights; then shadows.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
       things move (animation, physics); a debug view of the extra targets in the viewer.
@@ -754,3 +760,5 @@ to reach them.
   pulse, pulse slow. Windows CI gives 6e-8 where a still background's motion is 0: tests compare with a
   tolerance now.
 - 2026-12-03: Cell light lists.
+- 2026-12-03: Point lights. New reference picture (Goodsprings by day changes in 2,691 bytes: lamps near
+  the camera).

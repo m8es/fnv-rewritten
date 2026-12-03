@@ -20,7 +20,7 @@ pub use gpu::{Gpu, GpuError};
 pub use pool::TextureIndex;
 pub use renderer::{
     prepare, prepare_sharing, CloudLayer, Lighting, MeshInstances, Model, ModelStats, Offscreen,
-    PreparedModel, Renderer, Sky, Target,
+    PointLight, PreparedModel, Renderer, Sky, Target, MAX_POINT_LIGHTS,
 };
 pub use resolve::Extra;
 

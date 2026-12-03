@@ -20,6 +20,29 @@ use wgpu::util::DeviceExt;
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// A light placed in the world that shines in every direction.
+///
+/// Its light is full at the light and fades with the square of the
+/// distance to nothing at `radius`. That curve is *provisional*: it is
+/// how the original's shaders are commonly described, and has not been
+/// checked against them yet; the light record's falloff exponent and its
+/// flicker and pulse flags are not used yet either.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointLight {
+    pub position: Vec3,
+    /// How far it reaches, in world units.
+    pub radius: f32,
+    /// Linear colour, brightness included.
+    pub color: Vec3,
+}
+
+/// Most point lights the shaders take in one frame; the nearest to the
+/// camera are used.
+pub const MAX_POINT_LIGHTS: usize = 64;
+
+/// Bytes of the point-light buffer: the count, then the lights.
+const LIGHT_BYTES: usize = 16 + MAX_POINT_LIGHTS * 32;
+
 /// Per-frame lighting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lighting {
@@ -163,6 +186,8 @@ pub struct Model {
     sets: Vec<InstanceSet>,
     /// What the last frame drew after culling.
     drawn: Cell<ModelStats>,
+    /// The point lights that belong to the model (a cell's lamps).
+    lights: Vec<PointLight>,
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
 }
@@ -262,6 +287,10 @@ pub struct Renderer {
     indirect_scratch: RefCell<Vec<u8>>,
     /// Reused each frame: which instances of each mesh are in view.
     cull_indices: RefCell<Vec<u32>>,
+    /// The frame's point lights, for the shaders.
+    light_buffer: wgpu::Buffer,
+    /// Reused each frame: the scene's lights by nearness to the camera.
+    light_scratch: RefCell<Vec<(f32, PointLight)>>,
     /// The GPU-driven path, where the device supports it.
     driven: Option<DrivenPath>,
     /// Every texture file on the GPU, shared by the models using it.
@@ -315,11 +344,20 @@ pub struct PreparedModel {
     _pins: Pins,
     /// The textures the batches name, by lowercase path and colour space.
     files: HashMap<pool::Key, File>,
+    /// Point lights that come and go with the model.
+    lights: Vec<PointLight>,
     bounds_min: Vec3,
     bounds_max: Vec3,
 }
 
 impl PreparedModel {
+    /// The same model with `lights` shining while it is drawn (a cell's
+    /// placed lights).
+    pub fn with_lights(mut self, lights: Vec<PointLight>) -> Self {
+        self.lights = lights;
+        self
+    }
+
     /// Roughly how many bytes uploading this model sends to the GPU:
     /// its vertices, indices, instance matrices and texture files.
     pub fn byte_size(&self) -> u64 {
@@ -482,6 +520,7 @@ pub fn prepare_sharing(
         batches: prepared,
         _pins: pins,
         files,
+        lights: Vec::new(),
         bounds_min: lo,
         bounds_max: hi,
     }
@@ -513,16 +552,29 @@ impl Renderer {
         });
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                // The frame's point lights.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material"),
@@ -729,13 +781,25 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let light_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("point lights"),
+            size: LIGHT_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame"),
             layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: light_buffer.as_entire_binding(),
+                },
+            ],
         });
         let resolve = Resolve::new(device, color_format);
         let background_motion =
@@ -747,6 +811,8 @@ impl Renderer {
             cull_scratch: RefCell::new(Vec::new()),
             indirect_scratch: RefCell::new(Vec::new()),
             cull_indices: RefCell::new(Vec::new()),
+            light_buffer,
+            light_scratch: RefCell::new(Vec::new()),
             driven,
             clouds: RefCell::new(None),
             sky_dome: RefCell::new(None),
@@ -896,6 +962,7 @@ impl Renderer {
             _textures: cache.into_values().flatten().collect(),
             sets,
             drawn: Cell::new(ModelStats::default()),
+            lights: model.lights,
             bounds_min: model.bounds_min,
             bounds_max: model.bounds_max,
         }
@@ -1301,6 +1368,43 @@ impl Renderer {
         self.gpu.queue.write_buffer(&self.frame_buffer, 0, &bytes);
     }
 
+    /// Send the point lights of `models` that matter most to a camera at
+    /// `eye` to the shaders: the nearest, counting from the edge of each
+    /// light's reach, up to [`MAX_POINT_LIGHTS`].
+    fn write_lights(&self, models: &[&Model], eye: Vec3) {
+        let mut nearest = self.light_scratch.borrow_mut();
+        nearest.clear();
+        for light in models.iter().flat_map(|m| &m.lights) {
+            nearest.push((light.position.distance(eye) - light.radius, *light));
+        }
+        nearest.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        nearest.truncate(MAX_POINT_LIGHTS);
+        // Fixed-size staging: no allocation per frame.
+        let mut bytes = [0u8; LIGHT_BYTES];
+        bytes[..4].copy_from_slice(&(nearest.len() as u32).to_le_bytes());
+        for (slot, (_, light)) in bytes[16..]
+            .as_chunks_mut::<32>()
+            .0
+            .iter_mut()
+            .zip(nearest.iter())
+        {
+            let floats = [
+                light.position.x,
+                light.position.y,
+                light.position.z,
+                light.radius,
+                light.color.x,
+                light.color.y,
+                light.color.z,
+                0.0,
+            ];
+            for (dst, v) in slot.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+                *dst = v.to_le_bytes();
+            }
+        }
+        self.gpu.queue.write_buffer(&self.light_buffer, 0, &bytes);
+    }
+
     /// Work out which instances of `model` are in view and send them to
     /// the GPU. Per-draw path: each mesh's instances in view go to the
     /// front of its instance buffer (a mesh that is wholly in view keeps
@@ -1438,6 +1542,7 @@ impl Renderer {
             return;
         };
         self.write_frame(camera, size, light);
+        self.write_lights(models, camera.position());
         let view_projection = camera.view_projection(aspect);
         for model in models {
             self.cull(model, &view_projection);

@@ -1,7 +1,8 @@
 //! Loading cells from the game's data: the loaders for a real world.
 //!
 //! An exterior cell's model is its terrain (from the `LAND` record) plus
-//! every reference placed in it; an interior's is its references. Both
+//! every reference placed in it; an interior's is its references. The
+//! lights placed in the cell come with it. Both
 //! are grouped by mesh so each mesh is stored once and drawn at all its
 //! placements. Meshes are shared between cells through one cache;
 //! texture files are read here too, so that everything slow happens on
@@ -159,11 +160,21 @@ impl GameWorld {
                 transforms,
             });
         }
-        Ok(Some(fnv_render::prepare_sharing(
+        let lights = scene::cell_lights(&self.lo, &self.index, cell)
+            .map_err(|e| format!("cell {cell} lights: {e}"))?
+            .into_iter()
+            .map(|light| fnv_render::PointLight {
+                position: light.position.into(),
+                radius: light.radius,
+                color: light.color.into(),
+            })
+            .collect();
+        let model = fnv_render::prepare_sharing(
             &meshes,
             &mut |path| read_texture(&self.vfs, path),
             self.pooled.get().cloned(),
-        )))
+        );
+        Ok(Some(model.with_lights(lights)))
     }
 
     /// This world's interiors as a loader for [`crate::portals::Portals`].

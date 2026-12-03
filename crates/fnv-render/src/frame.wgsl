@@ -29,3 +29,19 @@ struct Frame {
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+
+// The point lights nearest the camera this frame.
+struct PointLight {
+    // xyz: where it is, w: how far it reaches
+    position_radius: vec4<f32>,
+    // rgb: linear colour (brightness included)
+    color: vec4<f32>,
+};
+
+struct PointLights {
+    // x: how many of the lights are in use
+    count: vec4<u32>,
+    lights: array<PointLight, 64>,
+};
+
+@group(0) @binding(1) var<uniform> point_lights: PointLights;
