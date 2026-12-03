@@ -7,6 +7,15 @@ The behaviour reference is the matching decompilation at
 [momusdigital/fnv_decomp](https://github.com/momusdigital/fnv_decomp) (Steam 1.4.0.525). This repository
 contains no game files, and none are ever committed. Point the tools at your own install.
 
+## Priorities
+
+1. **Performance and stability** come first: no stutter, async streaming, bounded memory, measured
+   frame budgets.
+2. **Faithful by default**: the default look and every gameplay rule match New Vegas.
+3. **Modern visual options** layered on top, each one optional: shadows, GI, volumetric clouds, dynamic
+   weather, heat haze, parallax, seamless LOD, smoother animation, upscalers, HDR, ultrawide. See
+   [docs/rendering.md](docs/rendering.md).
+
 ## Workspace
 
 | Crate | Status | Purpose |

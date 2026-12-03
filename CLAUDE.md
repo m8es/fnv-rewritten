@@ -1,7 +1,7 @@
 # Working rules for this repository
 
 Personal research project: a 64-bit Rust engine for Fallout: New Vegas. See `README.md` for the roadmap
-and `STATUS.md` for where work stands. Most sessions here are unattended scheduled runs.
+and `STATUS.md` for where work stands. Work runs continuously in one long session; keep commits small so progress is never lost.
 
 ## Each session
 
@@ -24,6 +24,13 @@ and `STATUS.md` for where work stands. Most sessions here are unattended schedul
   Cloud sessions don't have it, so test with synthetic data built in the tests. Code that needs real
   files reads them from the `FNV_DATA` environment variable and is skipped (`#[ignore]` or an early
   return) when it isn't set.
+
+## Engineering priorities
+
+Performance and stability come before features. No blocking I/O on the main thread, no per-frame
+allocations in hot paths, data-oriented layouts for anything iterated per frame, and a benchmark
+for every system that runs per frame. Default behaviour and look are faithful to the original;
+enhancements (docs/rendering.md) are optional settings.
 
 ## Hard rules
 

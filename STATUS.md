@@ -10,7 +10,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       a `RecordType` enum covering all 107 record types found in FalloutNV.esm.
 - [ ] Script command name table: map each vanilla opcode (0x1000–0x127B, console 0x0100–0x01CD) to its
       name, short name and parameter list, so the disassembler prints `Disable` instead of `0x1022`.
-      Build it from public GECK documentation and the game's behaviour; don't copy the decomp's enum.
+      Read it at runtime from the owner's own FalloutNV.exe command tables (nothing committed);
+      GECK wiki (geckwiki.com, Category:Functions, per-extender subcategories) for cross-checks.
 - [x] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
       a global index; overrides resolve last-loaded-wins).
 - [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
@@ -31,6 +32,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       NiTriStrips, BSShaderPPLightingProperty, NiTexturingProperty, NiSkinInstance…).
 - [ ] `fnv-render`: wgpu renderer skeleton, DDS textures (BC1/BC3/BC5), static mesh drawing.
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
+- [ ] Engine core: job system (work-stealing, priorities), frame timing overlay, Tracy hooks,
+      benchmark harness with a regression gate in CI.
 - [ ] Cell loading: interior cells (references → meshes → transforms), then exterior LAND terrain.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
@@ -61,3 +64,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   local index = the plugin itself), last-wins overrides, `versions()`, EditorID index. Real data: 10
   masters → 628,464 forms, 90,308 EditorIDs, 780 overridden by DLC, 5.4 s for both tests. Note: the
   player reference 0x14 is not in any plugin (engine-created); the player base NPC is 0x07.
+- 2026-12-03: `docs/rendering.md`: performance-first rendering plan, frame budgets, and the optional
+  visual feature set and presets. Hourly scheduled runs replaced by continuous work in one session.
