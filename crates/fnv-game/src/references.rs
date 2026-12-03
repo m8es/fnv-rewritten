@@ -31,6 +31,19 @@ use crate::Game;
 use fnv_esm::{GlobalFormId, RecordType};
 use fnv_records::Placed;
 
+/// Whether objects of this type can be carried in an inventory.
+fn is_inventory_type(kind: RecordType) -> bool {
+    use RecordType::*;
+    match kind {
+        Armo | Book | Ingr | Ligh | Misc | Weap | Ammo | Keym | Alch | Note | Lvli | Imod
+        | Chip | Ccrd | Cmny => true,
+        // Types the original also counts that the shipped masters never
+        // use.
+        Unknown(sig) => matches!(&sig.0, b"CLOT" | b"COBJ"),
+        _ => false,
+    }
+}
+
 /// Longest chain of enable parents followed (guards against a cycle).
 const MAX_PARENT_CHAIN: usize = 32;
 
@@ -55,6 +68,9 @@ pub struct RefState {
     pub lock: Option<Lock>,
     /// Enable parent and whether this reference is the opposite of it.
     pub enable_parent: Option<(GlobalFormId, bool)>,
+    /// The reference this one is linked to.
+    pub linked: Option<GlobalFormId>,
+    pub persistent: bool,
 }
 
 impl RefState {
@@ -65,6 +81,8 @@ impl RefState {
             destroyed: false,
             lock: None,
             enable_parent: None,
+            linked: None,
+            persistent: true,
         }
     }
 
@@ -80,6 +98,8 @@ impl RefState {
                 leveled: l.leveled,
             }),
             enable_parent: p.enable_parent,
+            linked: p.linked,
+            persistent: p.persistent,
         }
     }
 }
@@ -105,6 +125,22 @@ impl Game<'_> {
             self.refs.insert(id, RefState::from_record(&placed));
         }
         self.refs.get_mut(&id)
+    }
+
+    /// What `GetSelf` gives a script running on `id`: the reference, or
+    /// nothing for a non-persistent reference to an inventory item (a
+    /// quirk of the original; such a reference may stop existing when it
+    /// is picked up).
+    pub fn self_reference(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let state = self.reference(id)?;
+        if state.persistent {
+            return Some(id);
+        }
+        let item = match state.base.and_then(|b| self.lo.get(b).ok().flatten()) {
+            Some((_, rec)) => is_inventory_type(rec.record_type()),
+            None => false,
+        };
+        (!item).then_some(id)
     }
 
     /// Number of references whose state has been read or changed.

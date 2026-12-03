@@ -232,6 +232,10 @@ pub struct Game<'a> {
     /// Script variables of the references scripts have asked about
     /// (`None` for a reference without a script).
     ref_locals: HashMap<GlobalFormId, Option<Locals>>,
+    /// Form lists scripts have read or added to.
+    form_lists: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    /// State of the random number generator (never zero).
+    rng: u64,
     /// Actors scripts have asked about or changed.
     actors: HashMap<GlobalFormId, actors::ActorState>,
     /// Inventories of the holders scripts have asked about or changed.
@@ -269,6 +273,8 @@ impl<'a> Game<'a> {
             quests: HashMap::new(),
             refs: HashMap::new(),
             ref_locals: HashMap::new(),
+            form_lists: HashMap::new(),
+            rng: 0x9E37_79B9_7F4A_7C15,
             actors: HashMap::new(),
             inventories: HashMap::new(),
             frames: Vec::new(),
@@ -398,6 +404,25 @@ impl<'a> Game<'a> {
 
     pub fn set_global_value(&mut self, id: GlobalFormId, value: f32) -> bool {
         self.globals.get_mut(&id).map(|g| *g = value).is_some()
+    }
+
+    /// Start the random number sequence over from `seed`.
+    pub fn seed_random(&mut self, seed: u64) {
+        // The generator needs a non-zero state.
+        self.rng = seed | 1;
+    }
+
+    /// A random whole number from 0 to `below - 1` (0 if `below` is 0).
+    /// The original draws from a Mersenne Twister; the sequence here is
+    /// different (xorshift64*), the range is the same.
+    pub fn random_below(&mut self, below: u32) -> u32 {
+        self.rng ^= self.rng >> 12;
+        self.rng ^= self.rng << 25;
+        self.rng ^= self.rng >> 27;
+        let bits = (self.rng.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32;
+        // Multiply-shift keeps the result unbiased enough for game rolls
+        // without a division.
+        ((bits as u64 * below as u64) >> 32) as u32
     }
 
     /// A numeric game setting from the load order (`name` in lower

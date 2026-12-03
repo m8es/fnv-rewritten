@@ -28,6 +28,8 @@ const GET_SCRIPT_VARIABLE: u16 = 0x1015;
 const ADD_TO_FACTION: u16 = 0x1016;
 const REMOVE_FROM_FACTION: u16 = 0x1017;
 const GET_FACTION_RANK: u16 = 0x1018;
+const ADD_FORM_TO_FORM_LIST: u16 = 0x1019;
+const IS_IN_LIST: u16 = 0x101A;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -44,6 +46,7 @@ const CAPS: u32 = 0x8B0;
 const KEY: u32 = 0x8B1;
 const ITEM_LIST: u32 = 0x8C0;
 const CHEST_REF: u32 = 0x8D0;
+const LOOSE_CAPS_REF: u32 = 0x8D8;
 const GUARD_BASE: u32 = 0x8E0;
 const GUARD_REF: u32 = 0x8E8;
 const TOWN_FACTION: u32 = 0x8F0;
@@ -93,6 +96,8 @@ fn tables() -> ExeTables {
         (ADD_TO_FACTION, "AddToFaction", &[0, 1]),
         (REMOVE_FROM_FACTION, "RemoveFromFaction", &[0]),
         (GET_FACTION_RANK, "GetFactionRank", &[0]),
+        (ADD_FORM_TO_FORM_LIST, "AddFormToFormList", &[0, 0]),
+        (IS_IN_LIST, "IsInList", &[0]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -236,6 +241,9 @@ fn condition_on(on: u32, value: f32, opcode: u16, param: u32) -> Vec<u8> {
 ///   a form list of caps and key (stage 80 of quest B changes the chest);
 /// * a guard: a placed NPC of rank 2 in the town faction (stage 100 of
 ///   quest B moves it to the gang faction);
+/// * the chest is linked to the crate; loose caps lie in the world as a
+///   non-persistent reference; stage 110 of quest B adds the chest's base
+///   to the form list;
 /// * a reputation with a maximum of 4, and the game setting
 ///   `fReputationBumpMinor` = 2.5.
 fn load_order() -> LoadOrder {
@@ -360,6 +368,12 @@ fn load_order() -> LoadOrder {
         &result100,
         &[GUARD_REF, TOWN_FACTION, GANG_FACTION, CHEST_REF],
     ));
+    // Stage 110: AddFormToFormList list chestBase, twice.
+    let mut result110 = call(ADD_FORM_TO_FORM_LIST, &[1, 2], &[]);
+    result110.extend(call(ADD_FORM_TO_FORM_LIST, &[1, 2], &[]));
+    b.extend(sub(b"INDX", &110i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&result110, &[ITEM_LIST, CHEST_BASE]));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -408,10 +422,15 @@ fn load_order() -> LoadOrder {
     let mut flst = sub(b"LNAM", &CAPS.to_le_bytes());
     flst.extend(sub(b"LNAM", &KEY.to_le_bytes()));
     file.extend(record(b"FLST", ITEM_LIST, &flst));
+    // The chest is linked to the crate.
+    let mut chest = sub(b"NAME", &CHEST_BASE.to_le_bytes());
+    chest.extend(sub(b"XLKR", &CRATE_REF.to_le_bytes()));
+    file.extend(record(b"REFR", CHEST_REF, &chest));
+    // Caps lying in the world: a non-persistent reference to an item.
     file.extend(record(
         b"REFR",
-        CHEST_REF,
-        &sub(b"NAME", &CHEST_BASE.to_le_bytes()),
+        LOOSE_CAPS_REF,
+        &sub(b"NAME", &CAPS.to_le_bytes()),
     ));
     // A guard: an NPC of rank 2 in the town faction, placed once.
     let mut snam = TOWN_FACTION.to_le_bytes().to_vec();
@@ -442,7 +461,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 23, "every named command the table has");
+    assert_eq!(g.command_count(), 25, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -966,4 +985,81 @@ fn quest_scripts_run_on_their_delay() {
     assert!(g.stop_quest(A));
     assert_eq!(g.tick(10.0), 0);
     assert_eq!((timer(&g), g.quest(A).unwrap().countdown), (9.0, 0.5));
+}
+
+#[test]
+fn form_lists_links_and_random_numbers() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let (list, chest, loose) = (
+        GlobalFormId(ITEM_LIST),
+        GlobalFormId(CHEST_REF),
+        GlobalFormId(LOOSE_CAPS_REF),
+    );
+    let (caps, key, chest_base) = (
+        GlobalFormId(CAPS),
+        GlobalFormId(KEY),
+        GlobalFormId(CHEST_BASE),
+    );
+    assert_eq!(g.form_list(list).unwrap(), &[caps, key]);
+    assert!(g.form_list(caps).is_none(), "not a form list");
+
+    // Added once, at the head.
+    assert!(g.set_stage(B, 110));
+    assert_eq!(g.form_list(list).unwrap(), &[chest_base, caps, key]);
+    assert!(g.missing.is_empty() && g.halts.is_empty());
+    // List arguments of the item commands see the list as it is now.
+    assert!(matches!(g.items(list), crate::inventory::Items::List(l) if l.len() == 3));
+
+    // IsInList as a condition: the chest's base is in the list now, the
+    // crate (no base) is not; the loose caps' base is.
+    let hedr = {
+        let mut h = 1.34f32.to_le_bytes().to_vec();
+        h.extend_from_slice(&[0; 8]);
+        h
+    };
+    let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+    file.extend(record(
+        b"QUST",
+        0x900,
+        &condition(false, 1.0, IS_IN_LIST, [ITEM_LIST, 0], false),
+    ));
+    let mut other = LoadOrder::new();
+    other
+        .add("C.esm", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    let p = other.plugin(0).unwrap();
+    let mut conditions = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            conditions = Quest::parse(r, p)?.conditions;
+            Ok(())
+        })
+        .unwrap();
+    assert!(g.conditions_hold(0, Some(chest), &conditions));
+    assert!(g.conditions_hold(0, Some(loose), &conditions));
+    assert!(!g.conditions_hold(0, Some(GlobalFormId(CRATE_REF)), &conditions));
+
+    // Links, and GetSelf's quirk for loose items.
+    assert_eq!(
+        g.reference(chest).unwrap().linked,
+        Some(GlobalFormId(CRATE_REF))
+    );
+    assert_eq!(g.reference(loose).unwrap().linked, None);
+    assert_eq!(
+        g.self_reference(chest),
+        Some(chest),
+        "a container is not an item"
+    );
+    assert_eq!(g.self_reference(loose), None, "a non-persistent item");
+    assert_eq!(g.self_reference(PLAYER_REF), Some(PLAYER_REF));
+
+    // Random percentages stay in range, vary, and repeat for a seed.
+    g.seed_random(7);
+    let rolls: Vec<u32> = (0..1000).map(|_| g.random_below(100)).collect();
+    assert!(rolls.iter().all(|r| *r < 100));
+    assert!(rolls.iter().any(|r| *r < 10) && rolls.iter().any(|r| *r >= 90));
+    g.seed_random(7);
+    assert!((0..1000).map(|_| g.random_below(100)).eq(rolls));
+    assert_eq!(g.random_below(0), 0);
 }

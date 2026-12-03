@@ -89,6 +89,7 @@ fn parses_reference_placement_and_enable_parent() {
     xloc.extend_from_slice(&0x0100_0A00u32.to_le_bytes());
     xloc.extend_from_slice(&[4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     body.extend(sub(b"XLOC", &xloc));
+    body.extend(sub(b"XLKR", &0x0100_0B00u32.to_le_bytes()));
     body.extend(sub(b"DATA", &data));
     let lo = load(&[record(
         b"REFR",
@@ -104,6 +105,7 @@ fn parses_reference_placement_and_enable_parent() {
     assert_eq!(pl.scale, 2.0);
     assert_eq!(pl.enable_parent, Some((GlobalFormId(0x0100_0900), true)));
     assert!(pl.initially_disabled && pl.destroyed && !pl.persistent);
+    assert_eq!(pl.linked, Some(GlobalFormId(0x0100_0B00)));
     assert_eq!(
         pl.lock,
         Some(PlacedLock {

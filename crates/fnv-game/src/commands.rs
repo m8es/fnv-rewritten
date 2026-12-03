@@ -37,6 +37,10 @@
 //! | `ref.GetItemCount item` | how many the reference holds |
 //! | `ref.AddToFaction faction rank` / `ref.RemoveFromFaction faction` | changes membership |
 //! | `ref.GetInFaction faction` / `ref.GetFactionRank faction` | 1 for a member / the rank or -1 |
+//! | `GetRandomPercent` | a whole number from 0 to 99 |
+//! | `ref.GetSelf` / `ref.GetLinkedRef` | the reference itself / the one it is linked to (0 for none) |
+//! | `AddFormToFormList list form` | adds to a form list (no duplicates) |
+//! | `ref.IsInList list` | 1 if the reference's base object is in the list |
 //! | `GetSecondsPassed` | time since the script last ran (see [`crate::schedule`]) |
 //!
 //! The faction commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
@@ -60,13 +64,22 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 41] {
+fn table<'a>() -> [Command<'a>; 46] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
         ("AddReputationExact", add_reputation_exact, None),
         ("RemoveReputationExact", remove_reputation_exact, None),
         ("GetSecondsPassed", get_seconds_passed, None),
+        (
+            "GetRandomPercent",
+            get_random_percent,
+            Some(|g, _, _| g.random_below(100) as f64),
+        ),
+        ("GetSelf", get_self, None),
+        ("GetLinkedRef", get_linked_ref, None),
+        ("AddFormToFormList", add_form_to_form_list, None),
+        ("IsInList", is_in_list, Some(c_is_in_list)),
         ("AddToFaction", add_to_faction, None),
         ("RemoveFromFaction", remove_from_faction, None),
         ("GetInFaction", get_in_faction, Some(c_get_in_faction)),
@@ -585,4 +598,52 @@ fn c_get_faction_rank(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
 
 fn get_seconds_passed(g: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
     Some(g.seconds_passed() as f64)
+}
+
+fn get_random_percent(g: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
+    Some(g.random_below(100) as f64)
+}
+
+/// A reference as a script value (0 for none).
+fn ref_value(id: Option<GlobalFormId>) -> f64 {
+    id.map_or(0.0, |id| id.0 as f64)
+}
+
+fn get_self(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    Some(ref_value(id.and_then(|id| g.self_reference(id))))
+}
+
+fn get_linked_ref(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    Some(ref_value(
+        id.and_then(|id| g.reference(id)).and_then(|r| r.linked),
+    ))
+}
+
+fn add_form_to_form_list(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let list = g.arg_form(call.script, call.args.first())?;
+    let form = g.arg_form(call.script, call.args.get(1))?;
+    g.add_to_form_list(list, form);
+    Some(0.0)
+}
+
+/// Whether the reference's base object is in the form list.
+fn base_in_list(g: &mut Game<'_>, id: Option<GlobalFormId>, list: GlobalFormId) -> f64 {
+    let base = id.and_then(|id| g.reference(id)).and_then(|r| r.base);
+    flag(match (base, g.form_list(list)) {
+        (Some(base), Some(forms)) => forms.contains(&base),
+        _ => false,
+    })
+}
+
+fn is_in_list(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let list = g.arg_form(call.script, call.args.first())?;
+    let id = g.target(call.on);
+    Some(base_in_list(g, id, list))
+}
+
+fn c_is_in_list(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let list = param_form(g, on.plugin, p[0]);
+    base_in_list(g, on.reference, list)
 }

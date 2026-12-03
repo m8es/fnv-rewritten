@@ -137,6 +137,8 @@ pub struct Placed {
     pub destroyed: bool,
     pub deleted: bool,
     pub lock: Option<PlacedLock>,
+    /// The reference this one is linked to (`XLKR`).
+    pub linked: Option<GlobalFormId>,
     pub editor_id: Option<String>,
 }
 
@@ -165,6 +167,7 @@ impl Placed {
             initially_disabled: rec.flags & fnv_esm::flags::INITIALLY_DISABLED != 0,
             destroyed: rec.flags & fnv_esm::flags::DESTROYED != 0,
             lock: None,
+            linked: None,
             deleted: rec.is_deleted(),
             editor_id: None,
         };
@@ -178,6 +181,7 @@ impl Placed {
                     p.rotation = r.vec3()?;
                 }
                 b"XSCL" => p.scale = sized(&s, "XSCL", 4)?.f32()?,
+                b"XLKR" => p.linked = form(owner, &s, "XLKR")?,
                 b"XLOC" => {
                     // A few shipped references have the older form
                     // without the run-time state.

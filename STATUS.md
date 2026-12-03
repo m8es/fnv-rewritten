@@ -58,6 +58,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       GetLockLevel and GetItemCount as condition functions.
 - [x] `fnvtool commands`: command use across all scripts, marking what fnv-game lacks (priority list).
 - [x] Factions per actor (`fnv_game::actors`): AddToFaction, RemoveFromFaction, GetInFaction, GetFactionRank.
+- [x] GetRandomPercent (seedable generator in `Game`), GetSelf, GetLinkedRef (`XLKR`), run-time form lists
+      (AddFormToFormList, IsInList), GetSecondsPassed. Coverage of all script calls: 46.0%.
 - [ ] Next by use across all scripts: actor life state (GetDead/KillActor/ResurrectActor: essential actors,
       "starts dead"), actor values, SetFactionRank/ModFactionRank (rules to verify), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
       GetLinkedRef, MarkForDelete, GetSelf/GetActionRef/IsActionRef (needs activation events), messages
@@ -412,3 +414,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   in a frame, 6.8 microseconds per frame, no halts.
 - 2026-12-03: fnvbench `real/game_new_falloutnv_esm` (33 ms here) and `real/game_tick_600_frames`
   (6.6 ms for 600 frames, 11 microseconds a frame); both need FNV_EXE as well as FNV_DATA.
+- 2026-12-03: GetSelf returns 0 for a non-persistent reference whose base is an inventory type (ARMO, BOOK,
+  INGR, LIGH, MISC, WEAP, AMMO, KEYM, ALCH, NOTE, LVLI, IMOD, CHIP, CCRD, CMNY; also CLOT/COBJ, unused in the
+  masters). AddFormToFormList adds at the head and skips a form already listed. IsInList tests the
+  reference's base object. GetRandomPercent is a uniform integer 0-99. Reference values travel through
+  script doubles as the form ID's bits in the original; here they are the ID as a number.

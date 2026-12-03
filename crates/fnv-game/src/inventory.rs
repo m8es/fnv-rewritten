@@ -13,6 +13,10 @@
 //! * `RemoveItem` removes at most what the holder has; given a form list
 //!   it removes up to the count of every listed item.
 //!
+//! Form lists can grow while the game runs: `AddFormToFormList` puts a
+//! form at the head of a list unless the list already has it. `IsInList`
+//! asks whether a reference's base object is in a list.
+//!
 //! Not handled yet: leveled items (as an `AddItem` argument, where the
 //! command is counted as unimplemented, and as base-record entries, which
 //! stay unrolled under the list's own ID), actors that take their
@@ -40,15 +44,45 @@ impl Game<'_> {
     pub fn items(&self, item: GlobalFormId) -> Items {
         match self.lo.get(item) {
             Ok(Some((owner, rec))) => match rec.record_type() {
-                RecordType::Flst => match FormList::parse(&rec, owner) {
-                    Ok(list) => Items::List(list.forms),
-                    Err(_) => Items::List(Vec::new()),
-                },
+                RecordType::Flst => Items::List(
+                    self.form_lists
+                        .get(&item)
+                        .cloned()
+                        .or_else(|| FormList::parse(&rec, owner).ok().map(|l| l.forms))
+                        .unwrap_or_default(),
+                ),
                 RecordType::Lvli => Items::Leveled,
                 _ => Items::One(item),
             },
             _ => Items::One(item),
         }
+    }
+
+    /// The entries of form list `list` as they are now, read from its
+    /// record on first use. `None` if `list` is not a form list.
+    pub fn form_list(&mut self, list: GlobalFormId) -> Option<&mut Vec<GlobalFormId>> {
+        if !self.form_lists.contains_key(&list) {
+            let (owner, rec) = self.lo.get(list).ok()??;
+            if rec.record_type() != RecordType::Flst {
+                return None;
+            }
+            // A list that does not parse starts empty.
+            let forms = FormList::parse(&rec, owner).map(|l| l.forms);
+            self.form_lists.insert(list, forms.unwrap_or_default());
+        }
+        self.form_lists.get_mut(&list)
+    }
+
+    /// `AddFormToFormList`: put `form` at the head of the list unless it
+    /// is already in it. False if `list` is not a form list.
+    pub fn add_to_form_list(&mut self, list: GlobalFormId, form: GlobalFormId) -> bool {
+        let Some(forms) = self.form_list(list) else {
+            return false;
+        };
+        if !forms.contains(&form) {
+            forms.insert(0, form);
+        }
+        true
     }
 
     /// The inventory of `holder`, read from its base record on first use.
