@@ -289,3 +289,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   the dome darkens overhead) and alpha fades it out below the horizon over the fog colour. The analytic
   gradient stays as the fallback when the mesh is missing. Sun is now an additive pass over the dome.
   To confirm against the game on the owner's PC: the R/G/B -> colour mapping.
+- 2026-12-03: meshview loads the scene on a worker thread: the window opens at once (title shows
+  "loading..."), then the GPU upload happens on the main thread when the data arrives. Fly mode's mouse
+  look was turning the orbit camera instead of the fly camera; fixed. CI publishes a rolling `nightly`
+  pre-release (owner-approved) that gets installed into the owner's MO2 tools folder. The windowed path
+  cannot be exercised in the cloud workspace (no window surface under Xvfb); it is tested on the owner's PC.
+- [ ] (follow-up) Split the GPU upload across frames so large scenes do not hitch when they arrive.

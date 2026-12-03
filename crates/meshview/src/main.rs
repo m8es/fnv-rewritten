@@ -72,6 +72,7 @@ macro_rules! log {
     }};
 }
 
+#[derive(Clone)]
 enum View {
     Mesh(String),
     Cell(String),
@@ -83,6 +84,7 @@ enum View {
     },
 }
 
+#[derive(Clone)]
 struct Args {
     data: Option<PathBuf>,
     view: View,
@@ -518,7 +520,11 @@ struct Live {
 }
 
 struct App {
-    src: Source,
+    /// The scene, once loaded.
+    src: Option<Source>,
+    /// The scene being loaded on a worker thread, so the window opens and
+    /// stays responsive meanwhile.
+    loading: Option<std::sync::mpsc::Receiver<Result<Source, String>>>,
     light: Lighting,
     title: String,
     live: Option<Live>,
@@ -556,11 +562,9 @@ impl App {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
         let renderer = Renderer::new(gpu, config.format);
-        let model = build_model(&renderer, &self.src);
-        self.home = OrbitCamera::framing(model.bounds_min, model.bounds_max);
-        self.camera = self.home;
+        let model = renderer.load_model(&[], &mut |_| None);
         let depth = renderer.depth_target(config.width, config.height);
-        window.set_title(&format!("{} - {}", self.title, renderer.gpu.adapter_name()));
+        window.set_title(&format!("{} - loading...", self.title));
         self.live = Some(Live {
             window,
             surface,
@@ -599,6 +603,35 @@ impl App {
             axis(KeyCode::KeyD, KeyCode::KeyA) * step,
             axis(KeyCode::KeyE, KeyCode::KeyQ) * step,
         );
+    }
+
+    /// Take the scene from the loader thread when it is ready and upload
+    /// it. Returns false when loading failed (the error is kept).
+    fn finish_loading(&mut self) -> bool {
+        let (Some(rx), Some(l)) = (&self.loading, &mut self.live) else {
+            return true;
+        };
+        let src = match rx.try_recv() {
+            Ok(Ok(src)) => src,
+            Ok(Err(e)) => {
+                self.error = Some(e);
+                return false;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.error = Some("the loader thread stopped without a result".into());
+                return false;
+            }
+        };
+        self.loading = None;
+        let t = Instant::now();
+        l.model = build_model(&l.renderer, &src);
+        log!("uploaded to the GPU in {:.2?}", t.elapsed());
+        self.home = OrbitCamera::framing(l.model.bounds_min, l.model.bounds_max);
+        self.camera = self.home;
+        self.light = lighting(&src);
+        self.src = Some(src);
+        true
     }
 
     fn redraw(&mut self) {
@@ -652,9 +685,14 @@ impl App {
             self.last_title = Instant::now();
             let s = self.profiler.frame_summary();
             l.window.set_title(&format!(
-                "{} - {} - {:.2} ms median, {:.2} ms p95",
+                "{} - {} - {}{:.2} ms median, {:.2} ms p95",
                 self.title,
                 l.renderer.gpu.adapter_name(),
+                if self.loading.is_some() {
+                    "loading... - "
+                } else {
+                    ""
+                },
                 s.p50,
                 s.p95
             ));
@@ -711,10 +749,12 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = (position.x, position.y);
                 if let (true, Some(last)) = (self.dragging, self.last_cursor) {
-                    self.camera.rotate(
-                        -(p.0 - last.0) as f32 * 0.008,
-                        (p.1 - last.1) as f32 * 0.008,
-                    );
+                    let (dx, dy) = ((p.0 - last.0) as f32, (p.1 - last.1) as f32);
+                    match &mut self.fly {
+                        // Dragging right turns right; dragging down looks down.
+                        Some(fly) => fly.look(-dx * 0.004, -dy * 0.004),
+                        None => self.camera.rotate(-dx * 0.008, dy * 0.008),
+                    }
                 }
                 self.last_cursor = Some(p);
             }
@@ -735,7 +775,11 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if !self.finish_loading() {
+            el.exit();
+            return;
+        }
         if let Some(l) = &self.live {
             l.window.request_redraw();
         }
@@ -744,17 +788,26 @@ impl ApplicationHandler for App {
 
 fn run() -> Result<(), String> {
     let args = parse_args()?;
-    let src = load_source(&args)?;
     if let Some(out) = &args.png {
-        return render_png(&args, &src, out);
+        return render_png(&args, &load_source(&args)?, out);
     }
+    // Load on a worker thread; the window opens straight away.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let loader_args = args.clone();
+    std::thread::Builder::new()
+        .name("scene loader".into())
+        .spawn(move || {
+            // The receiver is gone if the window was closed first.
+            let _ = tx.send(load_source(&loader_args));
+        })
+        .map_err(|e| e.to_string())?;
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let home = OrbitCamera::framing(glam_zero(), glam_zero());
-    let light = lighting(&src);
     let mut app = App {
-        light,
-        src,
+        light: Lighting::default(),
+        src: None,
+        loading: Some(rx),
         title: match &args.view {
             View::Mesh(m) => format!("meshview - {m}"),
             View::Cell(c) => format!("meshview - cell {c}"),
