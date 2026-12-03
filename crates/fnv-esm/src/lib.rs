@@ -18,6 +18,11 @@
 //! compressed record bodies, which are inflated on demand.
 
 pub mod inflate;
+mod reader;
+mod record_type;
+
+pub use reader::SubReader;
+pub use record_type::RecordType;
 
 use std::borrow::Cow;
 use std::fmt;
@@ -254,6 +259,10 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
+    pub fn record_type(&self) -> RecordType {
+        RecordType::from_sig(self.sig)
+    }
+
     pub fn is_compressed(&self) -> bool {
         self.flags & flags::COMPRESSED != 0
     }
@@ -351,7 +360,12 @@ impl<'a> Subrecord<'a> {
             .iter()
             .position(|&b| b == 0)
             .unwrap_or(self.data.len());
-        self.data[..end].iter().map(|&b| cp1252(b)).collect()
+        decode_cp1252(&self.data[..end])
+    }
+
+    /// A cursor over this subrecord's payload.
+    pub fn reader(&self) -> SubReader<'_> {
+        SubReader::new(&self.data, "subrecord")
     }
 
     pub fn as_u32(&self) -> Option<u32> {
@@ -365,6 +379,11 @@ impl<'a> Subrecord<'a> {
     pub fn as_f32(&self) -> Option<f32> {
         self.as_u32().map(f32::from_bits)
     }
+}
+
+/// Decode Windows-1252 bytes (the encoding FNV's English data uses).
+pub fn decode_cp1252(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| cp1252(b)).collect()
 }
 
 /// Windows-1252 byte to char (the encoding FNV's English data uses).

@@ -6,7 +6,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 
 - [x] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
       `cargo build --release` on `ubuntu-latest` and `windows-latest`.
-- [ ] `fnv-esm`: typed subrecord readers (little-endian structs, lstring/zstring, form-ID arrays) and
+- [x] `fnv-esm`: typed subrecord readers (little-endian structs, lstring/zstring, form-ID arrays) and
       a `RecordType` enum covering all 107 record types found in FalloutNV.esm.
 - [ ] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
       a global index; overrides resolve last-loaded-wins).
@@ -43,3 +43,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   patched zlib skips the check, so the reader does too.
 - 2026-12-03: CI workflow (fmt, clippy -D warnings, test, release build on Linux + Windows); code run
   through rustfmt. Network access for crate downloads is now on.
+- 2026-12-03: `SubReader` (LE cursor: ints, floats, form IDs, cp1252 zstrings, vec3) and
+  `RecordType` (all 107 vanilla types). Real-data test `tests/real_data.rs` (`FNV_DATA`, `--ignored`):
+  all 10 masters parse with zero unknown types (629,788 records).
