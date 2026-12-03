@@ -64,10 +64,14 @@ to reach them.
       cells behind a door into another worldspace; `crossing` finds a usable door and says whether its
       other side is loaded, `cross` switches the drawn space without loading. Tested both ways on a
       synthetic world. (Doors within one worldspace are not loaded ahead yet.)
-- [ ] Doors, step 3b, in the viewer: run `Portals` beside the cell streamer; walk through a door with no
-      load (camera to the arrival point, the drawn space swapped, interior lighting from `XCLL`/template);
-      going out, a second cell streamer is centred on the arrival point while the door is within reach.
-      Measure the worst frame while crossing.
+- [x] Doors, step 3b: the viewer travels. In fly mode, near a door the title shows it and Enter goes
+      through with no load (camera to the arrival point, interior lit by its `XCLL`); the log records the
+      first frame after the door. `--enter-door` does the same for `--png`. On the cloud machine's partial
+      data: the Goodsprings door's interior was ready before the crossing.
+- [ ] Doors, next: needs the owner's eyes on the PC (full data) for the look inside; lighting templates
+      (`LTMP`) for interiors without `XCLL`; doors within one worldspace loaded ahead; the cells of the
+      worldspace left behind are freed only by the memory budget while inside; activation by the game's
+      own door logic once activation scripts run (locks, `OnActivate` blocks).
 - [ ] Streaming, later: interiors behind nearby
       teleport doors pre-loaded (the no-loading-screens goal); split uploads of one large cell across
       frames; reuse per-frame lists in the streamer; blended objects sorted back to front across cells
@@ -626,3 +630,5 @@ to reach them.
 - 2026-12-03: Interiors behind nearby doors are loaded ahead (`Portals`); streaming rules made generic.
   Six interiors can be entered within one cell of Goodsprings' centre.
 - 2026-12-03: `Travel` (space + streamer + portals + arrival cells) with door crossing.
+- 2026-12-03: meshview uses `Travel`; doors are crossed with Enter in fly mode. Heading on arrival: the
+  game's Z rotation is clockwise from north, the camera's yaw anticlockwise from east (yaw = 90 deg - Z).

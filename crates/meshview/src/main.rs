@@ -17,6 +17,8 @@
 //!                                                   camera flies from --eye to --to (or,
 //!                                                   without --eye, circles the scene) and
 //!                                                   report frame times against 60 fps
+//!          --enter-door                             with --eye and --png: first go through
+//!                                                   the nearest door within reach
 //!          --streaming                              with --bench on an exterior: start with
 //!                                                   nothing loaded and stream cells in
 //!                                                   during the flight, as the game will
@@ -31,6 +33,9 @@
 //! Orbit mode (default): left-drag orbits, wheel zooms, R resets.
 //! F toggles fly mode: W/A/S/D move, Q/E down/up, Shift is faster,
 //! left-drag looks around, wheel changes speed. Esc quits.
+//! In fly mode, close to a door that leads somewhere, the title says so
+//! and Enter goes through it: no loading screen, the other side was
+//! loaded while you approached.
 //! ```
 //!
 //! Messages also go to `meshview.log` next to the executable, so a run
@@ -47,8 +52,10 @@ use fnv_render::{
     png, Camera, CloudLayer, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera,
     PreparedModel, Renderer, Sky, Target,
 };
+use fnv_stream::travel::{Limits, Travel};
 use fnv_stream::world::GameWorld;
-use fnv_stream::{grid_of, Grid, Streamer};
+use fnv_stream::{Grid, CELL_SIZE};
+use fnv_world::Space;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -108,6 +115,8 @@ struct Args {
     bench: Option<(u32, Option<[f32; 3]>)>,
     /// Benchmark with cells streaming in during the flight.
     streaming: bool,
+    /// Go through the nearest door before rendering a picture.
+    enter_door: bool,
     size: (u32, u32),
     /// Starting fly camera, if given.
     eye: Option<FlyCamera>,
@@ -118,7 +127,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut data, mut mesh, mut png, mut size) = (None, None, None, (1280, 720));
     let (mut hour, mut weather) = (12.0f32, None);
     let (mut eye, mut look) = (None, [0.0f32; 2]);
-    let (mut bench, mut to, mut streaming) = (None, None, false);
+    let (mut bench, mut to, mut streaming, mut enter_door) = (None, None, false, false);
     let float = |s: Option<String>, what: &str| -> Result<f32, String> {
         s.ok_or(format!("{what} needs a number"))?
             .parse::<f32>()
@@ -169,6 +178,7 @@ fn parse_args() -> Result<Args, String> {
                 )
             }
             "--streaming" => streaming = true,
+            "--enter-door" => enter_door = true,
             "--to" => {
                 to = Some([
                     float(it.next(), "--to X")?,
@@ -219,6 +229,7 @@ fn parse_args() -> Result<Args, String> {
         png,
         bench: bench.map(|frames| (frames, to)),
         streaming,
+        enter_door,
         size,
         eye: eye.map(|p| FlyCamera {
             position: p.into(),
@@ -500,17 +511,36 @@ const CELL_MEMORY: u64 = 4 << 30;
 /// Bytes of cell data sent to the GPU per frame while streaming.
 const UPLOAD_BUDGET: u64 = 16 << 20;
 
-/// What is drawn: one model, or the streamed cells of an exterior.
+/// A door within this distance of the fly camera can be gone through.
+const DOOR_DISTANCE: f32 = 250.0;
+
+/// A door within this distance has its other side loaded.
+const DOOR_REACH: f32 = 2500.0;
+
+/// Eye height above the point a door puts the traveller's feet at.
+const EYE_HEIGHT: f32 = 110.0;
+
+/// What is drawn: one model, or a streamed world travelled through.
 enum Scene {
-    Single(Model),
-    Streamed(Streamer),
+    Single(Box<Model>),
+    Streamed(Box<Travel>),
+}
+
+/// The middle of a cell, on the ground plane: where a streamed view that
+/// has no fly camera is centred.
+fn cell_centre(grid: Grid) -> [f32; 3] {
+    [
+        (grid.0 as f32 + 0.5) * CELL_SIZE,
+        (grid.1 as f32 + 0.5) * CELL_SIZE,
+        0.0,
+    ]
 }
 
 impl Scene {
     fn models(&self) -> Vec<&Model> {
         match self {
-            Scene::Single(model) => vec![model],
-            Scene::Streamed(streamer) => streamer.models(),
+            Scene::Single(model) => vec![model.as_ref()],
+            Scene::Streamed(travel) => travel.models(),
         }
     }
 
@@ -525,32 +555,45 @@ impl Scene {
     }
 }
 
-/// A streamer for an exterior source, with nothing loaded yet.
-fn streamer(r: &Renderer, src: &Source) -> Option<(Streamer, Grid)> {
+/// A traveller in an exterior source's worldspace, with nothing loaded
+/// yet, and the cell the view starts in.
+fn streamer(r: &Renderer, src: &Source) -> Option<(Travel, Grid)> {
     let (Files::World(world), Some((centre, radius))) = (&src.files, src.stream) else {
         return None;
     };
     world.share_textures(r.texture_index());
-    let jobs = Arc::new(JobSystem::with_default_threads());
-    let mut streamer = Streamer::new(jobs, radius, world.loader());
-    streamer.set_memory_budget(CELL_MEMORY);
-    Some((streamer, centre))
+    let travel = Travel::new(
+        Box::new(world.clone()),
+        Arc::new(JobSystem::with_default_threads()),
+        Space::World(world.worldspace()),
+        Limits {
+            radius,
+            arrival_radius: radius.min(2),
+            reach: DOOR_REACH,
+            memory: CELL_MEMORY,
+        },
+    );
+    Some((travel, centre))
 }
 
 /// Load the whole scene and wait for it: for pictures and benchmarks.
 fn build_scene(r: &Renderer, src: &Source) -> Scene {
     load_clouds(r, src);
     match streamer(r, src) {
-        Some((mut streamer, centre)) => {
+        Some((mut travel, centre)) => {
             let t = Instant::now();
-            let update = streamer.settle(r, centre);
-            log!("streamed in {} cells in {:.2?}", update.ready, t.elapsed());
-            for (grid, error) in streamer.errors() {
-                log!("cell {},{}: {error}", grid.0, grid.1);
+            let update = travel.settle(r, cell_centre(centre));
+            log!(
+                "streamed in {} cells in {:.2?}",
+                update.cells.ready,
+                t.elapsed()
+            );
+            for error in travel.errors() {
+                log!("{error}");
             }
-            Scene::Streamed(streamer)
+            Scene::Streamed(Box::new(travel))
         }
-        None => Scene::Single(r.upload(prepare_model(src))),
+        None => Scene::Single(Box::new(r.upload(prepare_model(src)))),
     }
 }
 
@@ -608,9 +651,28 @@ fn load_clouds(r: &Renderer, src: &Source) {
 
 /// Lighting (including the background colour) for a source.
 fn lighting(src: &Source) -> Lighting {
-    let Some(sky) = &src.sky else {
-        return Lighting::default();
-    };
+    match &src.sky {
+        Some(sky) => lighting_of(sky, src.open_sky),
+        None => Lighting::default(),
+    }
+}
+
+/// Lighting inside an interior cell: its own (`XCLL`), or neutral values
+/// if it has none.
+fn interior_lighting(world: &GameWorld, cell: fnv_esm::GlobalFormId) -> Lighting {
+    let light = world
+        .load_order()
+        .get(cell)
+        .ok()
+        .flatten()
+        .and_then(|(owner, record)| fnv_records::Cell::parse(&record, owner).ok())
+        .and_then(|c| c.lighting)
+        .unwrap_or_default();
+    lighting_of(&fnv_world::sky::SkyState::from_cell(&light), false)
+}
+
+/// Lighting from a sky state, under an open sky or a ceiling.
+fn lighting_of(sky: &fnv_world::sky::SkyState, open_sky: bool) -> Lighting {
     let v = fnv_render::camera::Vec3::from;
     Lighting {
         direction: v(sky.light_direction),
@@ -618,12 +680,12 @@ fn lighting(src: &Source) -> Lighting {
         ambient: v(sky.ambient),
         fog: Some((v(sky.fog_color), sky.fog_near, sky.fog_far)),
         // Below the sky dome's faded lower edge the fog colour shows.
-        background: v(if src.open_sky {
+        background: v(if open_sky {
             sky.fog_color
         } else {
             sky.sky_upper
         }),
-        sky: src.open_sky.then(|| Sky {
+        sky: open_sky.then(|| Sky {
             upper: v(sky.sky_upper),
             lower: v(sky.sky_lower),
             horizon: v(sky.horizon),
@@ -642,15 +704,51 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     let gpu = Gpu::headless().map_err(|e| e.to_string())?;
     log!("rendering on {}", gpu.adapter_name());
     let r = Renderer::new(gpu, COLOR_FORMAT);
-    let scene = build_scene(&r, src);
+    let mut scene = build_scene(&r, src);
+    let (mut eye, mut light) = (args.eye, lighting(src));
+    if args.enter_door {
+        let (Scene::Streamed(travel), Some(eye), Files::World(world)) =
+            (&mut scene, &mut eye, &src.files)
+        else {
+            return Err("--enter-door needs --exterior and --eye".into());
+        };
+        // Approach: what is behind the doors within reach gets loaded.
+        let t = Instant::now();
+        travel.settle(&r, eye.position.to_array());
+        let door = travel
+            .crossing(eye.position.to_array(), DOOR_REACH)
+            .ok_or("no door within reach of --eye")?;
+        log!(
+            "door {} to {:?}: the other side loaded in {:.2?}",
+            door.door,
+            door.to,
+            t.elapsed()
+        );
+        let t = Instant::now();
+        travel.cross(&door);
+        eye.position = fnv_render::camera::Vec3::from(door.position);
+        eye.position.z += EYE_HEIGHT;
+        eye.yaw = std::f32::consts::FRAC_PI_2 - door.rotation[2];
+        eye.pitch = 0.0;
+        if let Space::Interior(cell) = door.to {
+            light = interior_lighting(world, cell);
+        }
+        let target = r.offscreen(args.size.0, args.size.1);
+        r.render_scene_offscreen(&target, &travel.models(), eye, &light);
+        log!(
+            "crossed (ready: {}); first frame on the other side after {:.2?}",
+            door.ready,
+            t.elapsed()
+        );
+    }
     let (lo, hi) = scene.bounds();
     let orbit = OrbitCamera::framing(lo, hi);
-    let cam: &dyn Camera = match &args.eye {
+    let cam: &dyn Camera = match &eye {
         Some(eye) => eye,
         None => &orbit,
     };
     let (w, h) = args.size;
-    let img = r.render_scene_to_rgba(&scene.models(), cam, w, h, &lighting(src));
+    let img = r.render_scene_to_rgba(&scene.models(), cam, w, h, &light);
     std::fs::write(out, png::encode_rgba(w, h, &img)).map_err(|e| format!("{}: {e}", out.display()))
 }
 
@@ -673,7 +771,7 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
     let mut scene = match live {
         Some((streamer, _)) => {
             load_clouds(&r, src);
-            Scene::Streamed(streamer)
+            Scene::Streamed(Box::new(streamer))
         }
         None => build_scene(&r, src),
     };
@@ -710,9 +808,10 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
             cam.position = cam.position.lerp(to.into(), t);
         }
         // The streamer's work is part of the frame it happens in.
-        if let (Scene::Streamed(streamer), Some(cam), true) = (&mut scene, &fly, args.streaming) {
-            let update =
-                streamer.update(&r, grid_of(cam.position.x, cam.position.y), UPLOAD_BUDGET);
+        if let (Scene::Streamed(travel), Some(cam), true) = (&mut scene, &fly, args.streaming) {
+            let update = travel
+                .update(&r, cam.position.to_array(), UPLOAD_BUDGET)
+                .cells;
             uploads += update.uploaded;
             uploaded_bytes += update.uploaded_bytes;
             busiest = busiest.max(update.uploaded_bytes);
@@ -816,8 +915,14 @@ struct App {
     error: Option<String>,
     /// Where a streamed exterior is centred while in orbit mode.
     centre: Grid,
-    /// Cells still on their way.
+    /// Cells and interiors still on their way.
     streaming: usize,
+    /// A door the fly camera is close enough to go through.
+    door: Option<fnv_stream::travel::Crossing>,
+    /// Enter was pressed: go through `door` in the next frame.
+    use_door: bool,
+    /// When a door was gone through, until the next frame is shown.
+    crossed: Option<Instant>,
 }
 
 impl App {
@@ -847,7 +952,7 @@ impl App {
             surface,
             config,
             renderer,
-            scene: Scene::Single(model),
+            scene: Scene::Single(Box::new(model)),
             framed: false,
             depth,
         });
@@ -908,9 +1013,9 @@ impl App {
             // Cells arrive over the coming frames.
             Some((streamer, centre)) => {
                 self.centre = centre;
-                Scene::Streamed(streamer)
+                Scene::Streamed(Box::new(streamer))
             }
-            None => Scene::Single(l.renderer.upload(prepared)),
+            None => Scene::Single(Box::new(l.renderer.upload(prepared))),
         };
         log!("uploaded to the GPU in {:.2?}", t.elapsed());
         l.framed = false;
@@ -925,15 +1030,50 @@ impl App {
         // Keep the cells around the camera loaded; frame the orbit camera
         // once something (for a streamed scene, everything) is there.
         let mut settled = self.loading.is_none();
-        if let Scene::Streamed(streamer) = &mut l.scene {
-            let centre = match &self.fly {
-                Some(fly) => grid_of(fly.position.x, fly.position.y),
-                None => self.centre,
+        if let Scene::Streamed(travel) = &mut l.scene {
+            let position = match &self.fly {
+                Some(fly) => fly.position.to_array(),
+                None => cell_centre(self.centre),
             };
-            let update = streamer.update(&l.renderer, centre, UPLOAD_BUDGET);
-            settled = update.pending == 0;
-            self.streaming = update.pending;
+            let update = travel.update(&l.renderer, position, UPLOAD_BUDGET);
+            settled = update.cells.pending == 0;
+            self.streaming = update.pending();
+            // In fly mode a door close by can be gone through with Enter.
+            self.door = self
+                .fly
+                .as_ref()
+                .and_then(|_| travel.crossing(position, DOOR_DISTANCE));
+            if let (Some(door), true) = (self.door, std::mem::take(&mut self.use_door)) {
+                travel.cross(&door);
+                if let Some(fly) = &mut self.fly {
+                    fly.position = fnv_render::camera::Vec3::from(door.position);
+                    fly.position.z += EYE_HEIGHT;
+                    // The game's heading turns clockwise from north (+Y);
+                    // the camera's turns anticlockwise from east (+X).
+                    fly.yaw = std::f32::consts::FRAC_PI_2 - door.rotation[2];
+                    fly.pitch = 0.0;
+                }
+                if let Some(Files::World(world)) = self.src.as_ref().map(|s| &s.files) {
+                    self.light = match door.to {
+                        Space::Interior(cell) => interior_lighting(world, cell),
+                        Space::World(_) => self.src.as_ref().map(lighting).unwrap_or_default(),
+                    };
+                }
+                log!(
+                    "through door {} to {:?}; the other side was {}",
+                    door.door,
+                    door.to,
+                    if door.ready {
+                        "loaded"
+                    } else {
+                        "still loading"
+                    }
+                );
+                self.crossed = Some(Instant::now());
+                self.door = None;
+            }
         }
+        self.use_door = false;
         if settled && !l.framed {
             let (lo, hi) = l.scene.bounds();
             self.home = OrbitCamera::framing(lo, hi);
@@ -989,6 +1129,9 @@ impl App {
         l.window.pre_present_notify();
         l.renderer.gpu.queue.present(frame);
         self.profiler.end_frame();
+        if let Some(crossed) = self.crossed.take() {
+            log!("first frame after the door: {:.2?}", crossed.elapsed());
+        }
 
         if self.last_title.elapsed().as_secs_f32() > 0.5 {
             self.last_title = Instant::now();
@@ -999,6 +1142,11 @@ impl App {
                 l.renderer.gpu.adapter_name(),
                 if self.loading.is_some() {
                     "loading... - ".to_string()
+                } else if let Some(door) = &self.door {
+                    format!(
+                        "door ({}): Enter - ",
+                        if door.ready { "ready" } else { "loading" }
+                    )
                 } else if self.streaming > 0 {
                     format!("streaming {} cells - ", self.streaming)
                 } else {
@@ -1035,6 +1183,7 @@ impl ApplicationHandler for App {
                 if event.state == ElementState::Pressed && !event.repeat {
                     match event.logical_key {
                         Key::Named(NamedKey::Escape) => el.exit(),
+                        Key::Named(NamedKey::Enter) => self.use_door = true,
                         Key::Character(c) if c.eq_ignore_ascii_case("r") => {
                             self.camera = self.home;
                             self.fly = None;
@@ -1149,6 +1298,9 @@ fn run() -> Result<(), String> {
         error: None,
         centre: (0, 0),
         streaming: 0,
+        door: None,
+        use_door: false,
+        crossed: None,
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
