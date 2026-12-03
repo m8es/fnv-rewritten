@@ -6,7 +6,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 
 4K textures, realistic lighting and shadows, hundreds of NPCs in one area, no LOD pop-in, stable 60 fps
 minimum; optimised, stable, quality, organised (stated 2026-12-03; acceptance scenes in docs/rendering.md).
-Target machine: the owner's PC and GPU; other hardware later.
+Target machine: the owner's PC (RTX 5090, 32 GB VRAM); other hardware later.
 Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
 streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
 to reach them.
@@ -17,8 +17,11 @@ to reach them.
       (each waited for on the GPU) and reports mean/p50/p95/p99/max and whether 60 fps is met.
 - [ ] Get the first numbers from the owner's GPU (MO2 entry "FNV Rewritten - Benchmark"; the log names the
       adapter); in-window timing overlay (CPU and GPU time per pass).
-- [ ] GPU-driven drawing: persistent instance buffer, frustum culling, one indirect draw per material
-      bucket; draw calls flat as view distance grows.
+- [x] Frustum culling per instance on the CPU: each mesh's instances in view are packed to the front of
+      its instance buffer every frame (no per-frame allocation); meshes with nothing in view cost no draw.
+- [ ] GPU-driven drawing: one shared instance buffer, culling in a compute pass (frustum + Hi-Z occlusion),
+      one indirect draw per material bucket; merge terrain batches per cell; draw calls flat as view
+      distance grows.
 - [ ] Async streaming: cells, meshes and textures loaded on the job system with distance/view priority;
       uploads split across frames with a per-frame byte budget.
 - [ ] Texture streaming: mip residency by screen coverage under a VRAM budget; verified with 4096² textures.
@@ -475,3 +478,6 @@ to reach them.
   useful for comparing against itself): Goodsprings radius 3 at 1280x720 is 1,711 draw calls, 5,747
   instances and 2.46 M triangles a frame with nothing culled; mean 407 ms. The owner said to target their
   GPU; the benchmark log names the adapter when they run it.
+- 2026-12-03: The owner's GPU is an RTX 5090. Frustum culling: the Goodsprings benchmark flight goes from
+  2.46 M triangles and 1,711 draws a frame to 1.02 M and 1,406 in view on average. Draw calls barely fall
+  because the 1,099 terrain batches are one per cell layer and most cells are in view: merging them is next.

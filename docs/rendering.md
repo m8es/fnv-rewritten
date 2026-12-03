@@ -12,7 +12,7 @@ Status: design, 2026-12-03.
 
 ## The owner's targets (2026-12-03)
 
-**Target machine: the owner's PC and its GPU.** The engine is built for the owner first; tuning for
+**Target machine: the owner's PC with an NVIDIA GeForce RTX 5090 (32 GB of video memory).** The engine is built for the owner first; tuning for
 other hardware waits until the owner is satisfied with it on theirs.
 
 Stated by the owner; every design decision is checked against them. Each has a test scene that must

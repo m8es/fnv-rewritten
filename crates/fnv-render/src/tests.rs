@@ -522,3 +522,62 @@ fn offscreen_frames_and_stats() {
         r.render_offscreen(&target, &model, &cam, &Lighting::default());
     }
 }
+
+#[test]
+fn instances_out_of_view_are_not_drawn() {
+    let Some(r) = renderer() else { return };
+    // Four cubes in a row along X, 10,000 units apart.
+    let transforms: Vec<glam::Mat4> = (0..4)
+        .map(|i| glam::Mat4::from_translation(glam::Vec3::new(i as f32 * 10_000.0, 0.0, 0.0)))
+        .collect();
+    let batches = [cube()];
+    let model = r.load_instanced(
+        &[MeshInstances {
+            batches: &batches,
+            transforms: &transforms,
+        }],
+        &mut |_| None,
+    );
+    assert_eq!((model.stats().instances, model.drawn().instances), (4, 0));
+    let target = r.offscreen(64, 64);
+    let light = Lighting::default();
+    let look = |position: glam::Vec3, yaw: f32| FlyCamera {
+        position,
+        yaw,
+        pitch: 0.0,
+        fov_y: 50f32.to_radians(),
+    };
+
+    // From behind the row looking along it: all four.
+    let behind = look(glam::Vec3::new(-2_000.0, 0.0, 0.0), 0.0);
+    r.render_offscreen(&target, &model, &behind, &light);
+    assert_eq!(model.drawn().instances, 4);
+    assert_eq!(model.drawn().triangles, 48);
+
+    // Between the second and third, looking on along the row: two.
+    let between = look(glam::Vec3::new(15_000.0, 0.0, 0.0), 0.0);
+    r.render_offscreen(&target, &model, &between, &light);
+    assert_eq!(model.drawn().instances, 2);
+
+    // Looking away from the row: none, and no draw call.
+    let away = look(glam::Vec3::new(-2_000.0, 0.0, 0.0), std::f32::consts::PI);
+    r.render_offscreen(&target, &model, &away, &light);
+    assert_eq!((model.drawn().instances, model.drawn().draws), (0, 0));
+
+    // Back to seeing everything: the picture matches a fresh, unculled
+    // model's, so the instance buffer was restored correctly.
+    let fresh = r.load_instanced(
+        &[MeshInstances {
+            batches: &batches,
+            transforms: &transforms,
+        }],
+        &mut |_| None,
+    );
+    let a = r.render_to_rgba(&model, &behind, 64, 64, &light);
+    let b = r.render_to_rgba(&fresh, &behind, 64, 64, &light);
+    assert_eq!(a, b);
+    // And a partly culled view matches too (the visible two are drawn).
+    let a = r.render_to_rgba(&model, &between, 64, 64, &light);
+    let b = r.render_to_rgba(&fresh, &between, 64, 64, &light);
+    assert_eq!(a, b);
+}

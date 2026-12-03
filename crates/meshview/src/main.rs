@@ -549,13 +549,14 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
     let target = r.offscreen(w, h);
     let stats = model.stats();
     log!(
-        "{w}x{h}, {} draw calls, {} instances, {} triangles per frame",
+        "{w}x{h}; scene: {} draw calls, {} instances, {} triangles",
         stats.draws,
         stats.instances,
         stats.triangles
     );
     let orbit = OrbitCamera::framing(model.bounds_min, model.bounds_max);
     let mut times = Vec::with_capacity(frames as usize);
+    let (mut draws, mut triangles) = (0u64, 0u64);
     // A few frames first, so one-time work is not counted.
     for frame in 0..frames + BENCH_WARMUP {
         let t = frame.saturating_sub(BENCH_WARMUP) as f32 / frames.max(2).saturating_sub(1) as f32;
@@ -576,10 +577,18 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
         }
         if frame >= BENCH_WARMUP {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
+            let drawn = model.drawn();
+            draws += drawn.draws as u64;
+            triangles += drawn.triangles;
         }
     }
     let summary = fnv_profile::Summary::of(&times, &mut Vec::new());
     let over = times.iter().filter(|t| **t > FRAME_BUDGET_MS).count();
+    log!(
+        "in view on average: {} draw calls, {} triangles per frame",
+        draws / frames as u64,
+        triangles / frames as u64
+    );
     log!(
         "{} frames: mean {:.2} ms, p50 {:.2}, p95 {:.2}, p99 {:.2}, max {:.2}",
         summary.samples,

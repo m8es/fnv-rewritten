@@ -8,7 +8,7 @@ use crate::texture::{self, GpuTexture};
 use fnv_nif::Batch;
 use fnv_nif::BlendFactor;
 use glam::Vec3;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use wgpu::util::DeviceExt;
@@ -85,6 +85,8 @@ struct DrawItem {
     /// Per-instance model matrices, shared by every batch of one mesh.
     instances: std::rc::Rc<wgpu::Buffer>,
     instance_count: u32,
+    /// Index of the mesh's [`InstanceSet`] in the model.
+    set: usize,
     material: wgpu::BindGroup,
     /// The material uniform and the values written to it at load.
     material_buffer: wgpu::Buffer,
@@ -100,9 +102,25 @@ pub struct MeshInstances<'a> {
     pub transforms: &'a [glam::Mat4],
 }
 
+/// Every place one mesh is drawn, kept on the CPU for culling.
+struct InstanceSet {
+    buffer: Rc<wgpu::Buffer>,
+    /// Model matrices, in the order they were given.
+    matrices: Vec<[f32; 16]>,
+    /// World-space bounding sphere of each instance (centre, radius).
+    spheres: Vec<[f32; 4]>,
+    /// Instances in view this frame; they are the first ones in `buffer`.
+    visible: Cell<u32>,
+    /// `buffer` holds every instance in the given order.
+    holds_all: Cell<bool>,
+}
+
 /// GPU resources for one loaded model.
 pub struct Model {
     items: Vec<DrawItem>,
+    sets: Vec<InstanceSet>,
+    /// What the last frame drew after culling.
+    drawn: Cell<ModelStats>,
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
 }
@@ -130,6 +148,37 @@ impl Model {
         }
         stats
     }
+
+    /// What the last frame actually drew, after culling what was out of
+    /// view. Zero before the first frame.
+    pub fn drawn(&self) -> ModelStats {
+        self.drawn.get()
+    }
+}
+
+/// The six planes of a view-projection matrix's frustum, normalised,
+/// pointing inwards (depth range 0 to 1).
+fn frustum_planes(view_projection: &glam::Mat4) -> [glam::Vec4; 6] {
+    let (r0, r1, r2, r3) = (
+        view_projection.row(0),
+        view_projection.row(1),
+        view_projection.row(2),
+        view_projection.row(3),
+    );
+    [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2].map(|p| {
+        let length = p.truncate().length();
+        if length > 0.0 {
+            p / length
+        } else {
+            p
+        }
+    })
+}
+
+/// Whether a sphere is at least partly inside all six planes.
+fn sphere_in_frustum(planes: &[glam::Vec4; 6], sphere: &[f32; 4]) -> bool {
+    let centre = glam::Vec4::new(sphere[0], sphere[1], sphere[2], 1.0);
+    planes.iter().all(|p| p.dot(centre) >= -sphere[3])
 }
 
 /// A colour and depth target that is not a window, kept between frames.
@@ -150,6 +199,8 @@ pub struct Renderer {
     opaque: wgpu::RenderPipeline,
     cloud_pipeline: wgpu::RenderPipeline,
     /// Cloud layer geometry (`meshes\\sky\\clouds.nif`), one item per layer.
+    /// Reused each frame for the instance matrices that are in view.
+    cull_scratch: RefCell<Vec<u8>>,
     clouds: RefCell<Option<Model>>,
     /// Sky dome geometry (`meshes\\sky\\atmosphere.nif`).
     sky_dome: RefCell<Option<Model>>,
@@ -359,6 +410,7 @@ impl Renderer {
             gpu,
             opaque,
             cloud_pipeline,
+            cull_scratch: RefCell::new(Vec::new()),
             clouds: RefCell::new(None),
             sky_dome: RefCell::new(None),
             sun,
@@ -418,6 +470,7 @@ impl Renderer {
     ) -> Model {
         let device = &self.gpu.device;
         let mut items = Vec::new();
+        let mut sets: Vec<InstanceSet> = Vec::new();
         // Keyed by lowercase path and colour space.
         let mut cache: HashMap<(String, bool), Option<GpuTexture>> = HashMap::new();
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -438,6 +491,43 @@ impl Renderer {
                     usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 },
             ));
+            // The mesh's bounding sphere, placed at every instance.
+            let (mut mlo, mut mhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for p in m.batches.iter().flat_map(|b| &b.positions) {
+                mlo = mlo.min(Vec3::from(*p));
+                mhi = mhi.max(Vec3::from(*p));
+            }
+            let centre = if mlo.x <= mhi.x {
+                (mlo + mhi) / 2.0
+            } else {
+                Vec3::ZERO
+            };
+            let radius = m
+                .batches
+                .iter()
+                .flat_map(|b| &b.positions)
+                .map(|p| Vec3::from(*p).distance(centre))
+                .fold(0.0f32, f32::max);
+            sets.push(InstanceSet {
+                buffer: instances.clone(),
+                matrices: m.transforms.iter().map(|t| t.to_cols_array()).collect(),
+                spheres: m
+                    .transforms
+                    .iter()
+                    .map(|t| {
+                        let c = t.transform_point3(centre);
+                        let scale = t
+                            .x_axis
+                            .truncate()
+                            .length()
+                            .max(t.y_axis.truncate().length())
+                            .max(t.z_axis.truncate().length());
+                        [c.x, c.y, c.z, radius * scale]
+                    })
+                    .collect(),
+                visible: Cell::new(m.transforms.len() as u32),
+                holds_all: Cell::new(true),
+            });
             for b in m.batches {
                 let indices = mesh::pack_indices(b);
                 if indices.is_empty() {
@@ -534,6 +624,7 @@ impl Renderer {
                     }),
                     instances: instances.clone(),
                     instance_count: m.transforms.len() as u32,
+                    set: sets.len() - 1,
                     material,
                     material_buffer,
                     params,
@@ -548,6 +639,8 @@ impl Renderer {
         }
         Model {
             items,
+            sets,
+            drawn: Cell::new(ModelStats::default()),
             bounds_min: lo,
             bounds_max: hi,
         }
@@ -691,6 +784,38 @@ impl Renderer {
         self.gpu.queue.write_buffer(&self.frame_buffer, 0, &bytes);
     }
 
+    /// Work out which instances of `model` are in view and put them at
+    /// the front of each mesh's instance buffer. A mesh whose instances
+    /// are all in view keeps its buffer as it is.
+    fn cull(&self, model: &Model, view_projection: &glam::Mat4) {
+        let planes = frustum_planes(view_projection);
+        let mut scratch = self.cull_scratch.borrow_mut();
+        for set in &model.sets {
+            scratch.clear();
+            let mut visible = 0u32;
+            for (matrix, sphere) in set.matrices.iter().zip(&set.spheres) {
+                if sphere_in_frustum(&planes, sphere) {
+                    visible += 1;
+                    scratch.extend(matrix.iter().flat_map(|v| v.to_le_bytes()));
+                }
+            }
+            let all = visible as usize == set.matrices.len();
+            if visible > 0 && !(all && set.holds_all.get()) {
+                self.gpu.queue.write_buffer(&set.buffer, 0, &scratch);
+                set.holds_all.set(all);
+            }
+            set.visible.set(visible);
+        }
+        let mut drawn = ModelStats::default();
+        for item in &model.items {
+            let visible = model.sets[item.set].visible.get() as u64;
+            drawn.draws += (visible > 0) as usize;
+            drawn.instances += visible;
+            drawn.triangles += item.index_count as u64 / 3 * visible;
+        }
+        model.drawn.set(drawn);
+    }
+
     /// Record drawing `model` into `target`.
     pub fn draw(
         &self,
@@ -703,6 +828,7 @@ impl Renderer {
         let (aspect, clear) = (target.aspect, target.clear);
         let (target, depth) = (target.color, target.depth);
         self.write_frame(camera, aspect, light);
+        self.cull(model, &camera.view_projection(aspect));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("model"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -761,11 +887,15 @@ impl Renderer {
                         current = Some(p);
                     }
                 }
+                let visible = model.sets[item.set].visible.get();
+                if visible == 0 {
+                    continue;
+                }
                 pass.set_bind_group(1, &item.material, &[]);
                 pass.set_vertex_buffer(0, item.vertices.slice(..));
                 pass.set_vertex_buffer(1, item.instances.slice(..));
                 pass.set_index_buffer(item.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..item.index_count, 0, 0..item.instance_count);
+                pass.draw_indexed(0..item.index_count, 0, 0..visible);
             }
         }
     }
