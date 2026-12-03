@@ -8,6 +8,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       `cargo build --release` on `ubuntu-latest` and `windows-latest`.
 - [x] `fnv-esm`: typed subrecord readers (little-endian structs, lstring/zstring, form-ID arrays) and
       a `RecordType` enum covering all 107 record types found in FalloutNV.esm.
+- [ ] Script command name table: map each vanilla opcode (0x1000–0x127B, console 0x0100–0x01CD) to its
+      name, short name and parameter list, so the disassembler prints `Disable` instead of `0x1022`.
+      Build it from public GECK documentation and the game's behaviour; don't copy the decomp's enum.
 - [ ] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
       a global index; overrides resolve last-loaded-wins).
 - [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
@@ -17,7 +20,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       (versioned interface queries, `extern "C"` load/query entry points), event dispatch, co-save
       format. Study the xNVSE sources (github.com/xNVSE/NVSE) and the decomp's script runner
       for behaviour; write original code.
-- [ ] `fnv-esm`: `SCPT` + `SCTX`/`SCDA` parsing and a bytecode disassembler that names vanilla and
+- [x] `fnv-esm`: `SCPT` + `SCTX`/`SCDA` parsing and a bytecode disassembler that names vanilla and
       NVSE opcodes; run it over every script in FalloutNV.esm + DLC without unknown opcodes.
 - [ ] `fnv-bsa`: BSA v104 reader (folder/file hash tables, compressed files, embedded names flag),
       with an `esmdump`-style `bsadump` CLI.
@@ -49,3 +52,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: `docs/fnvse64.md`: extender design (opcode space, registry, value model, C plugin ABI with
   typed hook points instead of memory patches, built-in command sets, co-save import). xNVSE has no
   license file, so it is used only to learn interfaces and behaviour; no code from it.
+- 2026-12-03: `fnv_esm::script`: SCHR/SCDA/SCTX/SLSD/SCVR/SCRO/SCRV grouping, statement splitter,
+  opcode ranges, disassembler; `esmdump --scripts`. All 6 masters with scripts split cleanly (14,509
+  scripts, 142,164 statements, 0 framing errors, 0 SCHR size mismatches). Found 0x127B (`SystemSave`)
+  in 5 shipped scripts, one past the game's own end-of-functions marker, so vanilla ends at 0x127B.
+  Statement opcodes: only 9 of 16 appear in compiled data.

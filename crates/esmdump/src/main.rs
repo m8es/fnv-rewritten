@@ -4,8 +4,11 @@
 //! esmdump <plugin.esm>                 header + record counts per type
 //! esmdump <plugin.esm> --list [SIG]    one line per record (optionally one type)
 //! esmdump <plugin.esm> --verify        inflate + parse every record, report errors
+//! esmdump <plugin.esm> --scripts [EDID] split every script into statements; opcode stats
+//!                                       (with an EditorID: disassemble that record's scripts)
 //! ```
 
+use fnv_esm::script::{self, EmbeddedScript, OpcodeRange};
 use fnv_esm::{Plugin, Sig};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -74,6 +77,7 @@ fn main() -> ExitCode {
             }
             Ok(())
         }),
+        Some("--scripts") => scripts(&plugin, args.get(2).map(String::as_str)),
         Some("--verify") => {
             let (mut n, mut subs, mut z) = (0usize, 0usize, 0usize);
             let r = plugin.for_each_record(|_, r| {
@@ -115,4 +119,66 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn scripts(plugin: &Plugin, only: Option<&str>) -> fnv_esm::Result<()> {
+    let (mut n_scripts, mut n_empty, mut n_statements, mut n_bad_size) =
+        (0usize, 0usize, 0usize, 0usize);
+    let mut ranges: BTreeMap<OpcodeRange, usize> = BTreeMap::new();
+    let mut distinct: BTreeMap<OpcodeRange, std::collections::BTreeSet<u16>> = BTreeMap::new();
+    plugin.for_each_record(|_, r| {
+        let subs = r.subrecords()?;
+        if !subs.iter().any(|s| s.sig == Sig(*b"SCHR")) {
+            return Ok(());
+        }
+        let edid = subs
+            .iter()
+            .find(|s| s.sig == Sig(*b"EDID"))
+            .map(|s| s.as_zstring())
+            .unwrap_or_default();
+        for (i, sc) in EmbeddedScript::all_in(&subs)?.iter().enumerate() {
+            if let Some(want) = only {
+                if want.eq_ignore_ascii_case(&edid) {
+                    println!(
+                        "\n{} {} {} script #{i} ({:?})",
+                        r.sig, r.form_id, edid, sc.header.script_type
+                    );
+                    print!("{}", script::disassemble(sc)?);
+                }
+                continue;
+            }
+            if sc.bytecode.is_empty() {
+                n_empty += 1;
+                continue;
+            }
+            n_scripts += 1;
+            if sc.header.compiled_size as usize != sc.bytecode.len() {
+                n_bad_size += 1;
+            }
+            for st in sc.statements().map_err(|e| {
+                eprintln!("{} {} {edid} script #{i}: {e}", r.sig, r.form_id);
+                e
+            })? {
+                n_statements += 1;
+                *ranges.entry(st.range()).or_default() += 1;
+                distinct.entry(st.range()).or_default().insert(st.opcode);
+            }
+        }
+        Ok(())
+    })?;
+    if only.is_none() {
+        println!(
+            "scripts:     {n_scripts} with bytecode, {n_empty} empty, {n_statements} statements"
+        );
+        println!("size checks: {n_bad_size} scripts where SCHR compiled size != SCDA length\n");
+        println!("range        statements  distinct opcodes");
+        for (range, n) in &ranges {
+            println!(
+                "{:<12} {n:>10}  {:>16}",
+                format!("{range:?}"),
+                distinct[range].len()
+            );
+        }
+    }
+    Ok(())
 }

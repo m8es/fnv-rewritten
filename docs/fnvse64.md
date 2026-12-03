@@ -25,8 +25,8 @@ numbering exactly, so bytecode compiled by the GECK (with or without NVSE) runs 
 |---|---|
 | 0x0010–0x001F | Statement opcodes: `begin`, `end`, `short`/`long`/`float`/`ref` declarations, `set`, `if`, `else`, `elseif`, `endif`, `while`, `endwhile`, reference prefix, `scriptname`, `return` |
 | 0x0100–0x01CD | Console commands (206) |
-| 0x1000–0x127A | Vanilla script functions (end of section 0x127B) |
-| 0x127B–0x13FF | Unused padding NVSE reserves for the original developer |
+| 0x1000–0x127B | Vanilla script functions. The game's end-of-section marker is 0x127B, but 0x127B is itself used by `SystemSave` in five shipped endgame scripts |
+| 0x127C–0x13FF | Unused padding NVSE reserves for the original developer |
 | 0x1400–… | NVSE / xNVSE commands, in xNVSE's registration order |
 | Plugin ranges | Blocks the NVSE team assigns to each plugin (JIP LN, JohnnyGuitar, ShowOff, kNVSE…). Registered by the plugin that owns them. |
 | 0x2000 | Debug/test range; never appears in released mods |

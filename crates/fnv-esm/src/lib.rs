@@ -20,6 +20,7 @@
 pub mod inflate;
 mod reader;
 mod record_type;
+pub mod script;
 
 pub use reader::SubReader;
 pub use record_type::RecordType;
