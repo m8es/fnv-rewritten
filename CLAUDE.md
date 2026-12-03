@@ -46,6 +46,10 @@ Wastelands is a first-class, always-tested load order, and massive overhauls (Th
 New California) must work on top of it; so the script extender (FNVSE64) and scale without fixed
 limits are core requirements, not extras.
 
+Workshop mode (docs/workshop.md): a Fallout 4-style build mode at some locations is a planned,
+optional engine feature, defined by plugin data and driven by scripts, built after the base game
+plays; it must leave vanilla behaviour untouched when unused, and uses nothing from Fallout 4.
+
 Performance and stability come before features. No blocking I/O on the main thread, no per-frame
 allocations in hot paths, data-oriented layouts for anything iterated per frame, and a benchmark
 for every system that runs per frame. Default behaviour and look are faithful to the original;

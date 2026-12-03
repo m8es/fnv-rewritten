@@ -10,6 +10,7 @@ Target machine: the owner's PC (RTX 5090, 32 GB VRAM); other hardware later.
 Mods: any Nexus mod installs and works unmodified and stays editable with community tools (docs/mods.md).
 Tale of Two Wastelands integrated; The Frontier, Fallout: New California and similar overhauls on top
 without issue (docs/mods.md).
+Workshop mode: Fallout 4-style building at some locations, as an optional engine feature (docs/workshop.md).
 Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
 streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
 to reach them.
@@ -35,6 +36,9 @@ to reach them.
       `foreach`, arrays, strings, user-defined functions, event handlers) in fnv-script; lift fixed limits
       (archives, open files, loaded cells); TTW start-up checks. Needs from the owner: are TTW, The
       Frontier and New California installed in MO2 (and Fallout 3 GOTY for TTW)?
+- [ ] Workshop mode (docs/workshop.md), after the base game plays: run-time references (PlaceAtMe,
+      MarkForDelete, saved changes) are its first building block and are needed by the base game anyway.
+      Needs from the owner: which locations, and how much settlement simulation beyond building.
 - [ ] Mod compatibility track (docs/mods.md): engine cache folder for derived data; start-up report of
       plugins/NVSE plugin requirements a load order needs; a compatibility list over the owner's MO2
       mods; tolerance tests with real mod files.
@@ -530,3 +534,6 @@ to reach them.
   Frontier, Fallout: New California) addable on top without issue. Recorded in docs/mods.md with what it
   demands: the script extender natively (TTW will not start without NVSE and JIP LN), scale without fixed
   limits, and exact behaviour. The engine never bundles TTW or Fallout 3 content.
+- 2026-12-03: The owner added a goal: Fallout 4's workshop mode at some locations. Sketched in
+  docs/workshop.md as an optional, original engine feature: locations and build catalogues are plugin
+  data, scripts drive it through extender commands and events, vanilla is untouched when it is unused.
