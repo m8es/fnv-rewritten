@@ -255,6 +255,10 @@ fn fuzz_parsers_never_panic() {
     gmst.extend(sub(b"DATA", &1.0f32.to_le_bytes()));
     let mut glob = sub(b"FNAM", b"s");
     glob.extend(sub(b"FLTV", &3.0f32.to_le_bytes()));
+    let mut weap = sub(b"DATA", &[1; 15]);
+    weap.extend(sub(b"DNAM", &[2; 204]));
+    weap.extend(sub(b"CRDT", &[3; 16]));
+    weap.extend(sub(b"NAM0", &[4; 4]));
     let mut wrld = sub(b"EDID", b"World\0");
     wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
@@ -269,6 +273,7 @@ fn fuzz_parsers_never_panic() {
         (b"WRLD", wrld),
         (b"GMST", gmst),
         (b"GLOB", glob),
+        (b"WEAP", weap),
     ];
     let bodies: Vec<Vec<u8>> = bases.iter().map(|(_, b)| b.clone()).collect();
     let mut n = 0usize;
@@ -290,6 +295,7 @@ fn fuzz_parsers_never_panic() {
             let _ = Climate::parse(r, p);
             let _ = GameSetting::parse(r, p);
             let _ = Global::parse(r, p);
+            let _ = Weapon::parse(r, p);
             Ok(())
         });
     });
@@ -348,4 +354,75 @@ fn globals_store_floats_with_a_declared_type() {
     let lo = load(&[record(b"GLOB", 0, 0x0100_0801, &bad)]);
     let (p, r) = first(&lo);
     assert!(Global::parse(&r, p).is_err());
+}
+
+#[test]
+fn weapons_read_data_handling_and_criticals() {
+    let mut data = 100i32.to_le_bytes().to_vec(); // value
+    data.extend_from_slice(&250i32.to_le_bytes()); // health
+    data.extend_from_slice(&3.5f32.to_le_bytes()); // weight
+    data.extend_from_slice(&18i16.to_le_bytes()); // damage
+    data.push(13); // clip
+    let mut dnam = vec![0u8; 204];
+    let put = |d: &mut Vec<u8>, o: usize, b: &[u8]| d[o..o + b.len()].copy_from_slice(b);
+    put(&mut dnam, 0, &[3]);
+    put(&mut dnam, 36, &0x0100_0901u32.to_le_bytes()); // projectile in Mod.esp
+    put(&mut dnam, 42, &[1]);
+    put(&mut dnam, 64, &2.5f32.to_le_bytes());
+    put(&mut dnam, 104, &41i32.to_le_bytes()); // Guns
+    put(&mut dnam, 116, &0.0f32.to_le_bytes()); // limb multiplier 0 -> 1
+    put(&mut dnam, 120, &(-1i32).to_le_bytes());
+    put(&mut dnam, 200, &25u32.to_le_bytes());
+    let mut crdt = 22u16.to_le_bytes().to_vec();
+    crdt.extend_from_slice(&[0, 0]);
+    crdt.extend_from_slice(&1.5f32.to_le_bytes());
+    crdt.extend_from_slice(&[1, 0, 0, 0]);
+    crdt.extend_from_slice(&0x0000_0777u32.to_le_bytes());
+    let mut body = sub(b"EDID", b"Weap9mm\0");
+    body.extend(sub(b"FULL", b"9mm Pistol\0"));
+    body.extend(sub(b"NAM0", &0x0000_0555u32.to_le_bytes()));
+    body.extend(sub(b"DATA", &data));
+    body.extend(sub(b"DNAM", &dnam));
+    body.extend(sub(b"CRDT", &crdt));
+    let lo = load(&[record(b"WEAP", 0, 0x0100_0800, &body)]);
+    let (p, r) = first(&lo);
+    let w = Weapon::parse(&r, p).unwrap();
+    assert_eq!(
+        (w.value, w.health, w.weight, w.damage, w.clip_size),
+        (100, 250, 3.5, 18, 13)
+    );
+    assert_eq!(w.name.as_deref(), Some("9mm Pistol"));
+    assert_eq!(w.ammo, Some(GlobalFormId(0x555)));
+    assert_eq!(w.projectile, Some(GlobalFormId(0x0100_0901)));
+    assert_eq!(
+        (w.animation_type, w.projectiles_per_shot, w.shots_per_second),
+        (3, 1, 2.5)
+    );
+    assert_eq!(
+        (w.skill, w.limb_damage_multiplier, w.resistance),
+        (41, 1.0, None)
+    );
+    assert_eq!(w.skill_requirement, 25);
+    assert_eq!(
+        w.critical,
+        Critical {
+            damage: 22,
+            chance_multiplier: 1.5,
+            effect_on_death_only: true,
+            effect: Some(GlobalFormId(0x777))
+        }
+    );
+
+    // An older, shorter DNAM: the rest is zero, skill falls back to Unarmed.
+    let mut short = sub(b"DNAM", &[0u8; 100]);
+    short.extend(sub(b"DATA", &data));
+    let lo = load(&[record(b"WEAP", 0, 0x0100_0801, &short)]);
+    let (p, r) = first(&lo);
+    let w = Weapon::parse(&r, p).unwrap();
+    assert_eq!((w.skill, w.skill_requirement), (45, 0));
+    // Longer than any known layout: an error.
+    let long = sub(b"DNAM", &[0u8; 205]);
+    let lo = load(&[record(b"WEAP", 0, 0x0100_0802, &long)]);
+    let (p, r) = first(&lo);
+    assert!(Weapon::parse(&r, p).is_err());
 }

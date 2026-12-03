@@ -219,3 +219,68 @@ fn every_game_setting_and_global_parses() {
         .unwrap();
     assert_eq!(scale.value, 30.0, "the game runs 30x real time");
 }
+
+/// Every weapon in the official masters parses, with sane handling values.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn every_weapon_parses() {
+    use fnv_records::Weapon;
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    for name in [
+        "FalloutNV.esm",
+        "DeadMoney.esm",
+        "HonestHearts.esm",
+        "OldWorldBlues.esm",
+        "LonesomeRoad.esm",
+        "GunRunnersArsenal.esm",
+    ] {
+        if let Ok(Ok(p)) = Plugin::open(dir.join(name)) {
+            lo.add(name, p).unwrap();
+        }
+    }
+    let mut weapons = Vec::new();
+    for p in lo.plugins() {
+        p.plugin
+            .for_each_record(|_, r| {
+                if r.record_type() == RecordType::Weap {
+                    weapons.push(Weapon::parse(r, p)?);
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let find = |id: &str| {
+        weapons
+            .iter()
+            .rev()
+            .find(|w| w.editor_id.as_deref() == Some(id))
+    };
+    for id in ["WeapNV9mmPistol", "WeapNVVarmintRifle", "WeapNVMachete"] {
+        if let Some(w) = find(id) {
+            eprintln!(
+                "{id}: dmg {} clip {} min spread {} spread {} rate {} reload {} ap {} sight {} range {}..{}",
+                w.damage, w.clip_size, w.min_spread, w.spread, w.shots_per_second,
+                w.reload_time, w.action_points, w.sight_fov, w.min_range, w.max_range
+            );
+        }
+    }
+    eprintln!("{} weapons", weapons.len());
+    assert!(weapons.len() > 300);
+    for w in &weapons {
+        assert!((32..=45).contains(&w.skill), "{:?}", w.editor_id);
+        assert!(w.limb_damage_multiplier.is_finite() && w.limb_damage_multiplier > 0.0);
+        assert!(w.weight >= 0.0 && w.damage >= 0, "{:?}", w.editor_id);
+    }
+    let pistol = find("WeapNV9mmPistol").unwrap();
+    assert_eq!(
+        (pistol.clip_size, pistol.skill),
+        (13, 41),
+        "13 rounds, Guns"
+    );
+    let varmint = find("WeapNVVarmintRifle").unwrap();
+    assert_eq!(varmint.clip_size, 5);
+}

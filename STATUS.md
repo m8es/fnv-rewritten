@@ -24,7 +24,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
-- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB` done): `WEAP` (DNAM/CRDT), `AMMO`, `ARMO`, `ALCH`, `NPC_`,
+- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP` done): `AMMO`, `ARMO`, `ALCH`, `NPC_`,
       `CREA`, `RACE`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`, `FACT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
@@ -255,3 +255,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: fnv-records: GMST (type from the EditorID's first letter; DATA zstring or 4 bytes) and GLOB
   (FNAM s/l/f, FLTV always a float). FalloutNV.esm overrides 648 settings (458 f, 60 i, 130 s; no b/u),
   218 globals, TimeScale 30. Records crate gained its fuzz test.
+- 2026-12-03: WEAP: DATA 15 bytes, DNAM 204 (shorter older layouts zero-filled with 0.1/0.5 s semi-auto
+  delays, like the game; skill outside 32..=45 -> 45, non-resistance -> none, limb mult <= 0 -> 1), CRDT 16.
+  502 weapons in the 6 big masters; 9mm Pistol 16 dmg / 13 rounds / 17 AP / min spread 0.7, Varmint Rifle
+  18 dmg / 5 rounds. The field at DNAM+20 is 0 on these; min spread (+16) is the one in use.
