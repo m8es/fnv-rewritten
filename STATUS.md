@@ -19,9 +19,12 @@ to reach them.
       adapter); in-window timing overlay (CPU and GPU time per pass).
 - [x] Frustum culling per instance on the CPU: each mesh's instances in view are packed to the front of
       its instance buffer every frame (no per-frame allocation); meshes with nothing in view cost no draw.
-- [ ] GPU-driven drawing: one shared instance buffer, culling in a compute pass (frustum + Hi-Z occlusion),
-      one indirect draw per material bucket; merge terrain batches per cell; draw calls flat as view
-      distance grows.
+- [ ] GPU-driven drawing, designed for the target GPU: material textures in one binding array (bindless)
+      so batches that differ only by texture share a draw; one shared instance buffer; culling in a compute
+      pass (frustum + Hi-Z occlusion); indirect draws. Terrain becomes one draw per cell with a splat shader
+      reading its layers from the binding array (now 1,099 terrain draws for 49 cells). The software
+      renderer used in CI has no binding arrays, so the current per-batch path stays as the fallback and
+      both are tested.
 - [ ] Async streaming: cells, meshes and textures loaded on the job system with distance/view priority;
       uploads split across frames with a per-frame byte budget.
 - [ ] Texture streaming: mip residency by screen coverage under a VRAM budget; verified with 4096² textures.
@@ -481,3 +484,6 @@ to reach them.
 - 2026-12-03: The owner's GPU is an RTX 5090. Frustum culling: the Goodsprings benchmark flight goes from
   2.46 M triangles and 1,711 draws a frame to 1.02 M and 1,406 in view on average. Draw calls barely fall
   because the 1,099 terrain batches are one per cell layer and most cells are in view: merging them is next.
+- 2026-12-03: The benchmark also reports the CPU share of each frame (preparing and submitting), so the
+  owner's run shows whether the CPU side or the GPU is the limit. Installed on the PC: build 73dcd6b with
+  the "FNV Rewritten - Benchmark" MO2 entry.

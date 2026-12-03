@@ -971,20 +971,25 @@ impl Renderer {
     }
 
     /// Draw one frame offscreen and wait until the GPU has finished it,
-    /// so the time this call takes is the whole cost of the frame.
+    /// so the time this call takes is the whole cost of the frame. Returns
+    /// how long this thread spent preparing and submitting the frame; the
+    /// rest of the call is waiting for the GPU.
     pub fn render_offscreen(
         &self,
         target: &Offscreen,
         model: &Model,
         camera: &dyn Camera,
         light: &Lighting,
-    ) {
+    ) -> std::time::Duration {
+        let start = std::time::Instant::now();
         let encoder = self.encode_offscreen(target, model, camera, light);
         self.gpu.queue.submit([encoder.finish()]);
+        let prepared = start.elapsed();
         let _ = self.gpu.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: None,
         });
+        prepared
     }
 
     /// Render offscreen and read the image back as RGBA8 (rows top to bottom).

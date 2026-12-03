@@ -556,27 +556,29 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
     );
     let orbit = OrbitCamera::framing(model.bounds_min, model.bounds_max);
     let mut times = Vec::with_capacity(frames as usize);
+    let mut cpu_times = Vec::with_capacity(frames as usize);
     let (mut draws, mut triangles) = (0u64, 0u64);
     // A few frames first, so one-time work is not counted.
     for frame in 0..frames + BENCH_WARMUP {
         let t = frame.saturating_sub(BENCH_WARMUP) as f32 / frames.max(2).saturating_sub(1) as f32;
         let start = Instant::now();
-        match &args.eye {
+        let cpu = match &args.eye {
             Some(eye) => {
                 let mut cam = FlyCamera { ..*eye };
                 if let Some(to) = to {
                     cam.position = cam.position.lerp(to.into(), t);
                 }
-                r.render_offscreen(&target, &model, &cam, &light);
+                r.render_offscreen(&target, &model, &cam, &light)
             }
             None => {
                 let mut cam = OrbitCamera { ..orbit };
                 cam.yaw += t * std::f32::consts::TAU;
-                r.render_offscreen(&target, &model, &cam, &light);
+                r.render_offscreen(&target, &model, &cam, &light)
             }
-        }
+        };
         if frame >= BENCH_WARMUP {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
+            cpu_times.push(cpu.as_secs_f64() * 1000.0);
             let drawn = model.drawn();
             draws += drawn.draws as u64;
             triangles += drawn.triangles;
@@ -597,6 +599,13 @@ fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Re
         summary.p95,
         summary.p99,
         summary.max
+    );
+    let cpu = fnv_profile::Summary::of(&cpu_times, &mut Vec::new());
+    log!(
+        "of which preparing and submitting on the CPU: mean {:.2} ms, p99 {:.2}, max {:.2}",
+        cpu.mean,
+        cpu.p99,
+        cpu.max
     );
     log!(
         "60 fps budget ({FRAME_BUDGET_MS:.1} ms): {} ({over} of {} frames over)",
