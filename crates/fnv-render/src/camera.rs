@@ -1,7 +1,7 @@
 //! Cameras. The game's world is Z-up, right-handed, in game units
 //! (about 1.4 cm each); matrices here keep that convention.
 
-use glam::{Mat4, Vec3, Vec4};
+pub use glam::{Mat4, Vec3, Vec4};
 
 /// Right-handed view matrix looking from `eye` toward `center`.
 pub fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {

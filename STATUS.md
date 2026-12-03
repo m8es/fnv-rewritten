@@ -49,8 +49,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-render`: wgpu 30 renderer: device selection (GPU, else Mesa llvmpipe over GL), orbit camera,
       DDS upload (BC direct or CPU-decoded), lit static-mesh pipeline with alpha test/blend, offscreen
       capture to PNG.
-- [ ] `meshview`: Milestone 2 viewer window (winit): open a NIF by VFS path, orbit/zoom with the mouse,
-      frame-time readout; `--png` headless mode for tests. Improve framing for long thin meshes.
+- [x] `meshview`: Milestone 2 viewer window (winit 0.30): open a NIF by VFS path or file, orbit/zoom,
+      R resets, median/p95 frame time in the title; `--png` headless mode.
+- [ ] Viewer polish: tighter framing for long thin meshes, NoLighting/NiTexturingProperty textures,
+      normal maps.
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
 - [x] Engine core: `fnv-jobs` prioritised job system (5 priorities, typed handles, cancel, poll,
       panic isolation).
@@ -153,3 +155,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   rendering is tested here and in CI without a GPU. Synthetic cube: lit faces, alpha test verified.
   Real data: four GRA weapon meshes render with their own textures from the archive (checked
   visually). glam 0.34 reorganised its camera API, so look-at/perspective are implemented locally.
+- 2026-12-03: `meshview` + `fnv_render::Gpu::for_window`. Headless `--png` verified here; the window
+  path needs a real display (owner's PC). `fnv-install` now shared by fnvtool and meshview.

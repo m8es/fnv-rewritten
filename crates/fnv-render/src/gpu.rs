@@ -11,6 +11,7 @@ use std::fmt;
 pub enum GpuError {
     NoAdapter,
     Device(wgpu::RequestDeviceError),
+    Surface(wgpu::CreateSurfaceError),
 }
 
 impl fmt::Display for GpuError {
@@ -18,6 +19,7 @@ impl fmt::Display for GpuError {
         match self {
             GpuError::NoAdapter => write!(f, "no graphics adapter available (GPU or software)"),
             GpuError::Device(e) => write!(f, "could not create the graphics device: {e}"),
+            GpuError::Surface(e) => write!(f, "could not create a window surface: {e}"),
         }
     }
 }
@@ -48,6 +50,26 @@ impl Gpu {
         }))
         .map_err(|_| GpuError::NoAdapter)?;
         Self::with_adapter(instance, adapter)
+    }
+
+    /// A device that can present to `window` (anything wgpu accepts as a
+    /// surface target, such as an `Arc<winit::window::Window>`).
+    pub fn for_window(
+        window: impl Into<wgpu::SurfaceTarget<'static>>,
+    ) -> Result<(Self, wgpu::Surface<'static>), GpuError> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let surface = instance.create_surface(window).map_err(GpuError::Surface)?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
+            apply_limit_buckets: false,
+        }))
+        .map_err(|_| GpuError::NoAdapter)?;
+        Ok((Self::with_adapter(instance, adapter)?, surface))
     }
 
     pub fn with_adapter(

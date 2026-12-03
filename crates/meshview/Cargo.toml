@@ -1,0 +1,16 @@
+[package]
+name = "meshview"
+description = "Milestone 2 viewer: open any NIF from the game's archives and orbit it"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-render = { path = "../fnv-render" }
+fnv-nif = { path = "../fnv-nif" }
+fnv-install = { path = "../fnv-install" }
+fnv-vfs = { path = "../fnv-vfs" }
+fnv-profile = { path = "../fnv-profile" }
+wgpu = "30"
+# Windows and input; 0.30 is the latest stable release.
+winit = "0.30"
