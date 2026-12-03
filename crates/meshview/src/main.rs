@@ -494,6 +494,9 @@ fn prepare_model(src: &Source) -> PreparedModel {
     fnv_render::prepare(&meshes, &mut |tex| read_texture(src, tex))
 }
 
+/// Bytes of loaded cells kept before cells left behind are freed.
+const CELL_MEMORY: u64 = 4 << 30;
+
 /// Bytes of cell data sent to the GPU per frame while streaming.
 const UPLOAD_BUDGET: u64 = 16 << 20;
 
@@ -529,7 +532,9 @@ fn streamer(r: &Renderer, src: &Source) -> Option<(Streamer, Grid)> {
     };
     world.share_textures(r.texture_index());
     let jobs = JobSystem::with_default_threads();
-    Some((Streamer::new(jobs, radius, world.loader()), centre))
+    let mut streamer = Streamer::new(jobs, radius, world.loader());
+    streamer.set_memory_budget(CELL_MEMORY);
+    Some((streamer, centre))
 }
 
 /// Load the whole scene and wait for it: for pictures and benchmarks.

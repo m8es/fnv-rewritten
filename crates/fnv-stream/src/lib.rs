@@ -13,10 +13,15 @@
 //!    uploads prepared cells, nearest first, until the frame's byte budget
 //!    is used (always at least one, so a cell larger than the budget still
 //!    arrives).
-//! 3. A cell further than the radius plus a margin is dropped, and a
-//!    load still running for it is cancelled. The margin keeps a camera
-//!    that hovers on a cell border from loading and dropping the same
-//!    cells over and over.
+//! 3. A cell further than the radius plus a margin is no longer drawn,
+//!    and a load still running for it is cancelled. The margin keeps a
+//!    camera that hovers on a cell border from loading and dropping the
+//!    same cells over and over.
+//! 4. Loaded cells that are no longer drawn stay in memory as a cache,
+//!    so turning back costs nothing, as long as all loaded cells fit the
+//!    memory budget ([`Streamer::set_memory_budget`]); beyond it the
+//!    farthest are freed first. Without a budget they are freed at once.
+//!    Cells within the radius are never freed.
 //!
 //! The frame never waits for a load: until a cell arrives it is simply
 //! not drawn (later, a lower level of detail stands in for it). The
@@ -52,9 +57,20 @@ enum Slot {
     Loading(Handle<Result<Option<PreparedModel>, String>>),
     /// Loaded, waiting for a frame with room to upload it.
     Prepared(PreparedModel),
-    Ready(Model),
+    /// On the GPU, with the size it was uploaded as.
+    Ready(Model, u64),
     /// Nothing there, or loading failed.
     Empty,
+}
+
+impl Slot {
+    /// Bytes this cell holds on the GPU.
+    fn bytes(&self) -> u64 {
+        match self {
+            Slot::Ready(_, bytes) => *bytes,
+            _ => 0,
+        }
+    }
 }
 
 /// What one [`Streamer::update`] did, and what is still to come.
@@ -71,6 +87,11 @@ pub struct Update {
     pub pending: usize,
     /// Cells loaded and drawn.
     pub ready: usize,
+    /// Loaded cells kept beyond the drawn area, as a cache.
+    pub cached: usize,
+    /// Size of all loaded cells, drawn or cached, as uploaded. A texture
+    /// shared between cells counts for the first one that brought it.
+    pub loaded_bytes: u64,
 }
 
 /// Keeps the cells around a point loaded.
@@ -83,6 +104,10 @@ pub struct Streamer {
     errors: Vec<(Grid, String)>,
     /// Reused each frame: prepared cells by distance.
     order: Vec<(i32, Grid)>,
+    /// Bytes of loaded cells allowed before cached ones are freed.
+    memory_budget: u64,
+    /// Where the last update was centred.
+    centre: Grid,
 }
 
 /// The cell a world position is in.
@@ -109,17 +134,27 @@ impl Streamer {
             cells: HashMap::new(),
             errors: Vec::new(),
             order: Vec::new(),
+            memory_budget: 0,
+            centre: (0, 0),
         }
+    }
+
+    /// Let loaded cells that are no longer drawn stay in memory while
+    /// all loaded cells together are within `bytes` (0, the default,
+    /// frees them at once).
+    pub fn set_memory_budget(&mut self, bytes: u64) {
+        self.memory_budget = bytes;
     }
 
     /// One frame's work around `centre`: request what is missing, upload
     /// what is ready within `byte_budget`, drop what is far. Never blocks.
     pub fn update(&mut self, renderer: &Renderer, centre: Grid, byte_budget: u64) -> Update {
         let mut update = Update::default();
-        // Drop far cells; cancel their loads.
+        self.centre = centre;
+        // Far cells: cancel their loads and forget what is not on the GPU.
         let keep = self.radius + KEEP_MARGIN;
         self.cells.retain(|grid, slot| {
-            if rings(*grid, centre) <= keep {
+            if rings(*grid, centre) <= keep || matches!(slot, Slot::Ready(..)) {
                 return true;
             }
             if let Slot::Loading(handle) = slot {
@@ -170,17 +205,39 @@ impl Streamer {
             }
             if let Some(Slot::Prepared(prepared)) = self.cells.remove(&grid) {
                 self.cells
-                    .insert(grid, Slot::Ready(renderer.upload(prepared)));
+                    .insert(grid, Slot::Ready(renderer.upload(prepared), size));
                 update.uploaded += 1;
                 update.uploaded_bytes += size;
             }
         }
-        for slot in self.cells.values() {
+        // Far cells on the GPU are a cache: free the farthest while the
+        // loaded cells are over the memory budget.
+        let mut loaded: u64 = self.cells.values().map(Slot::bytes).sum();
+        self.order.clear();
+        self.order.extend(
+            self.cells
+                .keys()
+                .map(|grid| (rings(*grid, centre), *grid))
+                .filter(|(ring, _)| *ring > keep),
+        );
+        self.order.sort_unstable_by(|a, b| b.cmp(a));
+        for (_, grid) in &self.order {
+            if self.memory_budget != 0 && loaded <= self.memory_budget {
+                break;
+            }
+            if let Some(slot) = self.cells.remove(grid) {
+                loaded -= slot.bytes();
+                update.dropped += 1;
+            }
+        }
+        for (grid, slot) in &self.cells {
             match slot {
                 Slot::Loading(_) | Slot::Prepared(_) => update.pending += 1,
-                Slot::Ready(_) => update.ready += 1,
+                Slot::Ready(..) if rings(*grid, centre) <= keep => update.ready += 1,
+                Slot::Ready(..) => update.cached += 1,
                 Slot::Empty => {}
             }
+            update.loaded_bytes += slot.bytes();
         }
         update
     }
@@ -222,14 +279,17 @@ impl Streamer {
         }
     }
 
-    /// The loaded cells' models, to draw as one scene. Order is by grid
-    /// position, so it does not change from frame to frame.
+    /// The models of the loaded cells around the last update's centre
+    /// (cached cells further away are left out), to draw as one scene.
+    /// Order is by grid position, so it does not change from frame to
+    /// frame.
     pub fn models(&self) -> Vec<&Model> {
+        let keep = self.radius + KEEP_MARGIN;
         let mut ready: Vec<(Grid, &Model)> = self
             .cells
             .iter()
             .filter_map(|(grid, slot)| match slot {
-                Slot::Ready(model) => Some((*grid, model)),
+                Slot::Ready(model, _) if rings(*grid, self.centre) <= keep => Some((*grid, model)),
                 _ => None,
             })
             .collect();

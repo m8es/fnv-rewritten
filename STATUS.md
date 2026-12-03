@@ -51,7 +51,10 @@ to reach them.
       be freed in between. Goodsprings flight: 883.6 MB -> 327.7 MB streamed, settle 0.89 s -> 0.64 s.
 - [ ] Texture loading, next: cells loading at the same moment still each read a file none has uploaded
       yet (share in-flight reads); mip streaming for 4K sets.
-- [ ] Streaming, later: a memory budget (drop least-recently-seen first); interiors behind nearby
+- [x] Cell cache with a memory budget: loaded cells left behind stay on the GPU (not drawn) while all
+      loaded cells fit `Streamer::set_memory_budget`; over it the farthest are freed first, never a drawn
+      one. Turning back to a cached cell loads nothing. The viewer uses 4 GB.
+- [ ] Streaming, later: interiors behind nearby
       teleport doors pre-loaded (the no-loading-screens goal); split uploads of one large cell across
       frames; reuse per-frame lists in the streamer; blended objects sorted back to front across cells
       (the 90 pixels in which the streamed Goodsprings picture differs from the single-model one are
@@ -602,3 +605,4 @@ to reach them.
   in wgpu's tracking, so the array must be per scene, not per model.
 - 2026-12-03: Texture index shared with loading threads; pins keep a texture alive between a worker's
   check and the upload (held by the pool if its last model is dropped meanwhile, swept once unpinned).
+- 2026-12-03: Streamer cell cache and memory budget (`Update::cached`, `loaded_bytes`).

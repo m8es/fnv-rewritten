@@ -150,3 +150,41 @@ fn empty_and_broken_cells_are_remembered() {
     s.settle(&r, (60, 3));
     assert_eq!(loads.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn far_cells_stay_cached_within_the_memory_budget() {
+    let Some(r) = renderer() else { return };
+    let loads = Arc::new(AtomicUsize::new(0));
+    let mut s = Streamer::new(JobSystem::new(2), 0, world(loads.clone()));
+    let here = s.settle(&r, (0, 0));
+    let cell = here.loaded_bytes;
+    assert!(cell > 0 && here.ready == 1);
+
+    // Room for three cells. Walking away keeps the cells behind in memory
+    // but out of the picture.
+    s.set_memory_budget(cell * 3);
+    s.settle(&r, (5, 0));
+    let third = s.settle(&r, (10, 0));
+    assert_eq!((third.ready, third.cached, third.dropped), (1, 2, 0));
+    assert_eq!(third.loaded_bytes, cell * 3);
+    assert_eq!(s.models().len(), 1);
+
+    // Coming back to a cached cell needs no load.
+    let before = loads.load(Ordering::SeqCst);
+    let back = s.update(&r, (5, 0), u64::MAX);
+    assert_eq!((back.requested, back.ready, back.cached), (0, 1, 2));
+    assert_eq!(loads.load(Ordering::SeqCst), before);
+
+    // A fourth cell goes over the budget: the farthest cached one is
+    // freed, never one that is drawn.
+    let fourth = s.settle(&r, (12, 0));
+    assert_eq!((fourth.ready, fourth.cached), (1, 2));
+    assert_eq!(fourth.loaded_bytes, cell * 3);
+    let again = s.update(&r, (0, 0), u64::MAX);
+    assert_eq!(again.requested, 1, "(0, 0) was the one freed");
+
+    // Without a budget, cached cells are freed at once.
+    s.set_memory_budget(0);
+    let none = s.settle(&r, (0, 0));
+    assert_eq!((none.ready, none.cached, none.loaded_bytes), (1, 0, cell));
+}
