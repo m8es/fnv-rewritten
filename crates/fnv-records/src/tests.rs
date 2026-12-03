@@ -180,3 +180,35 @@ fn parses_land_texture_layers() {
     assert_eq!(l.layers[0].opacity, vec![(5, 0.25)]);
     assert!(l.heights.is_none());
 }
+
+#[test]
+fn weather_cloud_layers() {
+    let mut body = sub(b"EDID", b"Cloudy\0");
+    body.extend(sub(b"DNAM", b"sky\\cloudslower.dds\0"));
+    body.extend(sub(b"CNAM", b"\0"));
+    body.extend(sub(b"BNAM", b"sky\\cloudsupper.dds\0"));
+    body.extend(sub(b"ONAM", &[10, 20, 30, 40]));
+    // Older 4-time cloud colours: layer l, time t = (l, t, 9).
+    let pnam: Vec<u8> = (0..4u8)
+        .flat_map(|l| (0..4u8).flat_map(move |t| [l, t, 9, 255]))
+        .collect();
+    body.extend(sub(b"PNAM", &pnam));
+    let lo = load(&[record(b"WTHR", 0, 0x0100_0800, &body)]);
+    let (p, r) = first(&lo);
+    let w = Weather::parse(&r, p).unwrap();
+    assert_eq!(w.cloud_textures[0].as_deref(), Some("sky\\cloudslower.dds"));
+    assert_eq!(w.cloud_textures[1], None, "empty path means no layer");
+    assert_eq!(w.cloud_textures[2], None);
+    assert_eq!(w.cloud_textures[3].as_deref(), Some("sky\\cloudsupper.dds"));
+    assert_eq!(w.cloud_speeds, [10, 20, 30, 40]);
+    assert_eq!(w.cloud_colors[2][TimeOfDay::Sunset as usize], [2, 2, 9]);
+    assert_eq!(w.cloud_colors[3][TimeOfDay::HighNoon as usize], [3, 1, 9]);
+    assert_eq!(w.cloud_colors[3][TimeOfDay::Midnight as usize], [3, 3, 9]);
+
+    // A cloud colour table of any other size is an error, not a panic.
+    let mut bad = sub(b"EDID", b"Bad\0");
+    bad.extend(sub(b"PNAM", &[0; 50]));
+    let lo = load(&[record(b"WTHR", 0, 0x0100_0801, &bad)]);
+    let (p, r) = first(&lo);
+    assert!(Weather::parse(&r, p).is_err());
+}

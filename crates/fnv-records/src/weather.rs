@@ -5,6 +5,11 @@
 //!   midnight) and 4 in a few older ones (the first four).
 //! * `FNAM`: fog distances: day near, day far, night near, night far, day
 //!   power, night power.
+//! * `DNAM`, `CNAM`, `ANAM`, `BNAM`: cloud layer textures 0–3, in that
+//!   order (`ENAM`, a legacy fifth layer, is unused).
+//! * `ONAM`: cloud layer speeds, one byte per layer.
+//! * `PNAM`: cloud layer colours, 4 layers × 6 times × RGBA bytes (4 times
+//!   in older records).
 //! * `TNAM` (climate): sunrise begin/end and sunset begin/end in units of
 //!   10 minutes, then volatility and moon phase length.
 //! * `WLST` (climate): weathers with chance (percent) and an optional global.
@@ -46,6 +51,13 @@ pub struct Weather {
     /// day for high noon and night for midnight).
     pub colors: [[[u8; 3]; 6]; 10],
     pub fog: [f32; 6],
+    /// Cloud layer textures (paths relative to `textures\`), lowest first.
+    pub cloud_textures: [Option<String>; 4],
+    /// Cloud layer scroll speeds as stored (0–255).
+    pub cloud_speeds: [u8; 4],
+    /// `cloud_colors[layer][time]`, always 6 times (older 4-time records
+    /// repeat day and night as for `colors`).
+    pub cloud_colors: [[[u8; 3]; 6]; 4],
 }
 
 impl Weather {
@@ -58,30 +70,19 @@ impl Weather {
         for s in rec.subrecords()? {
             match &s.sig.0 {
                 b"EDID" => w.editor_id = Some(s.as_zstring()),
-                b"NAM0" => {
-                    let times = match s.data.len() {
-                        240 => 6,
-                        160 => 4,
-                        _ => {
-                            return Err(Error::BadSize {
-                                offset: 0,
-                                what: "WTHR/NAM0",
-                            })
-                        }
+                b"NAM0" => read_color_table(&s.data, "WTHR/NAM0", &mut w.colors)?,
+                b"PNAM" => read_color_table(&s.data, "WTHR/PNAM", &mut w.cloud_colors)?,
+                b"DNAM" | b"CNAM" | b"ANAM" | b"BNAM" => {
+                    let layer = match &s.sig.0 {
+                        b"DNAM" => 0,
+                        b"CNAM" => 1,
+                        b"ANAM" => 2,
+                        _ => 3,
                     };
-                    let mut r = SubReader::new(&s.data, "WTHR/NAM0");
-                    for colour in &mut w.colors {
-                        for slot in colour.iter_mut().take(times) {
-                            let c = r.array::<4>()?;
-                            *slot = [c[0], c[1], c[2]];
-                        }
-                        if times == 4 {
-                            colour[TimeOfDay::HighNoon as usize] = colour[TimeOfDay::Day as usize];
-                            colour[TimeOfDay::Midnight as usize] =
-                                colour[TimeOfDay::Night as usize];
-                        }
-                    }
+                    let path = s.as_zstring();
+                    w.cloud_textures[layer] = (!path.trim().is_empty()).then_some(path);
                 }
+                b"ONAM" => w.cloud_speeds = sized(&s, "WTHR/ONAM", 4)?.array::<4>()?,
                 b"FNAM" => {
                     let mut r = sized(&s, "WTHR/FNAM", 24)?;
                     for f in &mut w.fog {
@@ -93,6 +94,33 @@ impl Weather {
         }
         Ok(w)
     }
+}
+
+/// Read a table of `N` colours × 6 (or, in older records, 4) times of day
+/// × RGBA bytes. For 4-time tables high noon repeats day and midnight
+/// repeats night.
+fn read_color_table<const N: usize>(
+    data: &[u8],
+    what: &'static str,
+    out: &mut [[[u8; 3]; 6]; N],
+) -> Result<()> {
+    let times = match data.len() {
+        n if n == N * 6 * 4 => 6,
+        n if n == N * 4 * 4 => 4,
+        _ => return Err(Error::BadSize { offset: 0, what }),
+    };
+    let mut r = SubReader::new(data, what);
+    for colour in out.iter_mut() {
+        for slot in colour.iter_mut().take(times) {
+            let c = r.array::<4>()?;
+            *slot = [c[0], c[1], c[2]];
+        }
+        if times == 4 {
+            colour[TimeOfDay::HighNoon as usize] = colour[TimeOfDay::Day as usize];
+            colour[TimeOfDay::Midnight as usize] = colour[TimeOfDay::Night as usize];
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

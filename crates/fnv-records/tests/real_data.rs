@@ -122,7 +122,7 @@ fn weather_and_climate_tables_are_ordered_as_expected() {
     .unwrap();
     let p = lo.plugin(0).unwrap();
     let lum = |c: [u8; 3]| c.iter().map(|&v| v as u32).sum::<u32>();
-    let (mut n, mut blue, mut darker, mut climates) = (0, 0, 0, 0);
+    let (mut n, mut blue, mut darker, mut climates, mut clouded) = (0, 0, 0, 0, 0);
     p.plugin
         .for_each_record(|_, r| {
             match r.record_type() {
@@ -130,6 +130,7 @@ fn weather_and_climate_tables_are_ordered_as_expected() {
                     let w = Weather::parse(r, p)?;
                     let d = w.color(C::SkyUpper, T::Day);
                     n += 1;
+                    clouded += w.cloud_textures.iter().any(|t| t.is_some()) as usize;
                     blue += (d[2] >= d[0]) as usize;
                     darker += (lum(w.color(C::SkyUpper, T::Night)) < lum(d)) as usize;
                 }
@@ -152,6 +153,12 @@ fn weather_and_climate_tables_are_ordered_as_expected() {
             Ok(())
         })
         .unwrap();
-    eprintln!("{n} weathers ({blue} blue day skies, {darker} darker nights), {climates} climates");
+    eprintln!(
+        "{n} weathers ({blue} blue day skies, {darker} darker nights, {clouded} with clouds), {climates} climates"
+    );
     assert!(n > 50 && blue * 4 > n * 3 && darker * 5 > n * 4);
+    assert!(
+        clouded * 10 > n * 9,
+        "nearly every weather names cloud textures"
+    );
 }
