@@ -891,11 +891,14 @@ dependencies = [
 name = "meshview"
 version = "0.1.0"
 dependencies = [
+ "fnv-esm",
  "fnv-install",
  "fnv-nif",
  "fnv-profile",
+ "fnv-records",
  "fnv-render",
  "fnv-vfs",
+ "fnv-world",
  "wgpu",
  "winit",
 ]

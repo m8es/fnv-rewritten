@@ -67,8 +67,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Terrain: LAND to four quadrant batches (heights, normals or slope fallback, vertex colours, base
       texture via LTEX→TXST).
 - [ ] Terrain texture layers (ATXT/VTXT opacity blending) and UV tiling check on the owner's PC.
-- [ ] `meshview --cell EDID` and `--exterior WORLD X Y RADIUS` to view assembled cells; GPU instancing
-      for repeated meshes instead of baked transforms.
+- [x] `meshview --cell EDID` and `--exterior X Y [--radius R] [--world EDID]`: assembled cells with
+      terrain (Goodsprings is `--exterior -18 0`).
+- [ ] GPU instancing for repeated meshes instead of baked transforms; free-fly camera for cells.
+- [ ] Sky and weather: WTHR/CLMT colours by time of day as the clear colour and light, then a sky dome.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
 ## Verified against real data
@@ -184,3 +186,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Terrain meshes. Goodsprings is exterior grid (-18, 0) in WastelandNV; its 3×3
   neighbourhood has terrain in all 9 cells, all 6 shared edges match exactly, all 36 quadrant base
   textures resolve.
+- 2026-12-03: meshview cell modes. Goodsprings 3×3 exterior: 9 cells load (index + assembly + terrain)
+  in 3.2 s on this VM and render as one continuous heightfield with baked vertex colours.

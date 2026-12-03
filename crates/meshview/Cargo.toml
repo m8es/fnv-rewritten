@@ -11,6 +11,9 @@ fnv-nif = { path = "../fnv-nif" }
 fnv-install = { path = "../fnv-install" }
 fnv-vfs = { path = "../fnv-vfs" }
 fnv-profile = { path = "../fnv-profile" }
+fnv-world = { path = "../fnv-world" }
+fnv-esm = { path = "../fnv-esm" }
+fnv-records = { path = "../fnv-records" }
 wgpu = "30"
 # Windows and input; 0.30 is the latest stable release.
 winit = "0.30"

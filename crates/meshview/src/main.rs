@@ -1,10 +1,13 @@
-//! meshview: open any mesh from the game's archives (or a loose `.nif`) and
-//! orbit it. Milestone 2: first pixels from real game data.
+//! meshview: view a mesh, a cell, or a block of exterior cells from the
+//! game's data. Milestones 2 and 3.
 //!
 //! ```text
-//! meshview [--data DIR] <MESH>                 open a window
-//! meshview [--data DIR] <MESH> --png OUT.png   render once, offscreen
-//!          [--size WxH]                        image size for --png (default 1280x720)
+//! meshview [--data DIR] <MESH>                      one mesh
+//! meshview [--data DIR] --cell <EDID>               an interior or exterior cell
+//! meshview [--data DIR] --exterior X Y [--radius R] [--world EDID]
+//!                                                   exterior cells around grid X,Y
+//!                                                   (default world WastelandNV, radius 1)
+//!          --png OUT.png [--size WxH]               render once, offscreen
 //!
 //! MESH: a path inside the game's archives, e.g.
 //!       meshes\architecture\goodsprings\gsprospectorsaloon.nif
@@ -29,9 +32,20 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
+enum View {
+    Mesh(String),
+    Cell(String),
+    Exterior {
+        world: String,
+        x: i32,
+        y: i32,
+        radius: i32,
+    },
+}
+
 struct Args {
     data: Option<PathBuf>,
-    mesh: String,
+    view: View,
     png: Option<PathBuf>,
     size: (u32, u32),
 }
@@ -39,10 +53,26 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let (mut data, mut mesh, mut png, mut size) = (None, None, None, (1280, 720));
+    let (mut cell, mut exterior, mut radius, mut world) =
+        (None, None, 1i32, "WastelandNV".to_string());
+    let int = |s: Option<String>, what: &str| -> Result<i32, String> {
+        s.ok_or(format!("{what} needs a number"))?
+            .parse()
+            .map_err(|_| format!("bad number for {what}"))
+    };
     while let Some(a) = it.next() {
         match a.as_str() {
             "--data" => data = Some(PathBuf::from(it.next().ok_or("--data needs a folder")?)),
             "--png" => png = Some(PathBuf::from(it.next().ok_or("--png needs a file name")?)),
+            "--cell" => cell = Some(it.next().ok_or("--cell needs an EditorID")?),
+            "--exterior" => {
+                exterior = Some((
+                    int(it.next(), "--exterior X")?,
+                    int(it.next(), "--exterior Y")?,
+                ))
+            }
+            "--radius" => radius = int(it.next(), "--radius")?.clamp(0, 8),
+            "--world" => world = it.next().ok_or("--world needs an EditorID")?,
             "--size" => {
                 let v = it.next().ok_or("--size needs WxH")?;
                 let (w, h) = v.split_once('x').ok_or("--size must look like 1280x720")?;
@@ -55,10 +85,25 @@ fn parse_args() -> Result<Args, String> {
             _ => return Err(format!("unexpected argument {a}")),
         }
     }
-    let mesh = mesh.ok_or("usage: meshview [--data DIR] <MESH> [--png OUT.png] [--size WxH]")?;
+    let view =
+        match (mesh, cell, exterior) {
+            (Some(m), None, None) => View::Mesh(m),
+            (None, Some(c), None) => View::Cell(c),
+            (None, None, Some((x, y))) => View::Exterior {
+                world,
+                x,
+                y,
+                radius,
+            },
+            _ => return Err(
+                "usage: meshview [--data DIR] (<MESH> | --cell EDID | --exterior X Y [--radius R] \
+                        [--world EDID]) [--png OUT.png] [--size WxH]"
+                    .into(),
+            ),
+        };
     Ok(Args {
         data,
-        mesh,
+        view,
         png,
         size,
     })
@@ -71,31 +116,118 @@ struct Source {
 }
 
 fn load_source(args: &Args) -> Result<Source, String> {
-    let on_disk = std::path::Path::new(&args.mesh);
-    // A loose file needs no install; textures then come from the install if found.
     let install = Install::locate(&InstallPaths {
         data: args.data.clone(),
         ..Default::default()
     });
-    let vfs = match &install {
-        Ok(i) => i.vfs()?,
-        Err(_) => fnv_vfs::Vfs::new(),
-    };
-    let bytes = if on_disk.is_file() {
-        std::fs::read(on_disk).map_err(|e| format!("{}: {e}", on_disk.display()))?
-    } else {
-        if let Err(e) = &install {
-            return Err(e.clone());
+    let batches = match &args.view {
+        View::Mesh(mesh) => {
+            let on_disk = std::path::Path::new(mesh);
+            // A loose file needs no install; textures then come from the install if found.
+            let vfs = match &install {
+                Ok(i) => i.vfs()?,
+                Err(_) => fnv_vfs::Vfs::new(),
+            };
+            let bytes = if on_disk.is_file() {
+                std::fs::read(on_disk).map_err(|e| format!("{}: {e}", on_disk.display()))?
+            } else {
+                if let Err(e) = &install {
+                    return Err(e.clone());
+                }
+                vfs.read(mesh)
+                    .map_err(|e| e.to_string())?
+                    .ok_or(format!("{mesh}: not found in the game's files"))?
+            };
+            let nif = fnv_nif::Nif::parse(&bytes).map_err(|e| format!("{mesh}: {e}"))?;
+            return Ok(Source {
+                batches: fnv_nif::flatten(&nif),
+                vfs,
+            });
         }
-        vfs.read(&args.mesh)
-            .map_err(|e| e.to_string())?
-            .ok_or(format!("{}: not found in the game's files", args.mesh))?
+        View::Cell(_) | View::Exterior { .. } => {
+            let install = install?;
+            let t = Instant::now();
+            let lo = install.load_order()?;
+            let vfs = install.vfs()?;
+            let index = fnv_world::CellIndex::build(&lo).map_err(|e| e.to_string())?;
+            let edids = lo.editor_id_index().map_err(|e| e.to_string())?;
+            let find = |e: &str| {
+                edids
+                    .get(&e.to_ascii_lowercase())
+                    .copied()
+                    .ok_or(format!("{e}: no such EditorID"))
+            };
+            let cells: Vec<(fnv_esm::GlobalFormId, Option<(i32, i32)>)> = match &args.view {
+                View::Cell(e) => {
+                    let id = find(e)?;
+                    let (o, r) = lo
+                        .get(id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("cell not defined")?;
+                    let c = fnv_records::Cell::parse(&r, o).map_err(|e| e.to_string())?;
+                    vec![(id, c.grid.filter(|_| !c.is_interior()))]
+                }
+                View::Exterior {
+                    world,
+                    x,
+                    y,
+                    radius,
+                } => {
+                    let w = find(world)?;
+                    let mut v = Vec::new();
+                    for cy in y - radius..=y + radius {
+                        for cx in x - radius..=x + radius {
+                            if let Some(c) = index.exterior(w, cx, cy) {
+                                v.push((c, Some((cx, cy))));
+                            }
+                        }
+                    }
+                    v
+                }
+                // Handled above; meshes never reach cell assembly.
+                View::Mesh(_) => Vec::new(),
+            };
+            if cells.is_empty() {
+                return Err("no cells found there".into());
+            }
+            let mut cache = fnv_world::scene::MeshCache::default();
+            let mut batches = Vec::new();
+            for (cell, grid) in &cells {
+                let (b, stats) = fnv_world::scene::assemble(&lo, &index, &vfs, &mut cache, *cell)
+                    .map_err(|e| e.to_string())?;
+                eprintln!(
+                    "cell {cell}: {} references, {} placed, {} missing meshes",
+                    stats.references,
+                    stats.placed,
+                    stats.missing_meshes.len()
+                );
+                batches.extend(b);
+                if let (Some((gx, gy)), Some(loc)) = (grid, index.land(*cell)) {
+                    let (o, r) = lo.record_at(loc).map_err(|e| e.to_string())?;
+                    let land = fnv_records::Land::parse(&r, o).map_err(|e| e.to_string())?;
+                    batches.extend(fnv_world::terrain::land_batches(
+                        &land,
+                        *gx,
+                        *gy,
+                        0.0,
+                        &mut |t| t.and_then(|t| fnv_world::scene::land_texture_path(&lo, t)),
+                    ));
+                }
+            }
+            eprintln!(
+                "loaded {} cells, {} batches in {:.2?}",
+                cells.len(),
+                batches.len(),
+                t.elapsed()
+            );
+            batches
+        }
     };
-    let nif = fnv_nif::Nif::parse(&bytes).map_err(|e| format!("{}: {e}", args.mesh))?;
-    let batches = fnv_nif::flatten(&nif);
-    if batches.is_empty() {
-        return Err(format!("{}: no visible geometry", args.mesh));
-    }
+    let vfs = Install::locate(&InstallPaths {
+        data: args.data.clone(),
+        ..Default::default()
+    })?
+    .vfs()?;
     Ok(Source { batches, vfs })
 }
 
@@ -315,7 +447,16 @@ fn run() -> Result<(), String> {
     let home = OrbitCamera::framing(glam_zero(), glam_zero());
     let mut app = App {
         src,
-        title: format!("meshview - {}", args.mesh),
+        title: match &args.view {
+            View::Mesh(m) => format!("meshview - {m}"),
+            View::Cell(c) => format!("meshview - cell {c}"),
+            View::Exterior {
+                world,
+                x,
+                y,
+                radius,
+            } => format!("meshview - {world} {x},{y} r{radius}"),
+        },
         live: None,
         camera: home,
         home,
