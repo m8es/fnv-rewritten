@@ -36,6 +36,7 @@ fn parses_all_render_records() {
     let (mut land_with_heights, mut min_h, mut max_h) = (0usize, f32::MAX, f32::MIN);
     let mut exterior_cells = 0usize;
     let mut templated_interiors = 0usize;
+    let (mut lights, mut spot_lights) = (0usize, 0usize);
     let mut base_without_model = 0usize;
     let (mut locks, mut leveled_locks, mut keyed_locks) = (0usize, 0usize, 0usize);
     for owner in lo.plugins() {
@@ -54,6 +55,13 @@ fn parses_all_render_records() {
                             ),
                         }
                     };
+                }
+                if t == Ligh {
+                    let l = ok!(fnv_records::Light::parse(r));
+                    lights += 1;
+                    assert!(l.radius <= 10_000, "{}: radius {}", r.form_id, l.radius);
+                    assert!(l.fade.is_finite() && l.falloff_exponent.is_finite());
+                    spot_lights += (l.flags & fnv_records::light_flags::SPOT != 0) as usize;
                 }
                 match t {
                     Stat | Mstt | Acti | Door | Furn | Tree | Ligh | Cont | Misc | Weap | Ammo
@@ -114,6 +122,8 @@ fn parses_all_render_records() {
         eprintln!("{k} {v}");
     }
     eprintln!("{templated_interiors} interiors take part of their lighting from a template");
+    eprintln!("{lights} lights, {spot_lights} of them spot lights");
+    assert!(lights > 500);
     assert!(templated_interiors > 200);
     eprintln!("{exterior_cells} exterior cells, {land_with_heights} with terrain heights {min_h}..{max_h}; {base_without_model} STAT/MSTT/DOOR without a model");
     eprintln!("{locks} locked references, {keyed_locks} with a key, {leveled_locks} leveled");

@@ -95,6 +95,12 @@ to reach them.
       (a last full-screen draw at the far depth), so every pixel has motion.
 - [x] Camera jitter (`Renderer::set_jitter`, off by default; Halton 2/3 over 16 frames): frames are
       shifted by fractions of a pixel, motion vectors leave the shift out.
+- [x] Lights, step 1: `fnv_records::Light` (`LIGH`: radius, colour, flags, falloff exponent, FOV, fade).
+      Real data: 731 light records in the game and DLC, none of them a spot light.
+- [ ] Lights, next: collect the light references of a cell in `fnv-world` (position, the record's
+      values, enabled state), pass the lights near the camera to the shaders (a light list per frame
+      first, clustered later) and add them to lit surfaces; the original's attenuation curve and
+      flicker/pulse from the reference source (facts only); then shadows.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
       things move (animation, physics); a debug view of the extra targets in the viewer.
@@ -743,3 +749,6 @@ to reach them.
 - 2026-12-03: Jitter support. With HDR colour, depth, motion, normals, albedo and jitter the renderer now
   produces every input docs/rendering.md lists for DLSS; what remains is the SDK side (`fnv-dlss`) and
   the in-game panel, which need the owner's NVIDIA SDK access.
+- 2026-12-03: `LIGH` parser. `DATA` is always 32 bytes; flags in use: dynamic, flicker, flicker slow,
+  pulse, pulse slow. Windows CI gives 6e-8 where a still background's motion is 0: tests compare with a
+  tolerance now.

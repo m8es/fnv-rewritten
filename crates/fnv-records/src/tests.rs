@@ -223,6 +223,37 @@ fn lighting_templates_fill_in_the_parts_a_cell_inherits() {
 }
 
 #[test]
+fn parses_a_light() {
+    let mut data = (-1i32).to_le_bytes().to_vec();
+    data.extend_from_slice(&512u32.to_le_bytes());
+    data.extend_from_slice(&[255, 180, 90, 0]);
+    data.extend_from_slice(&(light_flags::FLICKER | light_flags::SPOT).to_le_bytes());
+    data.extend_from_slice(&2.0f32.to_le_bytes());
+    data.extend_from_slice(&75.0f32.to_le_bytes());
+    data.extend_from_slice(&[0; 8]);
+    let mut body = sub(b"EDID", b"CampFire\0");
+    body.extend(sub(b"MODL", b"Lights\\Fire.nif\0"));
+    body.extend(sub(b"DATA", &data));
+    body.extend(sub(b"FNAM", &1.5f32.to_le_bytes()));
+    let lo = load(&[record(b"LIGH", 0, 0x0100_0805, &body)]);
+    let light = Light::parse(&first(&lo).1).unwrap();
+    assert_eq!(light.editor_id.as_deref(), Some("CampFire"));
+    assert_eq!(light.model.as_deref(), Some("Lights\\Fire.nif"));
+    assert_eq!((light.radius, light.color), (512, [255, 180, 90]));
+    assert_eq!(light.flags, light_flags::FLICKER | light_flags::SPOT);
+    assert_eq!(
+        (light.falloff_exponent, light.fov, light.fade),
+        (2.0, 75.0, 1.5)
+    );
+    // Without a fade value the light has its full brightness; data of
+    // the wrong size is an error.
+    let plain = load(&[record(b"LIGH", 0, 0x0100_0805, &sub(b"DATA", &data))]);
+    assert_eq!(Light::parse(&first(&plain).1).unwrap().fade, 1.0);
+    let short = load(&[record(b"LIGH", 0, 0x0100_0805, &sub(b"DATA", &data[..31]))]);
+    assert!(Light::parse(&first(&short).1).is_err());
+}
+
+#[test]
 fn decodes_heights_row_by_row() {
     let mut v = 2.0f32.to_le_bytes().to_vec(); // base offset
     let mut deltas = vec![0u8; LAND_GRID * LAND_GRID];
@@ -427,6 +458,7 @@ fn fuzz_parsers_never_panic() {
             let _ = Placed::parse(r, p);
             let _ = Cell::parse(r, p);
             let _ = LightingTemplate::parse(r);
+            let _ = Light::parse(r);
             let _ = Worldspace::parse(r, p);
             let _ = Land::parse(r, p);
             let _ = LandTexture::parse(r, p);

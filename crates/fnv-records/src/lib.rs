@@ -256,6 +256,69 @@ pub struct CellLighting {
     pub fog_power: f32,
 }
 
+/// A light (`LIGH`): a lamp, a fire, or a bare light source placed in the
+/// world. `DATA` is 32 bytes: time (i32, for carried lights), radius
+/// (u32), colour (red, green, blue, unused), flags (u32), falloff
+/// exponent (f32), field of view in degrees (f32, for spot lights), value
+/// (u32) and weight (f32). `FNAM` is the fade value (f32).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Light {
+    pub editor_id: Option<String>,
+    /// The lamp's mesh, if it has one (many lights are sources only).
+    pub model: Option<String>,
+    /// How far the light reaches, in game units.
+    pub radius: u32,
+    pub color: [u8; 3],
+    /// See [`light_flags`].
+    pub flags: u32,
+    pub falloff_exponent: f32,
+    pub fov: f32,
+    /// Brightness multiplier (`FNAM`); 1 when the record has none.
+    pub fade: f32,
+}
+
+/// Flag bits of a [`Light`].
+pub mod light_flags {
+    pub const DYNAMIC: u32 = 0x1;
+    pub const CAN_BE_CARRIED: u32 = 0x2;
+    pub const NEGATIVE: u32 = 0x4;
+    pub const FLICKER: u32 = 0x8;
+    pub const OFF_BY_DEFAULT: u32 = 0x20;
+    pub const FLICKER_SLOW: u32 = 0x40;
+    pub const PULSE: u32 = 0x80;
+    pub const PULSE_SLOW: u32 = 0x100;
+    pub const SPOT: u32 = 0x200;
+    pub const SPOT_SHADOW: u32 = 0x400;
+}
+
+impl Light {
+    pub fn parse(rec: &Record<'_>) -> Result<Self> {
+        let mut l = Light {
+            fade: 1.0,
+            ..Default::default()
+        };
+        for s in rec.subrecords()? {
+            match &s.sig.0 {
+                b"EDID" => l.editor_id = Some(s.as_zstring()),
+                b"MODL" => l.model = Some(s.as_zstring()),
+                b"DATA" => {
+                    let mut r = sized(&s, "LIGH/DATA", 32)?;
+                    r.skip(4)?;
+                    l.radius = r.u32()?;
+                    let c = r.array::<4>()?;
+                    l.color = [c[0], c[1], c[2]];
+                    l.flags = r.u32()?;
+                    l.falloff_exponent = r.f32()?;
+                    l.fov = r.f32()?;
+                }
+                b"FNAM" => l.fade = sized(&s, "LIGH/FNAM", 4)?.f32()?,
+                _ => {}
+            }
+        }
+        Ok(l)
+    }
+}
+
 /// Which parts of an interior's lighting come from its lighting template
 /// instead of its own values (`LNAM` bits).
 pub mod inherit {
