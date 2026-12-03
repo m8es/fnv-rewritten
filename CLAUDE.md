@@ -32,7 +32,8 @@ and `STATUS.md` for where work stands. Work runs continuously in one long sessio
 
 The owner's targets (docs/rendering.md has the acceptance scenes): 4K textures, realistic lighting
 and shadows, hundreds of NPCs in one area, no LOD pop-in, all at a stable 60 fps minimum, in an
-optimised, stable, organised engine. Design every system so it can meet them; never trade them away
+optimised, stable, organised engine. The target machine is the owner's PC and GPU; other hardware is
+tuned later, once the owner is satisfied. Design every system so it can meet them; never trade them away
 for a quicker feature.
 
 Performance and stability come before features. No blocking I/O on the main thread, no per-frame

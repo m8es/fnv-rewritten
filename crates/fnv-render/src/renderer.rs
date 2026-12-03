@@ -107,6 +107,40 @@ pub struct Model {
     pub bounds_max: Vec3,
 }
 
+/// What drawing a model costs, for the timing overlay and benchmarks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ModelStats {
+    /// Draw calls per frame.
+    pub draws: usize,
+    /// Mesh instances drawn per frame, over all draw calls.
+    pub instances: u64,
+    /// Triangles drawn per frame, instances included.
+    pub triangles: u64,
+}
+
+impl Model {
+    pub fn stats(&self) -> ModelStats {
+        let mut stats = ModelStats {
+            draws: self.items.len(),
+            ..Default::default()
+        };
+        for item in &self.items {
+            stats.instances += item.instance_count as u64;
+            stats.triangles += item.index_count as u64 / 3 * item.instance_count as u64;
+        }
+        stats
+    }
+}
+
+/// A colour and depth target that is not a window, kept between frames.
+pub struct Offscreen {
+    color: wgpu::Texture,
+    view: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
 /// Looks up a texture by its path from a texture set (relative to `textures\`
 /// or already prefixed); returns DDS file bytes.
 pub type TextureSource<'a> = dyn FnMut(&str) -> Option<Vec<u8>> + 'a;
@@ -756,17 +790,9 @@ impl Renderer {
             .create_view(&Default::default())
     }
 
-    /// Render offscreen and read the image back as RGBA8 (rows top to bottom).
-    pub fn render_to_rgba(
-        &self,
-        model: &Model,
-        camera: &dyn Camera,
-        width: u32,
-        height: u32,
-        light: &Lighting,
-    ) -> Vec<u8> {
-        let device = &self.gpu.device;
-        let target = device.create_texture(&wgpu::TextureDescriptor {
+    /// Make an offscreen target of this size.
+    pub fn offscreen(&self, width: u32, height: u32) -> Offscreen {
+        let color = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen"),
             size: wgpu::Extent3d {
                 width,
@@ -780,8 +806,69 @@ impl Renderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let view = target.create_view(&Default::default());
-        let depth = self.depth_target(width, height);
+        Offscreen {
+            view: color.create_view(&Default::default()),
+            depth: self.depth_target(width, height),
+            color,
+            width,
+            height,
+        }
+    }
+
+    /// Record one frame into an offscreen target.
+    fn encode_offscreen(
+        &self,
+        target: &Offscreen,
+        model: &Model,
+        camera: &dyn Camera,
+        light: &Lighting,
+    ) -> wgpu::CommandEncoder {
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        let b = light.background;
+        let t = Target {
+            color: &target.view,
+            depth: &target.depth,
+            aspect: target.width as f32 / target.height as f32,
+            clear: wgpu::Color {
+                r: b.x as f64,
+                g: b.y as f64,
+                b: b.z as f64,
+                a: 1.0,
+            },
+        };
+        self.draw(&mut encoder, &t, model, camera, light);
+        encoder
+    }
+
+    /// Draw one frame offscreen and wait until the GPU has finished it,
+    /// so the time this call takes is the whole cost of the frame.
+    pub fn render_offscreen(
+        &self,
+        target: &Offscreen,
+        model: &Model,
+        camera: &dyn Camera,
+        light: &Lighting,
+    ) {
+        let encoder = self.encode_offscreen(target, model, camera, light);
+        self.gpu.queue.submit([encoder.finish()]);
+        let _ = self.gpu.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+    }
+
+    /// Render offscreen and read the image back as RGBA8 (rows top to bottom).
+    pub fn render_to_rgba(
+        &self,
+        model: &Model,
+        camera: &dyn Camera,
+        width: u32,
+        height: u32,
+        light: &Lighting,
+    ) -> Vec<u8> {
+        let device = &self.gpu.device;
+        let offscreen = self.offscreen(width, height);
+        let target = &offscreen.color;
         let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
@@ -789,24 +876,10 @@ impl Renderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let b = light.background;
-        let clear = wgpu::Color {
-            r: b.x as f64,
-            g: b.y as f64,
-            b: b.z as f64,
-            a: 1.0,
-        };
-        let t = Target {
-            color: &view,
-            depth: &depth,
-            aspect: width as f32 / height as f32,
-            clear,
-        };
-        self.draw(&mut encoder, &t, model, camera, light);
+        let mut encoder = self.encode_offscreen(&offscreen, model, camera, light);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &target,
+                texture: target,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,

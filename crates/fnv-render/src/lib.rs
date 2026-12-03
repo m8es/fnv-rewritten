@@ -14,7 +14,9 @@ pub mod texture;
 
 pub use camera::{Camera, FlyCamera, OrbitCamera};
 pub use gpu::{Gpu, GpuError};
-pub use renderer::{CloudLayer, Lighting, MeshInstances, Model, Renderer, Sky, Target};
+pub use renderer::{
+    CloudLayer, Lighting, MeshInstances, Model, ModelStats, Offscreen, Renderer, Sky, Target,
+};
 
 #[cfg(test)]
 mod tests;

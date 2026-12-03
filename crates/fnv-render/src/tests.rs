@@ -502,3 +502,23 @@ fn sky_dome_mixes_weather_colours_by_vertex_weights() {
     assert!(sunny[0] > 150 && sunny[1] == plain[1], "{sunny:?}");
     r.set_sky_dome(&[]);
 }
+
+#[test]
+fn offscreen_frames_and_stats() {
+    let Some(r) = renderer() else { return };
+    let model = r.load_model(&[cube()], &mut |_| None);
+    assert_eq!(
+        model.stats(),
+        ModelStats {
+            draws: 1,
+            instances: 1,
+            triangles: 12
+        }
+    );
+    // Frames drawn into a kept target finish without a readback.
+    let target = r.offscreen(64, 64);
+    let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    for _ in 0..3 {
+        r.render_offscreen(&target, &model, &cam, &Lighting::default());
+    }
+}

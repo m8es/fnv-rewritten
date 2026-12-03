@@ -12,6 +12,9 @@ Status: design, 2026-12-03.
 
 ## The owner's targets (2026-12-03)
 
+**Target machine: the owner's PC and its GPU.** The engine is built for the owner first; tuning for
+other hardware waits until the owner is satisfied with it on theirs.
+
 Stated by the owner; every design decision is checked against them. Each has a test scene that must
 hold a **stable 60 fps minimum** (99th-percentile frame time under 16.6 ms, no hitch over 33 ms) on
 the owner's PC before the feature counts as done.
@@ -30,9 +33,11 @@ lighting and shadows are on in the "Vanilla+" and "Enhanced" presets and can be 
 
 ## Frame-time budget and performance rules
 
-- Targets: 60 fps at 1440p "High" on a mid-range GPU (RTX 3060 / RX 6700 class); 144 fps+ at
-  "Vanilla+"; minimum spec runs "Vanilla" at 60 fps. Every preset has a measured frame budget per
-  pass, and CI fails a benchmark scene that regresses by more than 5%.
+- Target: a stable 60 fps minimum on the owner's GPU at the owner's resolution with everything in
+  the targets above switched on. Other hardware classes come later. Every preset has a measured
+  frame budget per pass, and CI fails a benchmark scene that regresses by more than 5%.
+- Measured with `meshview --bench` (a timed camera flight, each frame waited for on the GPU), which
+  reports p50/p95/p99/max frame time and whether the 60 fps budget is met.
 - **Nothing blocks the main thread on I/O.** Cell, mesh, texture and sound loading are async on a
   job system with priorities based on distance and view direction. Missing data shows a lower LOD,
   never a hitch.

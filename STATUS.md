@@ -6,14 +6,17 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 
 4K textures, realistic lighting and shadows, hundreds of NPCs in one area, no LOD pop-in, stable 60 fps
 minimum; optimised, stable, quality, organised (stated 2026-12-03; acceptance scenes in docs/rendering.md).
+Target machine: the owner's PC and GPU; other hardware later.
 Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
 streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
 to reach them.
 
 ### Render track (towards the targets)
 
-- [ ] Frame timing overlay and a recorded benchmark flight through Goodsprings (p50/p99 frame time), so
-      every later step is measured against 16.6 ms.
+- [x] Benchmark flight: `meshview --bench FRAMES [--to X Y Z]` times offscreen frames along a camera path
+      (each waited for on the GPU) and reports mean/p50/p95/p99/max and whether 60 fps is met.
+- [ ] Get the first numbers from the owner's GPU (MO2 entry "FNV Rewritten - Benchmark"; the log names the
+      adapter); in-window timing overlay (CPU and GPU time per pass).
 - [ ] GPU-driven drawing: persistent instance buffer, frustum culling, one indirect draw per material
       bucket; draw calls flat as view distance grows.
 - [ ] Async streaming: cells, meshes and textures loaded on the job system with distance/view priority;
@@ -468,3 +471,7 @@ to reach them.
 - 2026-12-03: The owner stated the engine's targets (4K textures, realistic lighting and shadows, hundreds
   of NPCs in one area, no LOD pop-in, stable 60 fps minimum). Recorded in CLAUDE.md, docs/rendering.md
   (acceptance scenes) and a render track in this file.
+- 2026-12-03: `meshview --bench`. Baseline on this cloud machine (llvmpipe, a CPU rasteriser, so only
+  useful for comparing against itself): Goodsprings radius 3 at 1280x720 is 1,711 draw calls, 5,747
+  instances and 2.46 M triangles a frame with nothing culled; mean 407 ms. The owner said to target their
+  GPU; the benchmark log names the adapter when they run it.

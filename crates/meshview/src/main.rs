@@ -13,6 +13,10 @@
 //!                                                   heading YAW° (0 = east, 90 = north),
 //!                                                   PITCH° up (default 0 0)
 //!          --png OUT.png [--size WxH]               render once, offscreen
+//!          --bench FRAMES [--to X Y Z] [--size WxH] time FRAMES offscreen frames while the
+//!                                                   camera flies from --eye to --to (or,
+//!                                                   without --eye, circles the scene) and
+//!                                                   report frame times against 60 fps
 //!
 //! MESH: a path inside the game's archives, e.g.
 //!       meshes\architecture\goodsprings\gsprospectorsaloon.nif
@@ -91,6 +95,8 @@ struct Args {
     hour: f32,
     weather: Option<String>,
     png: Option<PathBuf>,
+    /// Benchmark: number of frames, and where the flight ends.
+    bench: Option<(u32, Option<[f32; 3]>)>,
     size: (u32, u32),
     /// Starting fly camera, if given.
     eye: Option<FlyCamera>,
@@ -101,6 +107,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut data, mut mesh, mut png, mut size) = (None, None, None, (1280, 720));
     let (mut hour, mut weather) = (12.0f32, None);
     let (mut eye, mut look) = (None, [0.0f32; 2]);
+    let (mut bench, mut to) = (None, None);
     let float = |s: Option<String>, what: &str| -> Result<f32, String> {
         s.ok_or(format!("{what} needs a number"))?
             .parse::<f32>()
@@ -140,6 +147,21 @@ fn parse_args() -> Result<Args, String> {
                     float(it.next(), "--eye X")?,
                     float(it.next(), "--eye Y")?,
                     float(it.next(), "--eye Z")?,
+                ])
+            }
+            "--bench" => {
+                bench = Some(
+                    it.next()
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|n| (1..=1_000_000).contains(n))
+                        .ok_or("--bench needs a number of frames")?,
+                )
+            }
+            "--to" => {
+                to = Some([
+                    float(it.next(), "--to X")?,
+                    float(it.next(), "--to Y")?,
+                    float(it.next(), "--to Z")?,
                 ])
             }
             "--look" => {
@@ -183,6 +205,7 @@ fn parse_args() -> Result<Args, String> {
         hour,
         weather,
         png,
+        bench: bench.map(|frames| (frames, to)),
         size,
         eye: eye.map(|p| FlyCamera {
             position: p.into(),
@@ -510,6 +533,77 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     std::fs::write(out, png::encode_rgba(w, h, &img)).map_err(|e| format!("{}: {e}", out.display()))
 }
 
+/// Frame time that 60 frames a second allows, in milliseconds.
+const FRAME_BUDGET_MS: f64 = 1000.0 / 60.0;
+
+/// Time `frames` offscreen frames along a camera path and report them
+/// against the 60 fps budget. Each frame is timed until the GPU has
+/// finished it.
+fn run_bench(args: &Args, src: &Source, frames: u32, to: Option<[f32; 3]>) -> Result<(), String> {
+    let gpu = Gpu::headless().map_err(|e| e.to_string())?;
+    log!("benchmark on {}", gpu.adapter_name());
+    let r = Renderer::new(gpu, COLOR_FORMAT);
+    let model = build_model(&r, src);
+    let light = lighting(src);
+    let (w, h) = args.size;
+    let target = r.offscreen(w, h);
+    let stats = model.stats();
+    log!(
+        "{w}x{h}, {} draw calls, {} instances, {} triangles per frame",
+        stats.draws,
+        stats.instances,
+        stats.triangles
+    );
+    let orbit = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let mut times = Vec::with_capacity(frames as usize);
+    // A few frames first, so one-time work is not counted.
+    for frame in 0..frames + BENCH_WARMUP {
+        let t = frame.saturating_sub(BENCH_WARMUP) as f32 / frames.max(2).saturating_sub(1) as f32;
+        let start = Instant::now();
+        match &args.eye {
+            Some(eye) => {
+                let mut cam = FlyCamera { ..*eye };
+                if let Some(to) = to {
+                    cam.position = cam.position.lerp(to.into(), t);
+                }
+                r.render_offscreen(&target, &model, &cam, &light);
+            }
+            None => {
+                let mut cam = OrbitCamera { ..orbit };
+                cam.yaw += t * std::f32::consts::TAU;
+                r.render_offscreen(&target, &model, &cam, &light);
+            }
+        }
+        if frame >= BENCH_WARMUP {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    let summary = fnv_profile::Summary::of(&times, &mut Vec::new());
+    let over = times.iter().filter(|t| **t > FRAME_BUDGET_MS).count();
+    log!(
+        "{} frames: mean {:.2} ms, p50 {:.2}, p95 {:.2}, p99 {:.2}, max {:.2}",
+        summary.samples,
+        summary.mean,
+        summary.p50,
+        summary.p95,
+        summary.p99,
+        summary.max
+    );
+    log!(
+        "60 fps budget ({FRAME_BUDGET_MS:.1} ms): {} ({over} of {} frames over)",
+        if summary.p99 <= FRAME_BUDGET_MS && summary.max <= 2.0 * FRAME_BUDGET_MS {
+            "MET"
+        } else {
+            "NOT MET"
+        },
+        summary.samples
+    );
+    Ok(())
+}
+
+/// Frames drawn before timing starts.
+const BENCH_WARMUP: u32 = 5;
+
 struct Live {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -788,6 +882,9 @@ impl ApplicationHandler for App {
 
 fn run() -> Result<(), String> {
     let args = parse_args()?;
+    if let Some((frames, to)) = args.bench {
+        return run_bench(&args, &load_source(&args)?, frames, to);
+    }
     if let Some(out) = &args.png {
         return render_png(&args, &load_source(&args)?, out);
     }
