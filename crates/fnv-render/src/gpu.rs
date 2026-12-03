@@ -4,6 +4,10 @@
 //! cloud sessions) it falls back to the OpenGL backend, which Mesa serves
 //! with the llvmpipe software rasterizer, so the same code renders
 //! everywhere, only slower.
+//!
+//! The device is asked for the features of the GPU-driven drawing path
+//! when the adapter has them all; [`Gpu::texture_array_size`] tells the
+//! renderer which path it can use.
 
 use std::fmt;
 
@@ -33,6 +37,26 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// Block-compressed (BC1–BC5) textures can be uploaded as they are.
     pub bc_textures: bool,
+    /// How many textures one bind group can hold as an array, when the
+    /// device supports everything the GPU-driven path needs (texture
+    /// binding arrays indexed per pixel, and indirect draws that start at
+    /// any instance). `None` selects the per-draw path that works
+    /// everywhere.
+    pub texture_array_size: Option<u32>,
+}
+
+/// Textures the GPU-driven path asks for in one array, if the device
+/// offers that many.
+pub const WANTED_TEXTURE_ARRAY_SIZE: u32 = 4096;
+
+/// Smallest texture array worth switching paths for.
+const MIN_TEXTURE_ARRAY_SIZE: u32 = 256;
+
+/// Features the GPU-driven path needs, all together.
+fn gpu_driven_features() -> wgpu::Features {
+    wgpu::Features::TEXTURE_BINDING_ARRAY
+        | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
+        | wgpu::Features::INDIRECT_FIRST_INSTANCE
 }
 
 impl Gpu {
@@ -83,10 +107,27 @@ impl Gpu {
         if bc_textures {
             required_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
         }
+        let mut required_limits =
+            wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
+        let offered = adapter
+            .limits()
+            .max_binding_array_elements_per_shader_stage
+            .min(WANTED_TEXTURE_ARRAY_SIZE);
+        // `FNV_RENDER_PATH=classic` forces the per-draw path, to compare
+        // the two or to work around a driver.
+        let forced_classic = std::env::var_os("FNV_RENDER_PATH").is_some_and(|v| v == "classic");
+        let texture_array_size = (!forced_classic
+            && adapter.features().contains(gpu_driven_features())
+            && offered >= MIN_TEXTURE_ARRAY_SIZE)
+            .then_some(offered);
+        if let Some(size) = texture_array_size {
+            required_features |= gpu_driven_features();
+            required_limits.max_binding_array_elements_per_shader_stage = size;
+        }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("fnv"),
             required_features,
-            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            required_limits,
             ..Default::default()
         }))
         .map_err(GpuError::Device)?;
@@ -96,11 +137,16 @@ impl Gpu {
             device,
             queue,
             bc_textures,
+            texture_array_size,
         })
     }
 
     pub fn adapter_name(&self) -> String {
         let i = self.adapter.get_info();
-        format!("{} ({:?}, {:?})", i.name, i.backend, i.device_type)
+        let path = match self.texture_array_size {
+            Some(n) => format!("GPU-driven path available, {n} textures per array"),
+            None => "per-draw path".to_string(),
+        };
+        format!("{} ({:?}, {:?}; {path})", i.name, i.backend, i.device_type)
     }
 }

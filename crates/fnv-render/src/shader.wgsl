@@ -3,6 +3,16 @@
 // highlight for materials with the specular shader flag), vertex colours,
 // alpha test. Faithful-look basics; the full lighting model
 // (docs/rendering.md) replaces this.
+//
+// This file is the shading every path shares. It follows `frame.wgsl` and
+// is itself followed by one "material source" file, which says where a
+// draw's material and textures come from and declares the instance
+// inputs: `material_classic.wgsl` (one bind group per draw) today.
+// The material source provides:
+//   struct Instance            per-instance vertex inputs (c0..c3 = matrix)
+//   fn instance_material(inst) -> u32
+//   fn material_of(id) -> Material
+//   fn sample_diffuse(id, uv) / fn sample_normal(id, uv) -> vec4<f32>
 
 struct Material {
     // x: alpha-test threshold (0 = off), y: use vertex colours, z: unlit,
@@ -20,11 +30,6 @@ struct Material {
     specular: vec4<f32>,
 };
 
-@group(1) @binding(0) var diffuse_tex: texture_2d<f32>;
-@group(1) @binding(1) var diffuse_sampler: sampler;
-@group(1) @binding(2) var<uniform> material: Material;
-@group(1) @binding(3) var normal_tex: texture_2d<f32>;
-
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -35,13 +40,6 @@ struct VsIn {
     @location(9) along_v: vec3<f32>,
 };
 
-struct Instance {
-    @location(4) c0: vec4<f32>,
-    @location(5) c1: vec4<f32>,
-    @location(6) c2: vec4<f32>,
-    @location(7) c3: vec4<f32>,
-};
-
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
@@ -50,6 +48,7 @@ struct VsOut {
     @location(3) world: vec3<f32>,
     @location(4) along_u: vec3<f32>,
     @location(5) along_v: vec3<f32>,
+    @location(6) @interpolate(flat) material: u32,
 };
 
 @vertex
@@ -63,14 +62,18 @@ fn vs_main(v: VsIn, inst: Instance) -> VsOut {
     o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
     o.along_u = (model * vec4<f32>(v.along_u, 0.0)).xyz;
     o.along_v = (model * vec4<f32>(v.along_v, 0.0)).xyz;
-    o.uv = v.uv + material.uv.xy;
+    o.material = instance_material(inst);
+    o.uv = v.uv + material_of(o.material).uv.xy;
     o.color = v.color;
     return o;
 }
 
 @fragment
 fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
-    let tex = textureSample(diffuse_tex, diffuse_sampler, i.uv);
+    let material = material_of(i.material);
+    // Both textures are sampled before any branching, as sampling needs.
+    let tex = sample_diffuse(i.material, i.uv);
+    let nm = sample_normal(i.material, i.uv);
     var base = tex;
     if (material.params.y > 0.5) {
         base = base * i.color;
@@ -95,7 +98,6 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     }
     var lit = base.rgb;
     if (material.params.z < 0.5) {
-        let nm = textureSample(normal_tex, diffuse_sampler, i.uv);
         var n = normalize(i.normal);
         // DirectX-style maps: red along +U, green along +V.
         if (dot(i.along_u, i.along_u) > 1e-8 && dot(i.along_v, i.along_v) > 1e-8) {

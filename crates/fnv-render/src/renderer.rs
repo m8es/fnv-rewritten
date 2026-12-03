@@ -234,7 +234,12 @@ impl Renderer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("static mesh"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("frame.wgsl"), include_str!("shader.wgsl")).into(),
+                concat!(
+                    include_str!("frame.wgsl"),
+                    include_str!("shader.wgsl"),
+                    include_str!("material_classic.wgsl")
+                )
+                .into(),
             ),
         });
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

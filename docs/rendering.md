@@ -25,8 +25,41 @@ the owner's PC before the feature counts as done.
 | **Realistic lighting and shadows** | Clustered lighting for every placed light; cascaded sun/moon shadows; shadow-casting point and spot lights from an atlas with a per-frame budget; ambient occlusion; HDR. | Freeside and the Strip at night with all placed lights casting; a full day-night cycle in Goodsprings. |
 | **Hundreds of NPCs in one area** | GPU skinning with instanced draws, animation sampling on worker threads with update rates by distance and visibility, AI/package and script work on a time budget, data-oriented actor storage. | 300 animated, AI-driven NPCs on screen in one exterior cell. |
 | **No LOD pop-in** | One streaming system from full detail to distant terrain: cross-faded (dithered) LOD transitions, geomorphing terrain, HLOD for far cells, loads finished before an object can be seen at that detail. | A fast flight across the Mojave recorded and compared frame to frame: no object or terrain patch changes abruptly. |
+| **No loading screens** (except travel to DLC areas) | See "No loading screens" below. | Walk from the Goodsprings street into the saloon, Doc Mitchell's house and the store and back out, repeatedly: the door opens and the player is inside with no loading screen and no frame over 33 ms. The same through the Strip gates and into a casino. |
 | **Stable 60 fps minimum** | Everything in the rules below; frame pacing; no shader or asset hitches. | Every scene above, plus an 8-hour soak. |
 | **Optimised, stable, organised** | The quality bar in `CLAUDE.md`. | CI benchmark gates, fuzzing, soak tests. |
+
+### No loading screens (stated 2026-12-03)
+
+The owner's goal: entering an interior from an exterior, or going back out, never shows a loading
+screen; the only loading screens left are for travel to the DLC areas. **Quests must keep working
+exactly as they do in the original.**
+
+How, without breaking quests:
+
+- **The game's logic does not change.** An interior stays its own cell, reached through its teleport
+  door (`XTEL`), exactly as scripts, quest targets, map markers, AI packages and `GetInCell` /
+  `GetInSameCell` / `GetDistance` expect. Cell attach and detach still happen, in the original
+  order, with the same events (`OnLoad`, cell resets, `OnCellLoad`-style blocks, actors following
+  the player through doors). Interiors are *not* stitched into the exterior world: that would move
+  references and break scripts and mods.
+- **What changes is when the data is loaded.** The destination of every teleport door near the
+  player is loaded ahead of time on worker threads (records, meshes, textures at the right mip
+  levels, collision, navmesh), prioritised by distance and by where the player is heading, and kept
+  inside a memory budget. Activating the door then only swaps which cell is active: the door-opening
+  animation and a short camera transition cover a swap that is already prepared.
+- **Exterior worldspaces linked by doors** (the Strip, Freeside, and the other walled-off
+  worldspaces) are handled the same way: the far side of the gate is pre-streamed.
+- **If a destination is not ready** (teleported by a script to somewhere far away, or a fast
+  move through several doors), the transition holds on the door animation or a fade rather than a
+  loading screen, and the benchmark counts it as a miss to fix.
+- **Fast travel** uses the same streaming: the destination loads while the map closes and time
+  passes; target: a fade, no loading screen.
+- **Still a loading screen:** travel to the DLC areas (as the owner specified) and starting or
+  loading a saved game.
+
+This depends on the async streaming and memory-budget work in the render track, and on cell
+attach/detach being modelled in `fnv-game` so the simulation side of a transition is exact.
 
 These are capabilities of the engine. The **default look stays faithful** to the original; realistic
 lighting and shadows are on in the "Vanilla+" and "Enhanced" presets and can be switched per feature.

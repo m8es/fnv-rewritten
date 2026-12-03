@@ -4,8 +4,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 
 ## Owner's targets
 
-4K textures, realistic lighting and shadows, hundreds of NPCs in one area, no LOD pop-in, stable 60 fps
-minimum; optimised, stable, quality, organised (stated 2026-12-03; acceptance scenes in docs/rendering.md).
+4K textures, realistic lighting and shadows, hundreds of NPCs in one area, no LOD pop-in, no loading
+screens (seamless interiors; only DLC travel may load) with quests intact, stable 60 fps minimum; optimised, stable, quality, organised (stated 2026-12-03; acceptance scenes in docs/rendering.md).
 Target machine: the owner's PC (RTX 5090, 32 GB VRAM); other hardware later.
 Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
 streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
@@ -33,6 +33,10 @@ to reach them.
 - [ ] Skinned meshes: NIF skin data, GPU skinning, KF animation sampled on worker threads; instanced
       crowds with update rates by distance; the 300-NPC scene.
 - [ ] LOD without pop-in: dithered cross-fades, terrain geomorphing, HLOD for distant cells.
+- [ ] No loading screens (docs/rendering.md): teleport-door destinations pre-streamed on worker threads
+      within the memory budget; cell attach/detach modelled in fnv-game with the original's order and
+      events so quests and scripts see no difference; door activation swaps the active cell; fast travel
+      on the same path. Acceptance: in and out of the Goodsprings interiors with no frame over 33 ms.
 - [ ] Soak test (8 h scripted wander) with memory and frame-time gates.
 
 ## Next up
@@ -497,3 +501,9 @@ to reach them.
   instead of the GL backend. On it the Goodsprings flight spends 8.5 ms of CPU a frame preparing and
   submitting 1,406 draws (about 6 microseconds a draw): half the 60 fps budget on the CPU side alone, which
   is what the GPU-driven path removes.
+- 2026-12-03: The owner added a goal: no loading screens except travel to DLC areas, with quests intact.
+  Design recorded in docs/rendering.md: game logic keeps interiors as separate cells behind teleport doors;
+  the engine pre-streams door destinations and swaps the active cell, so only the loading changes.
+  Also: the renderer's shader is split into shared shading plus a "material source", and the device now
+  reports whether the GPU-driven path's features are present (yes on lavapipe; `FNV_RENDER_PATH=classic`
+  forces the per-draw path).
