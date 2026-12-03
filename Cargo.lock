@@ -497,6 +497,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv-stream"
+version = "0.1.0"
+dependencies = [
+ "fnv-jobs",
+ "fnv-nif",
+ "fnv-render",
+ "glam",
+]
+
+[[package]]
 name = "fnv-testkit"
 version = "0.1.0"
 

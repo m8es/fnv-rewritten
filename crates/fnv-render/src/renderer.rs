@@ -292,6 +292,21 @@ pub struct PreparedModel {
     bounds_max: Vec3,
 }
 
+impl PreparedModel {
+    /// Roughly how many bytes uploading this model sends to the GPU:
+    /// its vertices, indices, instance matrices and texture files.
+    pub fn byte_size(&self) -> u64 {
+        let batches: usize = self
+            .batches
+            .iter()
+            .map(|b| b.vertices.len() + b.indices.len())
+            .sum();
+        let instances: usize = self.sets.iter().map(|s| s.matrices.len() * 64).sum();
+        let files: usize = self.files.values().flatten().map(Vec::len).sum();
+        (batches + instances + files) as u64
+    }
+}
+
 /// One mesh's instances: matrices and world-space bounding spheres.
 struct PreparedSet {
     matrices: Vec<[f32; 16]>,

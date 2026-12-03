@@ -1,0 +1,14 @@
+[package]
+name = "fnv-stream"
+description = "Streams the world around the camera: cells prepared on worker threads, uploaded under a per-frame budget"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-jobs = { path = "../fnv-jobs" }
+fnv-render = { path = "../fnv-render" }
+
+[dev-dependencies]
+fnv-nif = { path = "../fnv-nif" }
+glam = "0.34"
