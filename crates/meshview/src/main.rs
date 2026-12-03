@@ -47,6 +47,8 @@
 
 #![forbid(unsafe_code)]
 
+mod sim;
+
 use fnv_install::{Install, InstallPaths};
 use fnv_jobs::JobSystem;
 use fnv_profile::Profiler;
@@ -274,6 +276,9 @@ struct Source {
     files: Files,
     /// For an exterior: where streaming starts and how far it reaches.
     stream: Option<(Grid, i32)>,
+    /// The game's executable, if it was found: its command tables let
+    /// scripts run (see [`sim`]).
+    exe: Option<PathBuf>,
 }
 
 /// Where a source's files come from.
@@ -323,6 +328,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             cloud_textures: Default::default(),
             files: Files::Own(vfs),
             stream: None,
+            exe: None,
         });
     }
 
@@ -392,6 +398,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             cloud_textures,
             files: Files::World(Arc::new(world)),
             stream: Some(((*x, *y), *radius)),
+            exe: install.exe.clone(),
         });
     }
     let cache = fnv_world::scene::MeshCache::default();
@@ -456,6 +463,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         sky,
         files: Files::Own(vfs),
         stream: None,
+        exe: None,
     })
 }
 
@@ -743,6 +751,20 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             door.to,
             t.elapsed()
         );
+        // With the game running: a second of its scripts for what is
+        // loaded, then the door is used the way the player would.
+        if let Some(exe) = &src.exe {
+            let mut sim = sim::Sim::start(world, exe)?;
+            let cells = travel.loaded_cells();
+            let ran: usize = (0..60).map(|_| sim.frame(&cells, 1.0 / 60.0)).sum();
+            log!(
+                "game: {} cells loaded, {} scripted objects, {ran} script runs in 60 frames, {} halted; using the door: {:?}",
+                cells.len(),
+                sim.scripted(),
+                sim.halts(),
+                sim.use_door(door.door)
+            );
+        }
         let t = Instant::now();
         travel.cross(&door);
         eye.position = fnv_render::camera::Vec3::from(door.position);
@@ -955,6 +977,12 @@ struct App {
     use_door: bool,
     /// When a door was gone through, until the next frame is shown.
     crossed: Option<Instant>,
+    /// The game running beside the picture, when the executable was found.
+    sim: Option<sim::Sim>,
+    /// Length of the frame being drawn, in seconds.
+    frame_seconds: f32,
+    /// Scripts run in the last frame.
+    scripts_ran: usize,
 }
 
 impl App {
@@ -1004,6 +1032,7 @@ impl App {
     fn update_fly(&mut self) {
         let dt = self.last_frame.elapsed().as_secs_f32().min(0.1);
         self.last_frame = Instant::now();
+        self.frame_seconds = dt;
         let Some(fly) = &mut self.fly else { return };
         let held = |k| self.held.contains(&k);
         let axis = |pos: KeyCode, neg: KeyCode| (held(pos) as i32 - held(neg) as i32) as f32;
@@ -1050,6 +1079,17 @@ impl App {
             None => Scene::Single(Box::new(l.renderer.upload(prepared))),
         };
         log!("uploaded to the GPU in {:.2?}", t.elapsed());
+        // The game itself, if its executable is there to read scripts with.
+        if let (Files::World(world), Some(exe)) = (&src.files, &src.exe) {
+            let t = Instant::now();
+            match sim::Sim::start(world, exe) {
+                Ok(sim) => {
+                    log!("game state started in {:.2?}; scripts run", t.elapsed());
+                    self.sim = Some(sim);
+                }
+                Err(e) => log!("no scripts: {e}"),
+            }
+        }
         l.framed = false;
         self.light = lighting(&src);
         self.src = Some(src);
@@ -1075,7 +1115,23 @@ impl App {
                 .fly
                 .as_ref()
                 .and_then(|_| travel.crossing(position, DOOR_DISTANCE));
-            if let (Some(door), true) = (self.door, std::mem::take(&mut self.use_door)) {
+            // The game's scripts run for the cells that are loaded.
+            if let Some(sim) = &mut self.sim {
+                self.scripts_ran = sim.frame(&travel.loaded_cells(), self.frame_seconds);
+            }
+            let wants_door = std::mem::take(&mut self.use_door);
+            // With the game running, the door has its say first.
+            let door_use = match (&mut self.sim, self.door, wants_door) {
+                (Some(sim), Some(door), true) => Some(sim.use_door(door.door)),
+                _ => None,
+            };
+            if let (Some(door), Some(refused)) =
+                (self.door, door_use.filter(|u| *u != sim::DoorUse::Through))
+            {
+                log!("door {}: {refused:?}", door.door);
+            }
+            let goes = wants_door && door_use.is_none_or(|u| u == sim::DoorUse::Through);
+            if let (Some(door), true) = (self.door, goes) {
                 travel.cross(&door);
                 if let Some(fly) = &mut self.fly {
                     fly.position = fnv_render::camera::Vec3::from(door.position);
@@ -1183,6 +1239,13 @@ impl App {
                     )
                 } else if self.streaming > 0 {
                     format!("streaming {} cells - ", self.streaming)
+                } else if let Some(sim) = &self.sim {
+                    format!(
+                        "{} scripted objects, {} scripts/frame, {} halted - ",
+                        sim.scripted(),
+                        self.scripts_ran,
+                        sim.halts()
+                    )
                 } else {
                     String::new()
                 },
@@ -1335,6 +1398,9 @@ fn run() -> Result<(), String> {
         door: None,
         use_door: false,
         crossed: None,
+        sim: None,
+        frame_seconds: 0.0,
+        scripts_ran: 0,
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)

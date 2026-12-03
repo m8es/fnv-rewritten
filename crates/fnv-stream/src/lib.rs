@@ -166,6 +166,16 @@ impl Streamer {
         self.set.models().into_iter().map(|(_, m)| m).collect()
     }
 
+    /// The grid positions of the cells [`Streamer::models`] returns, in
+    /// the same order.
+    pub fn grids(&self) -> Vec<Grid> {
+        self.set
+            .models()
+            .into_iter()
+            .map(|(grid, _)| grid)
+            .collect()
+    }
+
     /// Loads that failed since the streamer was made.
     pub fn errors(&self) -> &[(Grid, String)] {
         self.set.errors()

@@ -16,6 +16,8 @@ fnv-stream = { path = "../fnv-stream" }
 fnv-jobs = { path = "../fnv-jobs" }
 fnv-esm = { path = "../fnv-esm" }
 fnv-records = { path = "../fnv-records" }
+fnv-game = { path = "../fnv-game" }
+fnv-script = { path = "../fnv-script" }
 wgpu = "30"
 # Windows and input; 0.30 is the latest stable release.
 winit = "0.30"

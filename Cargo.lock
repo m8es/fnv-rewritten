@@ -923,12 +923,14 @@ name = "meshview"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-game",
  "fnv-install",
  "fnv-jobs",
  "fnv-nif",
  "fnv-profile",
  "fnv-records",
  "fnv-render",
+ "fnv-script",
  "fnv-stream",
  "fnv-vfs",
  "fnv-world",

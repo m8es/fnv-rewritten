@@ -273,6 +273,30 @@ impl Travel {
         }
     }
 
+    /// The cells that are loaded and drawn: the grid cells around the
+    /// traveller (by column, then row), or the interior they are in. The
+    /// cells whose scripts should be running.
+    pub fn loaded_cells(&self) -> Vec<GlobalFormId> {
+        match self.space {
+            Space::World(world) => self
+                .here
+                .as_ref()
+                .filter(|a| a.world == world)
+                .map(|a| {
+                    a.streamer
+                        .grids()
+                        .into_iter()
+                        .filter_map(|(x, y)| self.source.index().exterior(world, x, y))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Space::Interior(cell) => match self.portals.model(cell) {
+                Some(_) => vec![cell],
+                None => Vec::new(),
+            },
+        }
+    }
+
     /// Loads that failed, as text, since this was made (cells of the
     /// current worldspace and interiors).
     pub fn errors(&self) -> Vec<String> {

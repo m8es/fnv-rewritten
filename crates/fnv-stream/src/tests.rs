@@ -404,12 +404,16 @@ fn a_traveller_walks_through_doors_without_waiting() {
     assert_eq!((crossing.to, crossing.ready), (inside, true));
     assert_eq!(crossing.door, GlobalFormId(0x31));
 
+    // Outside, the loaded cells are the grid cells that exist (one, in
+    // this world); inside, the interior.
+    assert_eq!(t.loaded_cells(), [GlobalFormId(0x21)]);
     // Crossing loads nothing: the interior is drawn from the next frame.
     let before = loads.load(Ordering::SeqCst);
     t.cross(&crossing);
     assert_eq!(t.space(), inside);
     assert_eq!(t.models().len(), 1);
     assert_eq!(loads.load(Ordering::SeqCst), before);
+    assert_eq!(t.loaded_cells(), [GlobalFormId(0x10)]);
 
     // Inside, by the door that leads back out, the world around its
     // arrival point (the origin) is kept ready, reusing the cells that

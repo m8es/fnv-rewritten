@@ -251,7 +251,11 @@ to reach them.
 - [ ] Life follow-ups: how a corpse is placed dead (no placed actor in FalloutNV.esm carries a record
       flag for it, so nobody starts dead yet); unconsciousness of essentials; XP for the player's kills;
       KillActor's limb arguments; OnMurder; whether resurrection changes the death count.
-- [ ] Reference script follow-ups: connect `Travel`'s loaded cells to `set_loaded_cells` in the viewer;
+- [x] The game runs beside the viewer (`meshview/src/sim.rs`): with the executable found, the cells
+      `Travel` has loaded are the cells whose scripts run each frame, and Enter on a door goes through
+      `Game::activate` (locked doors stay shut, scripted doors follow their script). Around Goodsprings
+      on the cloud data: 25 cells, 64 scripted objects, 1,247 script runs in 60 frames, none halted.
+- [ ] Reference script follow-ups:
       persistent references of a worldspace by position; references moved between cells; a script that
       ends the frame's script pass (cell change); other block types (OnLoad, OnDeath, OnAdd, OnHit...).
 - [ ] Conditions on a target, combat target or linked reference (run-on 1, 3, 4); terminals as lockable;
@@ -728,3 +732,4 @@ to reach them.
 - 2026-12-03: Motion vectors. Convention: a pixel at `uv` was at `uv - motion` the frame before (x right,
   y down, in screen sizes), jitter excluded.
 - 2026-12-03: Normal and albedo targets; `--show` in the viewer.
+- 2026-12-03: Viewer and game state joined: `Travel::loaded_cells` feeds `Game::set_loaded_cells`.
