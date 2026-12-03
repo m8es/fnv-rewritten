@@ -450,3 +450,55 @@ fn specular_needs_the_flag_and_the_mask() {
     assert!(shiny.abs_diff(231) <= 3, "shiny {shiny}");
     assert_eq!(masked, plain, "mask 0 removes the highlight");
 }
+
+#[test]
+fn sky_dome_mixes_weather_colours_by_vertex_weights() {
+    let Some(r) = renderer() else { return };
+    // A ceiling whose vertices weigh sky-lower and sky-upper half each,
+    // at 50% opacity.
+    let mut dome = Batch::default();
+    for (x, y) in [
+        (-1000.0, -1000.0),
+        (1000.0, -1000.0),
+        (1000.0, 1000.0),
+        (-1000.0, 1000.0),
+    ] {
+        dome.positions.push([x, y, 100.0]);
+        dome.colors.push([0.0, 0.5, 0.5, 0.5]);
+    }
+    dome.indices.extend([0, 1, 2, 0, 2, 3]);
+    r.set_sky_dome(&[dome]);
+    let light = |sun: glam::Vec3| Lighting {
+        background: glam::Vec3::ZERO,
+        sky: Some(Sky {
+            upper: glam::Vec3::new(0.0, 0.0, 1.0),
+            lower: glam::Vec3::new(0.0, 1.0, 0.0),
+            horizon: glam::Vec3::X,
+            sun,
+            // Straight along the camera's view (pitch 1.5 rad).
+            to_sun: glam::Vec3::new(1.5f32.cos(), 0.0, 1.5f32.sin()),
+            clouds: Default::default(),
+        }),
+        ..Lighting::default()
+    };
+    let model = r.load_model(&[], &mut |_| None);
+    let cam = FlyCamera {
+        position: glam::Vec3::new(9_000.0, 0.0, 500.0),
+        yaw: 0.0,
+        pitch: 1.5,
+        fov_y: 0.5,
+    };
+    let centre =
+        |l: &Lighting| r.render_to_rgba(&model, &cam, 16, 16, l)[(8 * 16 + 8) * 4..][..3].to_vec();
+    // (0, 0.5, 0.5) at half opacity over black: linear 0.25 -> sRGB 137.
+    let plain = centre(&light(glam::Vec3::ZERO));
+    assert_eq!(plain[0], 0);
+    assert!(
+        plain[1].abs_diff(137) <= 2 && plain[2].abs_diff(137) <= 2,
+        "{plain:?}"
+    );
+    // The sun is added on top of the dome.
+    let sunny = centre(&light(glam::Vec3::new(0.5, 0.0, 0.0)));
+    assert!(sunny[0] > 150 && sunny[1] == plain[1], "{sunny:?}");
+    r.set_sky_dome(&[]);
+}

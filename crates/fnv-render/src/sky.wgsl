@@ -1,6 +1,7 @@
-// Sky dome: a full-screen triangle behind everything. Each pixel's view
-// ray is shaded by elevation (horizon -> sky lower -> sky upper, as the
-// game's sky mesh colours run), plus the sun disc and its glow.
+// Full-screen sky passes: a triangle behind everything, shaded per pixel by
+// its view ray. `fs_sky` is a stand-in gradient (horizon -> sky lower ->
+// sky upper) for when the game's dome mesh is not loaded; `fs_sun` adds the
+// sun disc and glow over the dome.
 
 struct SkyOut {
     @builtin(position) clip: vec4<f32>,
@@ -22,16 +23,29 @@ fn unproject(ndc: vec2<f32>, z: f32) -> vec3<f32> {
     return w.xyz / w.w;
 }
 
-@fragment
-fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
-    let dir = normalize(unproject(i.ndc, 0.5) - unproject(i.ndc, 0.0));
-    let e = dir.z;
-    var c = mix(frame.horizon.rgb, frame.sky_lower.rgb, smoothstep(0.0, 0.2, e));
-    c = mix(c, frame.sky_upper.rgb, smoothstep(0.2, 0.7, e));
+fn view_ray(ndc: vec2<f32>) -> vec3<f32> {
+    return normalize(unproject(ndc, 0.5) - unproject(ndc, 0.0));
+}
+
+// The sun disc (about 2 degrees, soft rim) and a wide glow around it.
+fn sun(dir: vec3<f32>) -> vec3<f32> {
     let s = dot(dir, frame.to_sun.xyz);
-    // Disc of about 2 degrees with a soft rim, then a wide glow.
     let disc = smoothstep(0.99935, 0.99965, s);
     let glow = pow(max(s, 0.0), 64.0) * 0.35;
-    c = c + frame.sun_color.rgb * (disc + glow) * step(-0.02, e);
-    return vec4<f32>(c, 1.0);
+    return frame.sun_color.rgb * (disc + glow) * step(-0.02, dir.z);
+}
+
+// Gradient sky with the sun, for when no sky dome mesh is set.
+@fragment
+fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
+    let dir = view_ray(i.ndc);
+    var c = mix(frame.horizon.rgb, frame.sky_lower.rgb, smoothstep(0.0, 0.2, dir.z));
+    c = mix(c, frame.sky_upper.rgb, smoothstep(0.2, 0.7, dir.z));
+    return vec4<f32>(c + sun(dir), 1.0);
+}
+
+// The sun alone, added over a sky dome.
+@fragment
+fn fs_sun(i: SkyOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(sun(view_ray(i.ndc)), 0.0);
 }

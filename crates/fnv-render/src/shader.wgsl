@@ -13,7 +13,8 @@ struct Material {
     falloff: vec4<f32>,
     // rgb: colour scale (unlit effects' emissive), a: material alpha
     tint: vec4<f32>,
-    // xy: texture coordinate offset (scrolling cloud layers), z: 1 = no fog
+    // xy: texture coordinate offset (scrolling cloud layers), z: 1 = no fog,
+    // w: 1 = sky dome (vertex colour holds horizon/lower/upper weights)
     uv: vec4<f32>,
     // rgb: specular colour (0 = no highlight), a: glossiness exponent
     specular: vec4<f32>,
@@ -73,6 +74,11 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     var base = tex;
     if (material.params.y > 0.5) {
         base = base * i.color;
+    }
+    if (material.uv.w > 0.5) {
+        let w = i.color.rgb;
+        let sky = w.r * frame.horizon.rgb + w.g * frame.sky_lower.rgb + w.b * frame.sky_upper.rgb;
+        base = vec4<f32>(sky, i.color.a);
     }
     base = base * material.tint;
     let to_eye = normalize(frame.camera_pos.xyz - i.world);

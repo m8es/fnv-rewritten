@@ -283,3 +283,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   11,207 of 11,213 FalloutNV.esm scripts (94,969 statements); the other 6 have stray junk lines (rows of = or
   -, ``) that the original compiler tolerated. Source quirks handled: `Ref. Command` and `.Command`. Form
   0x14 (the player reference) has no EditorID. fnv-records now reuses fnv-esm's EmbeddedScript.
+- 2026-12-03: Sky dome from the game's own mesh: meshes\sky\atmosphere.nif (one AtmosphereDome shape) drawn
+  around the eye; its vertex colours are weights (read as R horizon, G sky-lower, B sky-upper, inferred from
+  how they run with elevation: R only below ~15 deg, B from ~7 deg up, and they sum to under 1 at the zenith, so
+  the dome darkens overhead) and alpha fades it out below the horizon over the fog colour. The analytic
+  gradient stays as the fallback when the mesh is missing. Sun is now an additive pass over the dome.
+  To confirm against the game on the owner's PC: the R/G/B -> colour mapping.

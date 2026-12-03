@@ -432,10 +432,19 @@ fn read_texture(src: &Source, tex: &str) -> Option<Vec<u8>> {
     src.vfs.read(&path).ok().flatten()
 }
 
-/// The game's cloud dome (`meshes\\sky\\clouds.nif`), its geometry in order
-/// carrying the weather's four cloud textures. Skipped when the mesh is
-/// missing or the scene has no open sky.
+/// The game's sky dome (`meshes\\sky\\atmosphere.nif`) and cloud dome
+/// (`meshes\\sky\\clouds.nif`, its geometry in order carrying the weather's
+/// four cloud textures). Skipped when a mesh is missing or the scene has
+/// no open sky.
 fn load_clouds(r: &Renderer, src: &Source) {
+    let dome = src
+        .open_sky
+        .then(|| src.vfs.read("meshes\\sky\\atmosphere.nif").ok().flatten())
+        .flatten()
+        .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
+        .map(|nif| fnv_nif::flatten(&nif))
+        .unwrap_or_default();
+    r.set_sky_dome(&dome);
     let nif = src
         .open_sky
         .then(|| src.vfs.read("meshes\\sky\\clouds.nif").ok().flatten())
@@ -463,7 +472,12 @@ fn lighting(src: &Source) -> Lighting {
         color: v(sky.sunlight),
         ambient: v(sky.ambient),
         fog: Some((v(sky.fog_color), sky.fog_near, sky.fog_far)),
-        background: v(sky.sky_upper),
+        // Below the sky dome's faded lower edge the fog colour shows.
+        background: v(if src.open_sky {
+            sky.fog_color
+        } else {
+            sky.sky_upper
+        }),
         sky: src.open_sky.then(|| Sky {
             upper: v(sky.sky_upper),
             lower: v(sky.sky_lower),

@@ -117,6 +117,10 @@ pub struct Renderer {
     cloud_pipeline: wgpu::RenderPipeline,
     /// Cloud layer geometry (`meshes\\sky\\clouds.nif`), one item per layer.
     clouds: RefCell<Option<Model>>,
+    /// Sky dome geometry (`meshes\\sky\\atmosphere.nif`).
+    sky_dome: RefCell<Option<Model>>,
+    /// The sun alone, added over a sky dome.
+    sun: wgpu::RenderPipeline,
     /// Alpha-blended pipelines, built on first use per blend mode.
     blend_pipelines: RefCell<HashMap<(BlendFactor, BlendFactor), Rc<wgpu::RenderPipeline>>>,
     mesh_shader: wgpu::ShaderModule,
@@ -220,37 +224,52 @@ impl Renderer {
             bind_group_layouts: &[Some(&frame_layout)],
             immediate_size: 0,
         });
-        let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sky"),
-            layout: Some(&sky_layout),
-            vertex: wgpu::VertexState {
-                module: &sky_shader,
-                entry_point: Some("vs_sky"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
+        let sky_pipeline = |entry: &'static str, blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&sky_layout),
+                vertex: wgpu::VertexState {
+                    module: &sky_shader,
+                    entry_point: Some("vs_sky"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &sky_shader,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: color_format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let sky = sky_pipeline("fs_sky", None);
+        let additive = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let sun = sky_pipeline(
+            "fs_sun",
+            Some(wgpu::BlendState {
+                color: additive,
+                alpha: additive,
             }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &sky_shader,
-                entry_point: Some("fs_sky"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         let opaque = mesh_pipeline(
             device,
             &layout,
@@ -307,6 +326,8 @@ impl Renderer {
             opaque,
             cloud_pipeline,
             clouds: RefCell::new(None),
+            sky_dome: RefCell::new(None),
+            sun,
             blend_pipelines: Default::default(),
             mesh_shader: shader,
             mesh_layout: layout,
@@ -527,14 +548,37 @@ impl Renderer {
         *self.clouds.borrow_mut() = model;
     }
 
-    /// Draw the cloud layers around the camera, behind the scene.
-    fn draw_clouds(&self, pass: &mut wgpu::RenderPass<'_>, camera: &dyn Camera, sky: &Sky) {
-        let clouds = self.clouds.borrow();
-        let Some(model) = clouds.as_ref() else {
-            return;
-        };
-        // The dome is centred on the eye; its size does not matter with
-        // depth off, as long as it stays inside the far plane.
+    /// Set the sky dome geometry (the game's `meshes\\sky\\atmosphere.nif`).
+    /// Its vertex colours are weights, not colours: red for the horizon
+    /// colour, green for sky-lower, blue for sky-upper (they need not sum
+    /// to 1: the shipped dome darkens towards the zenith), and alpha fades
+    /// the dome out below the horizon, where the background shows. With no
+    /// dome set, the sky is an analytic gradient. An empty slice removes it.
+    pub fn set_sky_dome(&self, dome: &[Batch]) {
+        let mut model = (!dome.is_empty()).then(|| self.load_model(dome, &mut |_| None));
+        if let Some(m) = &mut model {
+            for item in &mut m.items {
+                // Unlit, no fog, colour from the frame's sky colours.
+                item.params[2] = 1.0;
+                item.params[14] = 1.0;
+                item.params[15] = 1.0;
+            }
+        }
+        *self.sky_dome.borrow_mut() = model;
+    }
+
+    /// Draw sky geometry around the camera, behind the scene. `adjust`
+    /// edits each item's material values for this frame, or returns false
+    /// to skip the item.
+    fn draw_sky_items(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: &dyn Camera,
+        model: &Model,
+        adjust: &dyn Fn(usize, &mut [f32; MATERIAL_FLOATS]) -> bool,
+    ) {
+        // Centred on the eye; size does not matter with depth off, as long
+        // as it stays inside the far plane.
         let follow = glam::Mat4::from_translation(camera.position());
         let mut matrix = [0u8; 64];
         for (dst, v) in matrix
@@ -546,13 +590,11 @@ impl Renderer {
             *dst = v.to_le_bytes();
         }
         pass.set_pipeline(&self.cloud_pipeline);
-        for (item, layer) in model.items.iter().zip(&sky.clouds) {
-            if layer.color == Vec3::ZERO {
+        for (i, item) in model.items.iter().enumerate() {
+            let mut params = item.params;
+            if !adjust(i, &mut params) {
                 continue;
             }
-            let mut params = item.params;
-            params[8..11].copy_from_slice(&layer.color.to_array());
-            params[12..14].copy_from_slice(&layer.scroll.to_array());
             let mut bytes = [0u8; MATERIAL_FLOATS * 4];
             for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params) {
                 *dst = v.to_le_bytes();
@@ -652,9 +694,27 @@ impl Renderer {
         });
         pass.set_bind_group(0, &self.frame_group, &[]);
         if let Some(sky) = &light.sky {
-            pass.set_pipeline(&self.sky);
+            // The dome (or, without one, the gradient), the sun, the clouds.
+            let dome = self.sky_dome.borrow();
+            match dome.as_ref() {
+                Some(model) => {
+                    self.draw_sky_items(&mut pass, camera, model, &|_, _| true);
+                    pass.set_pipeline(&self.sun);
+                }
+                None => pass.set_pipeline(&self.sky),
+            }
+            pass.set_bind_group(0, &self.frame_group, &[]);
             pass.draw(0..3, 0..1);
-            self.draw_clouds(&mut pass, camera, sky);
+            if let Some(model) = self.clouds.borrow().as_ref() {
+                self.draw_sky_items(&mut pass, camera, model, &|i, params| {
+                    let Some(layer) = sky.clouds.get(i).filter(|l| l.color != Vec3::ZERO) else {
+                        return false;
+                    };
+                    params[8..11].copy_from_slice(&layer.color.to_array());
+                    params[12..14].copy_from_slice(&layer.scroll.to_array());
+                    true
+                });
+            }
         }
         // Opaque first, then blended on top in model order.
         pass.set_pipeline(&self.opaque);
