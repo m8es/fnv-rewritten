@@ -52,7 +52,7 @@ use fnv_esm::{GlobalFormId, RecordType};
 use fnv_records::{Creature, Npc, Perk};
 
 /// Script-visible state of one actor.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActorState {
     /// Factions and the actor's rank in each.
     pub factions: Vec<(GlobalFormId, i8)>,
@@ -60,6 +60,11 @@ pub struct ActorState {
     /// alternate list.
     pub perks: [Vec<(GlobalFormId, u8)>; 2],
     pub dead: bool,
+    /// Its actor values as its base record gives them, by index
+    /// ([`crate::actor_values`]).
+    pub(crate) base_values: Vec<f32>,
+    /// Actor values set for this actor, over the base.
+    pub(crate) set_values: Vec<(u16, f32)>,
     /// The package a script gave it (`AddScriptPackage`).
     pub script_package: Option<GlobalFormId>,
     /// Its base is flagged essential: it cannot be killed.
@@ -84,14 +89,39 @@ impl Game<'_> {
             let (owner, rec) = self.lo.get(base).ok()??;
             // A base record that does not parse gives an actor without
             // factions.
-            let common = match rec.record_type() {
-                RecordType::Npc => Npc::parse(&rec, owner).map(|n| n.common),
-                RecordType::Crea => Creature::parse(&rec, owner).map(|c| c.common),
+            let (common, base_values) = match rec.record_type() {
+                RecordType::Npc => Npc::parse(&rec, owner).map(|n| {
+                    let offsets = !n.common.auto_calculated();
+                    let skills = std::array::from_fn(|i| {
+                        n.skill_values[i].saturating_add(if offsets {
+                            n.skill_offsets[i]
+                        } else {
+                            0
+                        })
+                    });
+                    let values = crate::actor_values::base_values(
+                        &n.common,
+                        &n.special,
+                        n.base_health,
+                        Some(skills),
+                    );
+                    (n.common, values)
+                }),
+                RecordType::Crea => Creature::parse(&rec, owner).map(|c| {
+                    let values = crate::actor_values::base_values(
+                        &c.common,
+                        &c.special,
+                        c.health as i32,
+                        None,
+                    );
+                    (c.common, values)
+                }),
                 _ => return None,
             }
             .unwrap_or_default();
             let mut state = ActorState {
                 essential: common.essential(),
+                base_values,
                 ..Default::default()
             };
             for (faction, rank) in common.factions {

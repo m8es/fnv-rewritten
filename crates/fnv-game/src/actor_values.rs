@@ -16,8 +16,28 @@
 //! * [`flags::NOT_FOR_SCRIPTS`]: scripts and the console cannot change
 //!   it (karma and experience have their own commands).
 //!
-//! This module is the table only; what an actor's values are and how the
-//! commands change them comes next (STATUS.md).
+//! What an actor's value is, as far as it is modelled:
+//!
+//! * The *base* comes from the actor's base record: S.P.E.C.I.A.L.,
+//!   health, fatigue, speed multiplier, karma and the AI attributes for
+//!   characters and creatures; for a character also the fourteen skills
+//!   (the record's skill value plus its skill offset, the offset left out
+//!   for a character whose statistics are calculated automatically).
+//!   Every other value has a base of 0 here.
+//! * `SetActorValue value amount` replaces the value for that one actor
+//!   (not for its base). Values that are a choice from a list
+//!   (aggression, assistance, confidence, mood) are kept inside the list.
+//!   Values scripts may not change are left alone.
+//! * `GetActorValue value` is what was set, or else the base.
+//!
+//! Not modelled yet, so numbers can differ from the original where these
+//! matter: values derived by formula (action points, carry weight,
+//! resistances, limb conditions; health and skills of automatically
+//! calculated actors), the modifier layers that `ModActorValue`,
+//! `ForceActorValue`, `DamageActorValue`, `RestoreActorValue`, equipment
+//! and effects write to, the ranges values are kept in when read, a
+//! creature's skills, and actors that take their statistics from a
+//! template or a leveled list.
 
 /// What sort of value it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +79,57 @@ pub struct ActorValue {
     pub name: &'static str,
     pub kind: Kind,
     pub flags: u32,
+}
+
+/// Number of actor values.
+pub const COUNT: usize = 77;
+
+/// Index of the first S.P.E.C.I.A.L. value (strength) and of the first
+/// skill (barter); the others follow in the records' order.
+const FIRST_ATTRIBUTE: usize = 5;
+const FIRST_SKILL: usize = 32;
+
+/// How many choices an actor value that is a choice from a list has
+/// (`None` for a plain number): values from 0 to one less are valid.
+pub fn choices(index: u16) -> Option<u8> {
+    match index {
+        0 => Some(4),  // aggression
+        1 => Some(5),  // confidence
+        4 => Some(9),  // mood
+        57 => Some(3), // assistance
+        _ => None,
+    }
+}
+
+/// The values a base record gives, by index.
+pub(crate) fn base_values(
+    common: &fnv_records::ActorCommon,
+    special: &[u8; 7],
+    health: i32,
+    skills: Option<[u8; 14]>,
+) -> Vec<f32> {
+    let mut values = vec![0.0; COUNT];
+    let ai = &common.ai;
+    values[0] = ai.aggression as f32;
+    values[1] = ai.confidence as f32;
+    values[2] = ai.energy as f32;
+    values[3] = ai.responsibility as f32;
+    values[4] = ai.mood as f32;
+    values[57] = ai.assistance as f32;
+    for (i, v) in special.iter().enumerate() {
+        values[FIRST_ATTRIBUTE + i] = *v as f32;
+    }
+    values[HEALTH as usize] = health as f32;
+    values[21] = common.speed_multiplier as f32;
+    values[22] = common.fatigue as f32;
+    // The original reads karma as a whole number.
+    values[23] = common.karma.trunc();
+    if let Some(skills) = skills {
+        for (i, v) in skills.iter().enumerate() {
+            values[FIRST_SKILL + i] = *v as f32;
+        }
+    }
+    values
 }
 
 const fn av(name: &'static str, kind: Kind, flags: u32) -> ActorValue {
@@ -163,6 +234,44 @@ pub fn index_of(name: &str) -> Option<u16> {
         .iter()
         .position(|v| v.name.eq_ignore_ascii_case(name))
         .map(|i| i as u16)
+}
+
+impl crate::Game<'_> {
+    /// `GetActorValue`: the actor's value. `None` if `id` is not an actor
+    /// or `index` is not an actor value.
+    pub fn actor_value(&mut self, id: fnv_esm::GlobalFormId, index: u16) -> Option<f32> {
+        get(index)?;
+        let actor = self.actor(id)?;
+        let set = actor.set_values.iter().find(|(i, _)| *i == index);
+        Some(match set {
+            Some((_, value)) => *value,
+            None => actor
+                .base_values
+                .get(index as usize)
+                .copied()
+                .unwrap_or(0.0),
+        })
+    }
+
+    /// `SetActorValue`. False if `id` is not an actor, `index` is not an
+    /// actor value, or scripts may not change it.
+    pub fn set_actor_value(&mut self, id: fnv_esm::GlobalFormId, index: u16, value: f32) -> bool {
+        if !get(index).is_some_and(ActorValue::scripts_may_change) {
+            return false;
+        }
+        let Some(actor) = self.actor(id) else {
+            return false;
+        };
+        let value = match choices(index) {
+            Some(count) => value.clamp(0.0, count as f32 - 1.0),
+            None => value,
+        };
+        match actor.set_values.iter_mut().find(|(i, _)| *i == index) {
+            Some(entry) => entry.1 = value,
+            None => actor.set_values.push((index, value)),
+        }
+        true
+    }
 }
 
 impl ActorValue {

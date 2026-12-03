@@ -78,10 +78,19 @@ pub struct ActorCommon {
 /// `ACBS` flag: the level is a multiplier of the player's level.
 pub const ACTOR_PC_LEVEL_MULT: u32 = 0x80;
 
+/// `ACBS` flag: the actor's statistics are worked out from its class
+/// and level instead of being taken from the record as written.
+pub const ACTOR_AUTO_CALC: u32 = 0x10;
+
 /// `ACBS` flag: the actor cannot be killed, only knocked out.
 pub const ACTOR_ESSENTIAL: u32 = 0x2;
 
 impl ActorCommon {
+    /// Whether the actor's statistics are calculated automatically.
+    pub fn auto_calculated(&self) -> bool {
+        self.flags & ACTOR_AUTO_CALC != 0
+    }
+
     /// Whether the actor cannot be killed.
     pub fn essential(&self) -> bool {
         self.flags & ACTOR_ESSENTIAL != 0

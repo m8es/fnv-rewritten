@@ -43,6 +43,8 @@ const GET_DEAD: u16 = 0x1024;
 const GET_DEAD_COUNT: u16 = 0x1025;
 const KILL_ACTOR: u16 = 0x1026;
 const RESURRECT_ACTOR: u16 = 0x1027;
+const GET_ACTOR_VALUE: u16 = 0x1028;
+const SET_ACTOR_VALUE: u16 = 0x1029;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -138,6 +140,8 @@ fn tables() -> ExeTables {
         (GET_DEAD_COUNT, "GetDeadCount", &[0]),
         (KILL_ACTOR, "KillActor", &[0]),
         (RESURRECT_ACTOR, "ResurrectActor", &[1]),
+        (GET_ACTOR_VALUE, "GetActorValue", &[1]),
+        (SET_ACTOR_VALUE, "SetActorValue", &[1, 1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -583,7 +587,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 38, "every named command the table has");
+    assert_eq!(g.command_count(), 40, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -1368,6 +1372,9 @@ const CORPSE: u32 = 0xB41;
 const ESSENTIAL: u32 = 0xB42;
 const MORTAL_BASE: u32 = 0xB30;
 const ASSASSIN: u32 = 0xB43;
+const STAT_MAN: u32 = 0xB44;
+const AUTO_MAN: u32 = 0xB45;
+const TRAINER: u32 = 0xB46;
 
 /// A world for activation: scripted activators whose scripts have the
 /// variables `count`, `byPlayer` and `who`, each with one `OnActivate`
@@ -1439,7 +1446,23 @@ fn activation_world() -> LoadOrder {
     };
     // The assassin's GameMode block: `Victim.KillActor player`, counted.
     let assassin = block_of(0, &call_on_with(1, KILL_ACTOR, 2, &[]));
-    let scripts: [(u32, Vec<u8>, Vec<u32>); 7] = [
+    // The trainer's GameMode block: `StatMan.SetActorValue Variable01 42`,
+    // `set count to StatMan.GetActorValue Variable01` (no counting first).
+    let trainer = {
+        let mut code = stmt(0x10, &[0, 0, 0, 0, 0, 0]);
+        code.extend(call_on(1, SET_ACTOR_VALUE, &[62, 42]));
+        let mut read = b" r\x01\x00X".to_vec();
+        read.extend_from_slice(&GET_ACTOR_VALUE.to_le_bytes());
+        read.extend_from_slice(&[0, 0, 1, 0, b'n']);
+        read.extend_from_slice(&62i32.to_le_bytes());
+        let mut set = b"f\x01\x00".to_vec();
+        set.extend(expr(&read));
+        code.extend(stmt(0x15, &set));
+        code.extend(stmt(0x11, &[]));
+        code
+    };
+    let scripts: [(u32, Vec<u8>, Vec<u32>); 8] = [
+        (0xB60, trainer, vec![STAT_MAN]),
         (0xB05, mortal, vec![PLAYER_REF.0]),
         (0xB06, assassin, vec![VICTIM, PLAYER_REF.0]),
         // The ticker: a GameMode block that only counts.
@@ -1525,7 +1548,35 @@ fn activation_world() -> LoadOrder {
     people.extend(person(CORPSE, MORTAL_BASE, 0));
     people.extend(person(ESSENTIAL, 0xB31, 0));
     people.extend(place(ASSASSIN, 0xB0E, &[]));
+    // Two characters with written statistics: fatigue 50, speed 100,
+    // karma 12.9; health 80 and S.P.E.C.I.A.L. 1 to 7; skills 10, 11, ...
+    // with offsets of 5 each; aggression 1, confidence 2, energy 50,
+    // responsibility 60, mood 3, assistance 2. The second one is flagged
+    // as calculated automatically.
+    for (base, reference, flags) in [(0xB32u32, STAT_MAN, 0u32), (0xB33, AUTO_MAN, 0x10)] {
+        let mut acbs = flags.to_le_bytes().to_vec();
+        acbs.extend_from_slice(&50u16.to_le_bytes());
+        acbs.extend_from_slice(&[0; 8]);
+        acbs.extend_from_slice(&100u16.to_le_bytes());
+        acbs.extend_from_slice(&12.9f32.to_le_bytes());
+        acbs.extend_from_slice(&[0; 4]);
+        let mut data = 80i32.to_le_bytes().to_vec();
+        data.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7]);
+        let mut dnam: Vec<u8> = (10..24).collect();
+        dnam.extend_from_slice(&[5; 14]);
+        let mut aidt = vec![1, 2, 50, 60, 3, 0, 0, 0];
+        aidt.extend_from_slice(&[0; 4]);
+        aidt.extend_from_slice(&[0, 0, 2, 0]);
+        aidt.extend_from_slice(&[0; 4]);
+        let mut npc = sub(b"ACBS", &acbs);
+        npc.extend(sub(b"AIDT", &aidt));
+        npc.extend(sub(b"DATA", &data));
+        npc.extend(sub(b"DNAM", &dnam));
+        file.extend(record(b"NPC_", base, &npc));
+        people.extend(person(reference, base, 0));
+    }
     file.extend(cell(0xB21, b"Arena\0", &people));
+    file.extend(cell(0xB22, b"Gym\0", &place(TRAINER, 0xB68, &[])));
     file.extend(cell(0xB20, b"Lab\0", &refs));
     let mut lo = LoadOrder::new();
     lo.add("Act.esm", Plugin::from_bytes(file).unwrap())
@@ -1761,4 +1812,64 @@ fn packages_experience_and_marking_for_deletion() {
     assert!(g.reference(id(BOX)).unwrap().marked_for_delete);
     assert!(!g.reference(PLAYER_REF).unwrap().marked_for_delete);
     assert!(!g.mark_for_delete(id(0xBFF)));
+}
+
+#[test]
+fn actor_values_come_from_the_base_record_until_set() {
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    let av = |name: &str| actor_values::index_of(name).unwrap();
+    let value = |g: &mut Game<'_>, r: u32, name: &str| g.actor_value(id(r), av(name)).unwrap();
+
+    // What the record says.
+    for (name, expected) in [
+        ("Strength", 1.0),
+        ("Luck", 7.0),
+        ("Health", 80.0),
+        ("Fatigue", 50.0),
+        ("SpeedMult", 100.0),
+        ("Karma", 12.0),
+        ("Aggression", 1.0),
+        ("Confidence", 2.0),
+        ("Energy", 50.0),
+        ("Responsibility", 60.0),
+        ("Mood", 3.0),
+        ("Assistance", 2.0),
+        ("Barter", 15.0),
+        ("Unarmed", 28.0),
+        ("CarryWeight", 0.0),
+    ] {
+        assert_eq!(value(&mut g, STAT_MAN, name), expected, "{name}");
+    }
+    // Calculated automatically: the skill offsets do not count.
+    assert_eq!(value(&mut g, AUTO_MAN, "Barter"), 10.0);
+    assert_eq!(value(&mut g, AUTO_MAN, "Strength"), 1.0);
+    // Not an actor, not an actor value.
+    assert_eq!(g.actor_value(id(BOX), av("Health")), None);
+    assert_eq!(g.actor_value(id(STAT_MAN), 77), None);
+
+    // Setting changes that one actor only.
+    assert!(g.set_actor_value(id(STAT_MAN), av("Health"), 5.0));
+    assert_eq!(value(&mut g, STAT_MAN, "Health"), 5.0);
+    assert_eq!(value(&mut g, AUTO_MAN, "Health"), 80.0);
+    // A choice from a list stays inside the list.
+    assert!(g.set_actor_value(id(STAT_MAN), av("Aggression"), 9.0));
+    assert!(g.set_actor_value(id(STAT_MAN), av("Mood"), -2.0));
+    assert_eq!(value(&mut g, STAT_MAN, "Aggression"), 3.0);
+    assert_eq!(value(&mut g, STAT_MAN, "Mood"), 0.0);
+    // Karma and experience are not for scripts; a box has no values.
+    assert!(!g.set_actor_value(id(STAT_MAN), av("Karma"), 500.0));
+    assert!(!g.set_actor_value(id(STAT_MAN), av("XP"), 500.0));
+    assert_eq!(value(&mut g, STAT_MAN, "Karma"), 12.0);
+    assert!(!g.set_actor_value(id(BOX), av("Health"), 1.0));
+
+    // Through a script: the trainer's GameMode block runs
+    // `StatMan.SetActorValue Variable01 42`, then
+    // `set count to StatMan.GetActorValue Variable01`.
+    g.set_loaded_cells(&[id(0xB22)]);
+    g.tick(0.016);
+    assert_eq!(value(&mut g, STAT_MAN, "Variable01"), 42.0);
+    assert_eq!(g.script_locals(id(TRAINER)).unwrap().get(1), Some(42.0));
+    assert!(g.halts.is_empty() && g.missing.is_empty());
 }

@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        71,
+        73,
         "every implemented command is in the table"
     );
 
@@ -180,6 +180,32 @@ fn every_stage_of_every_quest_can_be_set() {
     assert_eq!(corpses, 0);
     assert!(killed > actors.len() / 2);
     assert!(game.halts.is_empty(), "{:?}", game.halts);
+
+    // Actor values from the base records: the player starts with 5 in
+    // each S.P.E.C.I.A.L. attribute, and most placed actors have health.
+    // As written in the records, attributes and skills are not always
+    // inside the range the original keeps them in when it uses them
+    // (which is not modelled yet): the counts are reported.
+    let mut game = Game::new(&lo, &tables).unwrap();
+    let player: Vec<f32> = (5..12)
+        .map(|v| game.actor_value(fnv_game::PLAYER_REF, v).unwrap())
+        .collect();
+    assert_eq!(player, [5.0; 7]);
+    let (mut healthy, mut attributes_over, mut skills_over) = (0, 0, 0);
+    for actor in &actors {
+        for v in 5..12 {
+            attributes_over += (game.actor_value(*actor, v).unwrap() > 10.0) as usize;
+        }
+        for v in 32..46 {
+            skills_over += (game.actor_value(*actor, v).unwrap() > 100.0) as usize;
+        }
+        healthy += (game.actor_value(*actor, 16).unwrap() > 0.0) as usize;
+    }
+    eprintln!(
+        "{healthy} of {} placed actors have a base health above 0; as written, {attributes_over} attributes are above 10 and {skills_over} skills above 100",
+        actors.len()
+    );
+    assert!(healthy > actors.len() / 2);
 
     // A minute of 60 fps frames in a fresh game: quest scripts take their
     // turns, spread over frames by their starting countdowns.

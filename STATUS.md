@@ -215,7 +215,14 @@ to reach them.
 - [x] Actor values, step 1: `fnv_game::actor_values`, the table of the 77 values (index, script name,
       kind, flags, ranges). Verified on the game: in all 1,124 actor value calls that have source text,
       the table's name for the compiled code is the name written in the source (50 values in use).
-- [ ] **Actor values, steps 2-4 (SetActorValue 710 calls, GetActorValue 513).**
+- [x] Actor values, step 2a: base values from the NPC/creature record (S.P.E.C.I.A.L., health, fatigue,
+      speed, karma, AI attributes; a character's skills as value + offset, the offset left out when
+      auto-calculated), GetActorValue (command and condition) and SetActorValue per actor (lists kept in
+      range, karma/XP refused). Real data: the player starts at 5 in every attribute; 5,984 of 6,385
+      placed actors have base health; as written, 28 attributes exceed 10 and 22 skills exceed 100, so
+      the ranges are applied by the original on use, not in the data. Coverage: 68.2%.
+- [ ] **Actor values, remaining.** The auto-calc flag (ACBS 0x10) is taken from the community's format
+      notes and is not yet checked against the game's behaviour.
       (1) done, see above (the original registers the values in code, not in a data table);
       (2) storage per actor: base from the NPC/creature record (S.P.E.C.I.A.L., skills, health...),
       plus the modifier layers the original keeps (to establish: which layer each command writes);
@@ -693,3 +700,5 @@ to reach them.
   on the runner's software adapter. GPU tests now take turns. Watch for a repeat: if it recurs with one
   device at a time, it needs a minimal reproduction and a report upstream.
 - 2026-12-03: Actor value table. `Program::for_each_call` now passes each call's arguments.
+- 2026-12-03: Actor base values, GetActorValue, SetActorValue. Records can hold attributes above 10 and
+  skills above 100; the range belongs to reading the value, not to the data.

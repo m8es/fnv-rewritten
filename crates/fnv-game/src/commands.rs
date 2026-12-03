@@ -72,7 +72,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 71] {
+fn table<'a>() -> [Command<'a>; 73] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -124,6 +124,8 @@ fn table<'a>() -> [Command<'a>; 71] {
         ("GetDestroyed", get_destroyed, Some(c_get_destroyed)),
         ("GetDead", get_dead, Some(c_get_dead)),
         ("GetDeadCount", get_dead_count, Some(c_get_dead_count)),
+        ("GetActorValue", get_actor_value, Some(c_get_actor_value)),
+        ("SetActorValue", set_actor_value, None),
         ("KillActor", kill_actor, None),
         ("MarkForDelete", mark_for_delete, None),
         ("AddScriptPackage", add_script_package, None),
@@ -470,6 +472,29 @@ fn remove_script_package(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
 fn reward_xp(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let amount = g.arg_number(call.script, call.args.first())?;
     g.reward_xp(amount as i32);
+    Some(0.0)
+}
+
+fn get_actor_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let index = g.arg_number(call.script, call.args.first())? as u16;
+    let id = g.target(call.on);
+    Some(id.and_then(|id| g.actor_value(id, index)).unwrap_or(0.0) as f64)
+}
+
+fn c_get_actor_value(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let value = on
+        .reference
+        .and_then(|id| g.actor_value(id, u16::try_from(p[0]).ok()?));
+    value.unwrap_or(0.0) as f64
+}
+
+fn set_actor_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let index = g.arg_number(call.script, call.args.first())? as u16;
+    // The command takes a whole number.
+    let value = g.arg_number(call.script, call.args.get(1))?.trunc();
+    if let Some(id) = g.target(call.on) {
+        g.set_actor_value(id, index, value as f32);
+    }
     Some(0.0)
 }
 
