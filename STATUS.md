@@ -53,7 +53,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Viewer polish: corner-fitting camera framing; BSShaderNoLightingProperty, NiTexturingProperty and
       NiSourceTexture decoded (strict sizes) and used for materials; unlit effect shading.
 - [x] Normal maps and specular in the static-mesh shader (tangent space from NIF tangents/bitangents).
-- [ ] Terrain normal maps (LTEX -> TXST normal slot).
+- [x] Terrain normal maps (LTEX -> TXST normal slot).
 - [ ] 🏁 **Milestone 2 (first pixels)** (ready for owner testing 2026-12-03): mesh viewer: open any NIF from the BSAs and orbit it.
 - [x] Engine core: `fnv-jobs` prioritised job system (5 priorities, typed handles, cancel, poll,
       panic isolation).

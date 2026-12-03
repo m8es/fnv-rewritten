@@ -77,7 +77,7 @@ fn indexes_the_game_and_assembles_cells() {
             let (o, r) = lo.record_at(loc).unwrap();
             let land = fnv_records::Land::parse(&r, o).unwrap();
             let b = fnv_world::terrain::land_batches(&land, cx + dx, cy + dy, 0.0, 0.5, &mut |t| {
-                t.and_then(|t| scene::land_texture_path(&lo, t))
+                t.map_or([None, None], |t| scene::land_texture_paths(&lo, t))
             });
             for q in &b {
                 assert!(q.positions.iter().flatten().all(|v| v.is_finite()));

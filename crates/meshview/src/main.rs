@@ -319,7 +319,11 @@ fn load_source(args: &Args) -> Result<Source, String> {
                 *gy,
                 0.0,
                 install.ini.land_uv_per_vertex(),
-                &mut |t| t.and_then(|t| fnv_world::scene::land_texture_path(&lo, t)),
+                &mut |t| {
+                    t.map_or([None, None], |t| {
+                        fnv_world::scene::land_texture_paths(&lo, t)
+                    })
+                },
             ));
         }
     }

@@ -19,8 +19,8 @@ use fnv_records::{Land, LandLayer, LAND_GRID};
 pub const CELL_SIZE: f32 = 4096.0;
 const STEP: f32 = CELL_SIZE / (LAND_GRID as f32 - 1.0);
 /// Four batches (one per quadrant) for the cell at grid (`cell_x`, `cell_y`).
-/// `texture` maps a quadrant's base `LTEX` (or `None` for the default) to a
-/// diffuse texture path. Cells without height data sit at `default_height`.
+/// `texture` maps a quadrant's base `LTEX` (or `None` for the default) to
+/// its diffuse and normal map paths. Cells without height data sit at `default_height`.
 /// Texture coordinates advance `uv_per_vertex` per grid vertex within a
 /// quadrant, starting at 0 on its south-west corner (see
 /// `fnv_install::Ini::land_uv_per_vertex`; 0.5 with the shipped settings).
@@ -30,7 +30,7 @@ pub fn land_batches(
     cell_y: i32,
     default_height: f32,
     uv_per_vertex: f32,
-    texture: &mut dyn FnMut(Option<GlobalFormId>) -> Option<String>,
+    texture: &mut dyn FnMut(Option<GlobalFormId>) -> [Option<String>; 2],
 ) -> Vec<Batch> {
     let n = LAND_GRID;
     let origin = [cell_x as f32 * CELL_SIZE, cell_y as f32 * CELL_SIZE];
@@ -98,7 +98,7 @@ pub fn land_batches(
             }
         }
         b.name = format!("land {cell_x},{cell_y} q{q}");
-        b.material.textures[0] = texture(land.base[q]);
+        [b.material.textures[0], b.material.textures[1]] = texture(land.base[q]);
         grids.push(b);
     }
 
@@ -147,7 +147,7 @@ pub fn land_batches(
             indices,
             ..Default::default()
         };
-        b.material.textures[0] = texture(layer.texture);
+        [b.material.textures[0], b.material.textures[1]] = texture(layer.texture);
         b.material.alpha = Some(Alpha {
             flags: ALPHA_BLEND,
             threshold: 0,
@@ -189,7 +189,7 @@ mod tests {
         let mut asked = Vec::new();
         let b = land_batches(&land, 2, -1, 0.0, 0.5, &mut |t| {
             asked.push(t);
-            t.map(|_| "landscape\\dirt.dds".to_string())
+            [t.map(|_| "landscape\\dirt.dds".to_string()), None]
         });
         assert_eq!(b.len(), 4);
         for q in &b {
@@ -227,13 +227,17 @@ mod tests {
             layer(3, 2, 0, vec![(5, 0.0)]),
         ];
         let b = land_batches(&land, 0, 0, 0.0, 0.5, &mut |t| {
-            t.map(|t| format!("t{}", t.0))
+            [
+                t.map(|t| format!("t{}", t.0)),
+                t.map(|t| format!("n{}", t.0)),
+            ]
         });
         assert_eq!(b.len(), 6);
         assert!(b[..4].iter().all(|q| q.material.alpha.is_none()));
         let (l0, l1) = (&b[4], &b[5]);
         assert_eq!(l0.material.textures[0].as_deref(), Some("t1"));
         assert_eq!(l1.material.textures[0].as_deref(), Some("t2"));
+        assert_eq!(l1.material.textures[1].as_deref(), Some("n2"), "normal map");
         let a = l0.material.alpha.unwrap();
         assert!(a.blend() && !a.test());
         assert_eq!(
@@ -264,14 +268,14 @@ mod tests {
             .map(|i| (i % LAND_GRID) as f32 * STEP)
             .collect();
         land.heights = Some(h.into_boxed_slice());
-        let b = land_batches(&land, 0, 0, 0.0, 0.5, &mut |_| None);
+        let b = land_batches(&land, 0, 0, 0.0, 0.5, &mut |_| [None, None]);
         let n = b[0].normals[17 * 8 + 8];
         assert!(
             (n[0] + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4 && n[1].abs() < 1e-4,
             "{n:?}"
         );
         // No height data: flat at the default height.
-        let none = land_batches(&Land::default(), 0, 0, -2048.0, 0.5, &mut |_| None);
+        let none = land_batches(&Land::default(), 0, 0, -2048.0, 0.5, &mut |_| [None, None]);
         assert!(none[2].positions.iter().all(|p| p[2] == -2048.0));
     }
 }

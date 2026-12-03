@@ -191,12 +191,14 @@ pub fn assemble(
     Ok((out, stats))
 }
 
-/// Diffuse texture path of a landscape texture (`LTEX` -> `TXST` -> map 0),
-/// relative to `textures\`.
-pub fn land_texture_path(lo: &LoadOrder, ltex: GlobalFormId) -> Option<String> {
-    let (owner, rec) = lo.get(ltex).ok()??;
-    let t = fnv_records::LandTexture::parse(&rec, owner).ok()?;
-    let (owner, rec) = lo.get(t.texture_set?).ok()??;
-    let set = fnv_records::TextureSet::parse(&rec, owner).ok()?;
-    set.maps[0].clone()
+/// Diffuse and normal map paths of a landscape texture (`LTEX` -> `TXST`
+/// maps 0 and 1), relative to `textures\`.
+pub fn land_texture_paths(lo: &LoadOrder, ltex: GlobalFormId) -> [Option<String>; 2] {
+    let set = (|| {
+        let (owner, rec) = lo.get(ltex).ok()??;
+        let t = fnv_records::LandTexture::parse(&rec, owner).ok()?;
+        let (owner, rec) = lo.get(t.texture_set?).ok()??;
+        fnv_records::TextureSet::parse(&rec, owner).ok()
+    })();
+    set.map_or([None, None], |s| [s.maps[0].clone(), s.maps[1].clone()])
 }
