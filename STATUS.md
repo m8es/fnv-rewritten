@@ -23,9 +23,12 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [ ] Split the GPU upload across frames so large scenes do not hitch when they arrive.
 - [x] Script VM, first slice (`fnv_script::vm`): typed expression evaluation, `set`, `if`/`elseif`/`else`/`endif`
       by line counts with the ten-level flag stack, `return`, commands through a `Host` trait.
-- [ ] Script VM next: block dispatch (`begin` types and their arguments), a command registry with the first
-      real commands (GetStage/SetStage, GetGlobalValue, Enable/Disable, GetActorValue...), script instances
-      attached to quests and references, quest script delay; then NVSE `while`/arrays/strings per docs/fnvse64.md.
+- [x] Script VM: compiled `Program`s with block dispatch, and the opcode `Registry`/`Dispatcher` (duplicate
+      opcodes are an error naming both providers; unregistered commands return 0 and are counted).
+- [ ] Script VM next: a game-state crate (`fnv-game`: quest stages/objectives, globals, script instances on
+      quests and references, enable states) with the first real commands registered against it (GetStage,
+      SetStage, GetQuestRunning, StartQuest/StopQuest, GetGlobalValue, Enable/Disable, GetDisabled...), quest
+      script delay; `fnvtool scripts --missing`; then NVSE `while`/arrays/strings per docs/fnvse64.md.
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
@@ -308,3 +311,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   elseif conditions are not evaluated; `set` to short/long truncates, to a global stores a float. In real
   data an if/elseif/else jump of N lands on the next else/elseif/endif at index+N+1. Smoke test: all 66,203
   blocks/result scripts of FalloutNV.esm run in an empty world; only the 3 known broken `if`s halt.
+- 2026-12-03: Programs + registry. FalloutNV.esm: 64,732 scripts compile (62,332 have no blocks: result
+  scripts, most of them empty INFO begin/end pairs); block types by count: OnTriggerEnter 706, GameMode 663,
+  OnActivate 526, OnDeath 415, OnLoad 333, OnAdd 201, OnHit 154, ScriptEffectStart 142.

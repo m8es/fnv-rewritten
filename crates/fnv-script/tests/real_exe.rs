@@ -296,3 +296,60 @@ fn every_script_runs_in_an_empty_world() {
         "{halts:?}"
     );
 }
+
+/// Every shipped script compiles into a program; block types are the ones
+/// the executable names.
+#[test]
+#[ignore = "needs FNV_EXE and FNV_DATA"]
+fn every_script_compiles_into_blocks() {
+    use fnv_esm::script::EmbeddedScript;
+    use fnv_esm::{Plugin, Sig};
+    use fnv_script::program::{block_type, Program};
+    let (Some(exe), Some(data)) = (std::env::var_os("FNV_EXE"), std::env::var_os("FNV_DATA"))
+    else {
+        eprintln!("FNV_EXE / FNV_DATA not set; skipping");
+        return;
+    };
+    let t = ExeTables::from_exe(&std::fs::read(exe).unwrap()).unwrap();
+    let plugin = Plugin::open(std::path::Path::new(&data).join("FalloutNV.esm"))
+        .unwrap()
+        .unwrap();
+    let (mut programs, mut failed, mut blockless) = (0usize, 0usize, 0usize);
+    let mut kinds: std::collections::BTreeMap<u16, usize> = Default::default();
+    plugin
+        .for_each_record(|_, r| {
+            let subs = r.subrecords()?;
+            if !subs.iter().any(|s| s.sig == Sig(*b"SCHR")) {
+                return Ok(());
+            }
+            for sc in EmbeddedScript::all_in(&subs)? {
+                match Program::compile(&t, &sc) {
+                    Ok(p) => {
+                        programs += 1;
+                        blockless += p.blocks.is_empty() as usize;
+                        for b in &p.blocks {
+                            *kinds.entry(b.kind).or_default() += 1;
+                        }
+                    }
+                    Err(_) => failed += 1,
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut top: Vec<_> = kinds.iter().collect();
+    top.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+    let names: Vec<String> = top
+        .iter()
+        .take(8)
+        .map(|(k, n)| format!("{} {n}", t.block(**k).map_or("?", |b| b.name.as_str())))
+        .collect();
+    eprintln!(
+        "{programs} programs ({blockless} without blocks), {failed} failed; blocks: {names:?}"
+    );
+    assert_eq!(failed, 0);
+    assert!(kinds.keys().all(|k| t.block(*k).is_some()));
+    // OnTriggerEnter (706) narrowly beats GameMode (663) in FalloutNV.esm.
+    let game_mode = block_type(&t, "GameMode").unwrap();
+    assert!(top.iter().take(3).any(|(k, _)| **k == game_mode));
+}
