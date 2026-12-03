@@ -28,3 +28,17 @@ jobs:
       # Report only: shared CI machines are too noisy to gate on. Gate locally with
       # `fnvbench --save base.txt` then `fnvbench --compare base.txt` on the same PC.
       - run: cargo run --release --locked -p fnvbench -- --iters 5
+      # Windows tools for testing milestones without a Rust install: download
+      # "fnv-rewritten-windows" from the run's summary page.
+      - if: matrix.os == 'windows-latest' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnv-rewritten-windows
+          path: |
+            target/release/meshview.exe
+            target/release/fnvtool.exe
+            target/release/esmdump.exe
+            target/release/bsadump.exe
+            target/release/fnvbench.exe
+          if-no-files-found: error
+          retention-days: 30
