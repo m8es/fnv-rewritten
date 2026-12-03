@@ -8,6 +8,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 screens (seamless interiors; only DLC travel may load) with quests intact, stable 60 fps minimum; optimised, stable, quality, organised (stated 2026-12-03; acceptance scenes in docs/rendering.md).
 Target machine: the owner's PC (RTX 5090, 32 GB VRAM); other hardware later.
 Mods: any Nexus mod installs and works unmodified and stays editable with community tools (docs/mods.md).
+Tale of Two Wastelands integrated; The Frontier, Fallout: New California and similar overhauls on top
+without issue (docs/mods.md).
 Where the engine stands against them: the renderer draws cells with per-material pipelines and has no
 streaming, shadows, skinning or LOD yet, so none of the targets is met; the render track below is ordered
 to reach them.
@@ -27,6 +29,12 @@ to reach them.
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
       on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding; terrain as
       one draw per cell with a splat shader (now 1,099 terrain batches for 49 cells).
+- [ ] Large-mods track (docs/mods.md): `fnvtool commands` over any load order including extender opcodes
+      (names for NVSE/JIP LN/JohnnyGuitar/ShowOff opcodes from their public documentation), so the missing
+      commands of TTW, The Frontier and New California are measured; NVSE language features (`while`,
+      `foreach`, arrays, strings, user-defined functions, event handlers) in fnv-script; lift fixed limits
+      (archives, open files, loaded cells); TTW start-up checks. Needs from the owner: are TTW, The
+      Frontier and New California installed in MO2 (and Fallout 3 GOTY for TTW)?
 - [ ] Mod compatibility track (docs/mods.md): engine cache folder for derived data; start-up report of
       plugins/NVSE plugin requirements a load order needs; a compatibility list over the owner's MO2
       mods; tolerance tests with real mod files.
@@ -518,3 +526,7 @@ to reach them.
   Both paths render Goodsprings bit-for-bit the same. CPU cost per frame on lavapipe falls from 13.1 ms to
   0.87 ms for the same 1,406 batches. The owner added a goal: any Nexus mod works unmodified and stays
   editable with community tools (docs/mods.md).
+- 2026-12-03: The owner added a goal: Tale of Two Wastelands integrated, and massive overhauls (The
+  Frontier, Fallout: New California) addable on top without issue. Recorded in docs/mods.md with what it
+  demands: the script extender natively (TTW will not start without NVSE and JIP LN), scale without fixed
+  limits, and exact behaviour. The engine never bundles TTW or Fallout 3 content.

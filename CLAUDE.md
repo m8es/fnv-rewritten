@@ -41,7 +41,10 @@ for a quicker feature.
 Mods (docs/mods.md): any mod from Nexus Mods must install and work unmodified, and stay editable
 with the community's tools (GECK, FNVEdit, NifSkope, Blender, Mod Organizer 2...). So the engine reads
 the game's own formats as those tools write them, never requires converted or engine-only files, and
-never writes into a mod or the Data folder (derived data goes to the engine's own cache).
+never writes into a mod or the Data folder (derived data goes to the engine's own cache). Tale of Two
+Wastelands is a first-class, always-tested load order, and massive overhauls (The Frontier, Fallout:
+New California) must work on top of it; so the script extender (FNVSE64) and scale without fixed
+limits are core requirements, not extras.
 
 Performance and stability come before features. No blocking I/O on the main thread, no per-frame
 allocations in hot paths, data-oriented layouts for anything iterated per frame, and a benchmark

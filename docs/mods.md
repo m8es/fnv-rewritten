@@ -62,6 +62,38 @@ scripts compiled against them run unchanged, and NVSE co-saves are read.
 Everything else (plugins, assets, scripts, interface, animations, sound) is in scope, and "works
 with the mod installed from Nexus, unmodified" is the test.
 
+## Tale of Two Wastelands and the massive overhauls
+
+Goal stated by the owner on 2026-12-03: **Tale of Two Wastelands (TTW) is integrated, and on top of it
+massive overhaul mods such as The Frontier and Fallout: New California can be added without issue.**
+
+What "integrated" means here: TTW is a first-class, always-tested load order, not an afterthought.
+The engine does not bundle or redistribute TTW or anything from Fallout 3: the owner runs TTW's own
+installer against their own copies of both games, and the engine loads the result exactly as it is.
+
+What these mods demand, beyond what a small mod does:
+
+| Demand | Why | In the engine |
+|---|---|---|
+| **The script extender and its plugins, natively** | TTW needs NVSE and the JIP LN plugin to start at all; its scripts and those of the overhauls call hundreds of extender commands (JIP LN, JohnnyGuitar, ShowOff, and others) and use event handlers, arrays, strings and user-defined functions. | FNVSE64 (docs/fnvse64.md): this moves from "later" to a main track. Coverage is measured per load order: `fnvtool commands` lists every command each plugin's scripts call and which are missing. |
+| **Scale** | TTW roughly doubles the game: two wastelands, all DLC of both games. The Frontier and New California add whole worldspaces, thousands of scripts and tens of gigabytes of assets. Together they pass the original's limits. | 64-bit address space, streaming with memory budgets, no fixed limits on forms, references, archives or loaded cells; more than 255 plugins handled (the original's form ID space allows 255: the engine keeps the file-format rule and lifts the practical caps around it, such as archive counts and the "mod limit" of open files). |
+| **Everything the original engine does** | Overhauls use every corner: vehicles and flight built from scripts and animation tricks, custom creatures and skeletons, scripted cameras and cinematics, new weapons and animations (kNVSE), heavy quest and dialogue trees, their own menus. | No shortcuts in behaviour: the systems are built to match the original, quirks included, and each overhaul is a regression suite. |
+| **Fallout 3 content rules** | TTW keeps Fallout 3's quests, perks and rules working alongside New Vegas's (karma, repair, levelling tweaks, travel between the wastelands). These are TTW's own plugins and scripts. | Nothing special: they are data and scripts like any other, which is why matching behaviour exactly matters. |
+| **Travel between worlds** | TTW's train between the Mojave and the Capital Wasteland; the overhauls' entry points. | Treated like travel to a DLC area: a loading screen is allowed there (to confirm with the owner); everything inside each world is seamless. |
+
+Order of work this implies:
+
+1. The base game running end to end (the current tracks).
+2. Extender core: NVSE's language features (variables of string and array type, `while`/`foreach`,
+   user-defined functions, event handlers) and the NVSE + JIP LN commands TTW's own scripts call.
+   TTW is "integrated" when its start-up checks pass and both wastelands load and play.
+3. The commands and systems The Frontier and New California call, measured from their plugins.
+4. Each of the three becomes a standing test load order: loads, renders, scripts run with no
+   unimplemented command, the main quest line can be completed.
+
+"Without issue" is the bar; these mods also have bugs of their own, which the engine must reproduce
+rather than fix, unless a setting says otherwise.
+
 ## How it is checked
 
 - Each format reader runs over the owner's whole install in tests (`FNV_DATA`), and over a growing
