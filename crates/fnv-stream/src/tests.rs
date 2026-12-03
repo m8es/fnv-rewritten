@@ -310,3 +310,94 @@ fn interiors_behind_nearby_doors_are_loaded_ahead() {
         0
     );
 }
+
+/// The doors world as a source of cube cells and cube interiors.
+struct Cubes {
+    index: fnv_world::CellIndex,
+    cells: Arc<Loader>,
+}
+
+impl crate::travel::WorldSource for Cubes {
+    fn index(&self) -> &fnv_world::CellIndex {
+        &self.index
+    }
+
+    fn cell_loader(&self, _world: fnv_esm::GlobalFormId) -> Arc<Loader> {
+        self.cells.clone()
+    }
+
+    fn interior_loader(&self) -> Arc<crate::portals::InteriorLoader> {
+        let cells = self.cells.clone();
+        Arc::new(move |cell: fnv_esm::GlobalFormId| cells((1000 + cell.0 as i32, 0)))
+    }
+}
+
+#[test]
+fn a_traveller_walks_through_doors_without_waiting() {
+    use crate::travel::{Limits, Travel};
+    use fnv_esm::GlobalFormId;
+    use fnv_world::Space;
+    let Some(r) = renderer() else { return };
+    let loads = Arc::new(AtomicUsize::new(0));
+    let source = Cubes {
+        index: doors_index(),
+        cells: world_loader(loads.clone()),
+    };
+    let (outside, inside) = (
+        Space::World(GlobalFormId(0x20)),
+        Space::Interior(GlobalFormId(0x10)),
+    );
+    let limits = Limits {
+        radius: 1,
+        arrival_radius: 1,
+        reach: 1000.0,
+        memory: u64::MAX,
+    };
+    let mut t = Travel::new(
+        Box::new(source),
+        Arc::new(JobSystem::new(2)),
+        outside,
+        limits,
+    );
+
+    // Outside, away from the door: nine cells, no interior, no door to use.
+    let away = [4500.0, 3000.0, 0.0];
+    let update = t.settle(&r, away);
+    assert_eq!((update.cells.ready, update.interiors.ready), (9, 0));
+    assert_eq!(t.models().len(), 9);
+    assert!(t.crossing(away, 200.0).is_none());
+
+    // Walking up to the door loads what is behind it; at the door, the
+    // crossing is ready before it is used.
+    let at_door = [4900.0, 0.0, 0.0];
+    assert!(!t.crossing(at_door, 200.0).unwrap().ready);
+    t.settle(&r, at_door);
+    let crossing = t.crossing(at_door, 200.0).unwrap();
+    assert_eq!((crossing.to, crossing.ready), (inside, true));
+    assert_eq!(crossing.door, GlobalFormId(0x31));
+
+    // Crossing loads nothing: the interior is drawn from the next frame.
+    let before = loads.load(Ordering::SeqCst);
+    t.cross(&crossing);
+    assert_eq!(t.space(), inside);
+    assert_eq!(t.models().len(), 1);
+    assert_eq!(loads.load(Ordering::SeqCst), before);
+
+    // Inside, by the door that leads back out, the world around its
+    // arrival point (the origin) is kept ready, reusing the cells that
+    // were loaded outside.
+    let update = t.settle(&r, crossing.position);
+    assert_eq!(update.interiors.ready, 1);
+    assert!(update.ahead.ready >= 9 && update.cells == Update::default());
+    assert_eq!(t.models().len(), 1, "still drawing the interior");
+    let back = t.crossing(crossing.position, 200.0).unwrap();
+    assert_eq!((back.to, back.ready), (outside, true));
+    let before = loads.load(Ordering::SeqCst);
+    t.cross(&back);
+    assert_eq!(t.space(), outside);
+    assert!(t.models().len() >= 9);
+    assert_eq!(loads.load(Ordering::SeqCst), before);
+    let update = t.update(&r, back.position, u64::MAX);
+    assert_eq!(update.cells.requested, 0, "everything was there already");
+    assert!(t.errors().is_empty());
+}

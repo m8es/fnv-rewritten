@@ -50,6 +50,8 @@ impl Portals {
 
     /// One frame's work for a traveller at `position` in `space`. Never
     /// blocks. In the result, "ready" interiors are those within reach.
+    /// The interior the traveller is in (when `space` is one) is always
+    /// kept, first in line.
     pub fn update(
         &mut self,
         renderer: &Renderer,
@@ -59,6 +61,9 @@ impl Portals {
         byte_budget: u64,
     ) -> Update {
         self.wanted.clear();
+        if let Space::Interior(cell) = space {
+            self.wanted.push((-1.0, cell));
+        }
         for destination in index.destinations_near(space, position, self.reach) {
             let Space::Interior(cell) = destination.space else {
                 continue;

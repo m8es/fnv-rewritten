@@ -33,6 +33,9 @@
 //! loading screen; [`world::GameWorld`] loads both kinds of cell from the
 //! game's data.
 //!
+//! [`travel::Travel`] puts the two together for one traveller and lets
+//! them walk through doors.
+//!
 //! [`Streamer::settle`] is the exception, for tools and tests that want a
 //! complete picture: it blocks until everything wanted is loaded.
 
@@ -40,6 +43,7 @@
 
 pub mod portals;
 mod set;
+pub mod travel;
 pub mod world;
 
 use fnv_jobs::JobSystem;
@@ -108,6 +112,12 @@ impl Streamer {
             set: Set::new(jobs, loader),
             radius: radius.max(0),
         }
+    }
+
+    /// Change how many cells around the centre are kept, from the next
+    /// update on.
+    pub fn set_radius(&mut self, radius: i32) {
+        self.radius = radius.max(0);
     }
 
     /// Let loaded cells that are no longer drawn stay in memory while

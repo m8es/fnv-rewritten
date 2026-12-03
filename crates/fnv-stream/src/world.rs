@@ -9,6 +9,7 @@
 //! are not read again ([`GameWorld::share_textures`]).
 
 use crate::portals::InteriorLoader;
+use crate::travel::WorldSource;
 use crate::{Grid, Loader};
 use fnv_esm::{GlobalFormId, LoadOrder};
 use fnv_render::{MeshInstances, PreparedModel, TextureIndex};
@@ -84,7 +85,16 @@ impl GameWorld {
     /// Load the cell at `grid`: `Ok(None)` if the worldspace has no cell
     /// there. Reads records, meshes and texture files; no GPU work.
     pub fn load_cell(&self, grid: Grid) -> Result<Option<PreparedModel>, String> {
-        let Some(cell) = self.index.exterior(self.world, grid.0, grid.1) else {
+        self.load_exterior(self.world, grid)
+    }
+
+    /// As [`GameWorld::load_cell`], in any worldspace of the load order.
+    pub fn load_exterior(
+        &self,
+        world: GlobalFormId,
+        grid: Grid,
+    ) -> Result<Option<PreparedModel>, String> {
+        let Some(cell) = self.index.exterior(world, grid.0, grid.1) else {
             return Ok(None);
         };
         self.load(cell, Some(grid))
@@ -164,8 +174,22 @@ impl GameWorld {
 
     /// This world as a [`Loader`] for a [`crate::Streamer`].
     pub fn loader(self: &Arc<Self>) -> Arc<Loader> {
-        let world = self.clone();
-        Arc::new(move |grid| world.load_cell(grid))
+        self.cell_loader(self.world)
+    }
+}
+
+impl crate::travel::WorldSource for Arc<GameWorld> {
+    fn index(&self) -> &CellIndex {
+        &self.index
+    }
+
+    fn cell_loader(&self, world: GlobalFormId) -> Arc<Loader> {
+        let source = self.clone();
+        Arc::new(move |grid| source.load_exterior(world, grid))
+    }
+
+    fn interior_loader(&self) -> Arc<InteriorLoader> {
+        GameWorld::interior_loader(self)
     }
 }
 

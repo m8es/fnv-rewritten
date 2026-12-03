@@ -60,7 +60,11 @@ to reach them.
       the traveller loaded (on the GPU, not drawn), with the streamer's rules (now one generic set in
       `fnv_stream::set`: job priorities, upload byte budget, cache with memory budget).
       `fnv_stream::world::GameWorld` (was `ExteriorWorld`) loads interiors as well as exterior cells.
-- [ ] Doors, step 3, in the viewer: run `Portals` beside the cell streamer; walk through a door with no
+- [x] Doors, step 3a: `fnv_stream::travel::Travel` holds one traveller's space, cells, interiors and the
+      cells behind a door into another worldspace; `crossing` finds a usable door and says whether its
+      other side is loaded, `cross` switches the drawn space without loading. Tested both ways on a
+      synthetic world. (Doors within one worldspace are not loaded ahead yet.)
+- [ ] Doors, step 3b, in the viewer: run `Portals` beside the cell streamer; walk through a door with no
       load (camera to the arrival point, the drawn space swapped, interior lighting from `XCLL`/template);
       going out, a second cell streamer is centred on the arrival point while the door is within reach.
       Measure the worst frame while crossing.
@@ -621,3 +625,4 @@ to reach them.
   they sit in the worldspace's persistent cell, not a grid cell: nearby doors must be found by position.
 - 2026-12-03: Interiors behind nearby doors are loaded ahead (`Portals`); streaming rules made generic.
   Six interiors can be entered within one cell of Goodsprings' centre.
+- 2026-12-03: `Travel` (space + streamer + portals + arrival cells) with door crossing.
