@@ -12,7 +12,9 @@
 use std::fmt;
 
 mod blocks;
+pub mod mesh;
 pub use blocks::*;
+pub use mesh::{flatten, Batch, MaterialInfo};
 
 pub const VERSION_20_2_0_7: u32 = 0x1402_0007;
 

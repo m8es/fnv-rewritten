@@ -40,7 +40,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       prints any record by EditorID or FormID with resolved overrides, and extracts any asset path.
 - [x] `fnv-nif`: NIF 20.2.0.7 reader: header, block table, nodes (14 node types), NiTriShape/Strips +
       data, BSShaderPPLightingProperty, BSShaderTextureSet, NiAlphaProperty, NiMaterialProperty.
-- [ ] `fnv-nif` mesh flattening: walk the scene graph from the roots, apply transforms, and emit
+- [x] `fnv-nif` mesh flattening: walk the scene graph from the roots, apply transforms, and emit
       render batches (positions, normals, tangents, UVs, colours, indices) per material with texture
       paths, alpha mode and shader flags. Skip hidden nodes, collision and editor markers.
 - [ ] `fnv-nif`: BSShaderNoLightingProperty, NiTexturingProperty + NiSourceTexture, skinning blocks,
@@ -117,3 +117,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   BS version 34; NiMaterialProperty has no ambient/diffuse; BSShaderPPLighting has refraction and
   parallax fields but no emissive colour at version 34. Most common undecoded blocks:
   NiStringExtraData, transform animation blocks, bhk collision, BSXFlags, NoLighting shader.
+- 2026-12-03: `fnv_nif::flatten`: scene graph to mesh-space batches with materials. The game replaces
+  the root node's transform with the reference's placement, so the root transform is ignored
+  (verified exactly on McCarran wallDmg02.NIF against its STAT OBND). Rotations are row-major applied
+  to column vectors (scores 38 vs 31 against the transposed convention). Many Update.bsa meshes no
+  longer match their records' OBND because the bounds were computed for the unpatched meshes.

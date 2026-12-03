@@ -1,0 +1,237 @@
+//! Flatten a NIF scene graph into render batches in the mesh's own space.
+//!
+//! Transforms compose parent-first: a vertex `v` in a child becomes
+//! `R_parent * (s_parent * (R_child * (s_child * v) + t_child)) + t_parent`,
+//! with rotation matrices stored row-major and applied to column vectors.
+//! Hidden nodes and everything under them are skipped, as the game does
+//! (they hold editor markers and collision helpers).
+//!
+//! The root node's own transform is ignored: when the game attaches a model
+//! to a placed reference it replaces the root's local transform with the
+//! reference's position, rotation and scale. Record bounds (`OBND`) are
+//! computed the same way, which the real-data test checks.
+
+use crate::{Alpha, Block, Nif, Transform};
+
+/// Textures and material settings for one batch.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MaterialInfo {
+    /// Texture paths from the shader's texture set: diffuse, normal, glow,
+    /// parallax, environment cube map, environment mask.
+    pub textures: [Option<String>; 6],
+    pub shader_flags: u32,
+    pub alpha: Option<Alpha>,
+    pub specular: [f32; 3],
+    pub emissive: [f32; 3],
+    pub glossiness: f32,
+    pub alpha_multiplier: f32,
+    pub skinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Batch {
+    /// Name of the shape the batch came from.
+    pub name: String,
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub tangents: Vec<[f32; 3]>,
+    pub bitangents: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub colors: Vec<[f32; 4]>,
+    pub indices: Vec<u32>,
+    pub material: MaterialInfo,
+}
+
+/// World transform as a matrix + translation, for fast application.
+#[derive(Debug, Clone, Copy)]
+struct Xf {
+    /// Rotation × scale, row-major.
+    m: [[f32; 3]; 3],
+    t: [f32; 3],
+}
+
+impl Xf {
+    const IDENTITY: Xf = Xf {
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        t: [0.0; 3],
+    };
+
+    fn point(&self, v: [f32; 3]) -> [f32; 3] {
+        let m = &self.m;
+        [
+            m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2] + self.t[0],
+            m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2] + self.t[1],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2] + self.t[2],
+        ]
+    }
+
+    /// Direction (no translation), renormalised so scaling doesn't change length.
+    fn dir(&self, v: [f32; 3]) -> [f32; 3] {
+        let m = &self.m;
+        let d = [
+            m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+            m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+        ];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if len > 0.0 {
+            [d[0] / len, d[1] / len, d[2] / len]
+        } else {
+            d
+        }
+    }
+
+    /// `self ∘ local`: apply `local` first, then `self`.
+    fn then_local(&self, local: &Transform) -> Xf {
+        let r = &local.rotation;
+        let s = local.scale;
+        let mut m = [[0.0; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, out) in row.iter_mut().enumerate() {
+                *out = (0..3).map(|k| self.m[i][k] * r[k][j] * s).sum();
+            }
+        }
+        Xf {
+            m,
+            t: self.point(local.translation),
+        }
+    }
+}
+
+fn material(nif: &Nif, properties: &[u32], skinned: bool) -> MaterialInfo {
+    let mut mat = MaterialInfo {
+        glossiness: 10.0,
+        alpha_multiplier: 1.0,
+        skinned,
+        ..Default::default()
+    };
+    for &p in properties {
+        match nif.block(p) {
+            Some(Block::ShaderPP(s)) => {
+                mat.shader_flags = s.shader_flags;
+                if let Some(Block::TextureSet(paths)) = s.texture_set.and_then(|t| nif.block(t)) {
+                    for (slot, path) in mat.textures.iter_mut().zip(paths) {
+                        let path = path.trim();
+                        if !path.is_empty() {
+                            *slot = Some(path.to_string());
+                        }
+                    }
+                }
+            }
+            Some(Block::Alpha(a)) => mat.alpha = Some(*a),
+            Some(Block::Material(m)) => {
+                mat.specular = m.specular;
+                mat.emissive = m.emissive;
+                mat.glossiness = m.glossiness;
+                mat.alpha_multiplier = m.alpha;
+            }
+            _ => {}
+        }
+    }
+    mat
+}
+
+/// All visible triangle geometry in the file, in mesh space.
+pub fn flatten(nif: &Nif) -> Vec<Batch> {
+    let mut out = Vec::new();
+    let mut visiting = vec![false; nif.blocks.len()];
+    for &root in &nif.roots {
+        walk(nif, root, Xf::IDENTITY, true, &mut out, &mut visiting);
+    }
+    out
+}
+
+fn walk(
+    nif: &Nif,
+    index: u32,
+    parent: Xf,
+    is_root: bool,
+    out: &mut Vec<Batch>,
+    visiting: &mut [bool],
+) {
+    // Guard against reference cycles in malformed files.
+    let Some(seen) = visiting.get_mut(index as usize) else {
+        return;
+    };
+    if *seen {
+        return;
+    }
+    *seen = true;
+    match nif.block(index) {
+        Some(Block::Node(n)) if !n.av.hidden() => {
+            let xf = if is_root {
+                parent
+            } else {
+                parent.then_local(&n.av.transform)
+            };
+            for &c in &n.children {
+                walk(nif, c, xf, false, out, visiting);
+            }
+        }
+        Some(Block::Geometry(g)) if !g.av.hidden() => {
+            let xf = if is_root {
+                parent
+            } else {
+                parent.then_local(&g.av.transform)
+            };
+            if let Some(Block::GeometryData(d)) = g.data.and_then(|i| nif.block(i)) {
+                if d.vertices.is_empty() || d.triangles.is_empty() {
+                    visiting[index as usize] = false;
+                    return;
+                }
+                out.push(Batch {
+                    name: nif.string(g.av.net.name).unwrap_or_default().to_string(),
+                    positions: d.vertices.iter().map(|&v| xf.point(v)).collect(),
+                    normals: d.normals.iter().map(|&v| xf.dir(v)).collect(),
+                    tangents: d.tangents.iter().map(|&v| xf.dir(v)).collect(),
+                    bitangents: d.bitangents.iter().map(|&v| xf.dir(v)).collect(),
+                    uvs: d.uv_sets.first().cloned().unwrap_or_default(),
+                    colors: d.colors.clone(),
+                    indices: d.triangles.iter().flat_map(|t| t.map(u32::from)).collect(),
+                    material: material(nif, &g.av.properties, g.skin.is_some()),
+                });
+            }
+        }
+        _ => {}
+    }
+    visiting[index as usize] = false;
+}
+
+/// Axis-aligned bounds of all batches: (min, max).
+pub fn bounds(batches: &[Batch]) -> Option<([f32; 3], [f32; 3])> {
+    let mut it = batches.iter().flat_map(|b| b.positions.iter());
+    let first = *it.next()?;
+    Some(it.fold((first, first), |(mut lo, mut hi), p| {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+        (lo, hi)
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composes_parent_then_child() {
+        // Parent: rotate 90° about Z (x -> y), scale 2, move +10 x.
+        let parent = Xf::IDENTITY.then_local(&Transform {
+            translation: [10.0, 0.0, 0.0],
+            rotation: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            scale: 2.0,
+        });
+        // Child: move +1 x in the parent's space.
+        let child = parent.then_local(&Transform {
+            translation: [1.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        // Child-local origin: parent maps (1,0,0) -> rotate (0,1,0), scale (0,2,0), +10 -> (10,2,0).
+        assert_eq!(child.point([0.0, 0.0, 0.0]), [10.0, 2.0, 0.0]);
+        // Child-local (1,0,0): (2,0,0) in parent -> (0,4,0) -> (10,4,0).
+        assert_eq!(child.point([1.0, 0.0, 0.0]), [10.0, 4.0, 0.0]);
+        let d = child.dir([1.0, 0.0, 0.0]);
+        assert!((d[1] - 1.0).abs() < 1e-6 && d[0].abs() < 1e-6);
+    }
+}

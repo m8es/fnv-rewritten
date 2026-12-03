@@ -33,6 +33,8 @@ name = "fnv-nif"
 version = "0.1.0"
 dependencies = [
  "fnv-bsa",
+ "fnv-esm",
+ "fnv-records",
 ]
 
 [[package]]
