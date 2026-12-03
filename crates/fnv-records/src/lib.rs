@@ -28,7 +28,7 @@ pub use dialogue::{
 };
 pub use items::{Ammo, Armor, Effect, Ingestible};
 pub use land::{Land, LandLayer, LAND_GRID};
-pub use quest::{EmbeddedScript, LogEntry, Objective, Quest, Stage};
+pub use quest::{LogEntry, Objective, Quest, Stage};
 pub use settings::{GameSetting, Global, GlobalKind, SettingValue};
 pub use weapon::{Critical, Weapon};
 pub use weather::{Climate, ClimateWeather, SkyColor, TimeOfDay, Weather};

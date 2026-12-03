@@ -20,9 +20,9 @@
 //! * `AVIF`: `FULL` name, `DESC` description, `ICON`, `ANAM` short name.
 
 use super::condition::Condition;
-use super::quest::EmbeddedScript;
 use super::{form, resolve, sized};
 use fnv_esm::load_order::LoadedPlugin;
+use fnv_esm::script::EmbeddedScript;
 use fnv_esm::{Error, GlobalFormId, Record, Result};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -88,32 +88,31 @@ pub struct Response {
     pub link_from: Vec<GlobalFormId>,
     pub follow_ups: Vec<GlobalFormId>,
     pub add_topics: Vec<GlobalFormId>,
-    /// Result scripts: when the response starts and when it ends.
-    pub begin: EmbeddedScript,
-    pub end: EmbeddedScript,
+    /// Result scripts: when the response starts and when it ends. Their
+    /// form references are local to the plugin the record came from.
+    pub begin: Option<EmbeddedScript>,
+    pub end: Option<EmbeddedScript>,
 }
 
 impl Response {
     pub fn parse(rec: &Record<'_>, owner: &LoadedPlugin) -> Result<Self> {
         let mut i = Response::default();
-        let mut ended = false;
-        for s in rec.subrecords()? {
-            let script = if ended { &mut i.end } else { &mut i.begin };
-            if script.read(owner, &s)? {
-                continue;
-            }
+        let subs = rec.subrecords()?;
+        let mut scripts = EmbeddedScript::all_in(&subs)?.into_iter();
+        (i.begin, i.end) = (scripts.next(), scripts.next());
+        for s in &subs {
             match &s.sig.0 {
                 b"DATA" => {
-                    let [kind, next, f0, f1] = sized(&s, "INFO/DATA", 4)?.array::<4>()?;
+                    let [kind, next, f0, f1] = sized(s, "INFO/DATA", 4)?.array::<4>()?;
                     (i.kind, i.next_speaker, i.flags) = (kind, next, [f0, f1]);
                 }
-                b"QSTI" => i.quest = form(owner, &s, "INFO/QSTI")?,
-                b"PNAM" => i.previous = form(owner, &s, "INFO/PNAM")?,
-                b"ANAM" => i.speaker = form(owner, &s, "INFO/ANAM")?,
+                b"QSTI" => i.quest = form(owner, s, "INFO/QSTI")?,
+                b"PNAM" => i.previous = form(owner, s, "INFO/PNAM")?,
+                b"ANAM" => i.speaker = form(owner, s, "INFO/ANAM")?,
                 b"RNAM" => i.prompt = Some(s.as_zstring()),
-                b"CTDA" => i.conditions.push(Condition::parse(owner, &s)?),
+                b"CTDA" => i.conditions.push(Condition::parse(owner, s)?),
                 b"TRDT" => {
-                    let mut r = sized(&s, "INFO/TRDT", 24)?;
+                    let mut r = sized(s, "INFO/TRDT", 24)?;
                     let (emotion, emotion_value) = (r.u32()?, r.i32()?);
                     r.skip(4)?;
                     let number = r.u8()?;
@@ -137,11 +136,10 @@ impl Response {
                         })?
                         .text = s.as_zstring()
                 }
-                b"TCLT" => i.choices.extend(form(owner, &s, "INFO/TCLT")?),
-                b"TCLF" => i.link_from.extend(form(owner, &s, "INFO/TCLF")?),
-                b"TCFU" => i.follow_ups.extend(form(owner, &s, "INFO/TCFU")?),
-                b"NAME" => i.add_topics.extend(form(owner, &s, "INFO/NAME")?),
-                b"NEXT" => ended = true,
+                b"TCLT" => i.choices.extend(form(owner, s, "INFO/TCLT")?),
+                b"TCLF" => i.link_from.extend(form(owner, s, "INFO/TCLF")?),
+                b"TCFU" => i.follow_ups.extend(form(owner, s, "INFO/TCFU")?),
+                b"NAME" => i.add_topics.extend(form(owner, s, "INFO/NAME")?),
                 _ => {}
             }
         }

@@ -544,7 +544,7 @@ fn every_quest_parses() {
         .iter()
         .flat_map(|q| &q.stages)
         .flat_map(|s| &s.entries)
-        .filter(|e| !e.result.compiled.is_empty())
+        .filter(|e| e.result.as_ref().is_some_and(|s| !s.bytecode.is_empty()))
         .count();
     eprintln!("{} quests, {stages} stages, {entries} log entries ({scripts} with result scripts), {objectives} objectives", quests.len());
     let q = quests
@@ -608,8 +608,10 @@ fn every_dialogue_and_perk_parses() {
                         infos += 1;
                         lines += i.lines.len();
                         conditions += i.conditions.len();
-                        scripts += !i.begin.compiled.is_empty() as usize
-                            + !i.end.compiled.is_empty() as usize;
+                        scripts += [&i.begin, &i.end]
+                            .iter()
+                            .filter(|s| s.as_ref().is_some_and(|s| !s.bytecode.is_empty()))
+                            .count();
                         assert!(i.quest.is_some());
                     }
                     RecordType::Perk => perks.push(Perk::parse(r, p)?),

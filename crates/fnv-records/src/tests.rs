@@ -281,6 +281,9 @@ fn fuzz_parsers_never_panic() {
     qust.extend(sub(b"INDX", &[1, 0]));
     qust.extend(sub(b"QSDT", &[1]));
     qust.extend(sub(b"CNAM", b"log\0"));
+    qust.extend(sub(b"SCHR", &[1; 20]));
+    qust.extend(sub(b"SLSD", &[1; 24]));
+    qust.extend(sub(b"SCVR", b"v\0"));
     qust.extend(sub(b"SCRO", &[2; 4]));
     qust.extend(sub(b"QOBJ", &[3; 4]));
     qust.extend(sub(b"NNAM", b"goal\0"));
@@ -761,6 +764,7 @@ fn quests_group_stages_entries_and_objectives() {
     body.extend(sub(b"QSDT", &[1]));
     body.extend(sub(b"CTDA", &[0; 28])); // entry condition: not counted
     body.extend(sub(b"CNAM", b"Found the ghouls.\0"));
+    body.extend(sub(b"SCHR", &[0; 20]));
     body.extend(sub(b"SCDA", &[0x10, 0, 2, 0]));
     body.extend(sub(b"SCTX", b"SetStage VMS01 20"));
     body.extend(sub(b"SCRO", &0x0100_0900u32.to_le_bytes()));
@@ -786,14 +790,13 @@ fn quests_group_stages_entries_and_objectives() {
     );
     let e = &q.stages[0].entries[0];
     assert_eq!((e.flags, e.text.as_deref()), (1, Some("Found the ghouls.")));
+    let script = e.result.as_ref().unwrap();
     assert_eq!(
-        (e.result.compiled.len(), e.result.source.as_str()),
-        (4, "SetStage VMS01 20")
+        (script.bytecode.len(), script.source.as_deref()),
+        (4, Some("SetStage VMS01 20"))
     );
-    assert_eq!(
-        e.result.references,
-        vec![Some(GlobalFormId(0x0100_0900)), None]
-    );
+    assert_eq!(script.refs.len(), 2);
+    assert!(q.stages[0].entries[1].result.is_none());
     assert_eq!(q.objectives[0].text.as_deref(), Some("Enter the facility."));
     assert_eq!(q.objectives[0].targets, vec![(GlobalFormId(0x1234), 1)]);
 
@@ -874,9 +877,11 @@ fn topics_responses_perks_and_actor_values() {
     info.extend(sub(b"TRDT", &trdt(2)));
     info.extend(sub(b"NAM1", b"In the head.\0"));
     info.extend(sub(b"TCLT", &0x20u32.to_le_bytes()));
+    info.extend(sub(b"SCHR", &[0; 20]));
     info.extend(sub(b"SCDA", &[1, 2]));
     info.extend(sub(b"SCTX", b"begin"));
     info.extend(sub(b"NEXT", &[]));
+    info.extend(sub(b"SCHR", &[0; 20]));
     info.extend(sub(b"SCDA", &[3, 4, 5]));
     info.extend(sub(b"SCRO", &0x30u32.to_le_bytes()));
     let mut perk = sub(b"FULL", b"Rapid Reload\0");
@@ -932,11 +937,12 @@ fn topics_responses_perks_and_actor_values() {
         (3, 50, 1)
     );
     assert_eq!(i.choices, vec![GlobalFormId(0x20)]);
+    let (begin, end) = (i.begin.as_ref().unwrap(), i.end.as_ref().unwrap());
     assert_eq!(
-        (i.begin.compiled.as_slice(), i.begin.source.as_str()),
-        (&[1u8, 2][..], "begin")
+        (begin.bytecode.as_slice(), begin.source.as_deref()),
+        (&[1u8, 2][..], Some("begin"))
     );
-    assert_eq!((i.end.compiled.len(), i.end.references.len()), (3, 1));
+    assert_eq!((end.bytecode.len(), end.refs.len()), (3, 1));
     let k = Perk::parse(&rec(2), p).unwrap();
     assert_eq!(
         (
