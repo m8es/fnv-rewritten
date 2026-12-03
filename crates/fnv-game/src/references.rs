@@ -79,6 +79,12 @@ pub struct RefState {
     pub rotation: [f32; 3],
     /// Its winning record is a deletion.
     pub deleted: bool,
+    /// Who activated it last (see [`crate::activation`]).
+    pub action_ref: Option<GlobalFormId>,
+    /// An activation is waiting for its `OnActivate` block.
+    pub(crate) activate_pending: bool,
+    /// Activations skip the script and do what the object does itself.
+    pub(crate) use_default: bool,
 }
 
 impl RefState {
@@ -95,6 +101,9 @@ impl RefState {
             position: [0.0; 3],
             rotation: [0.0; 3],
             deleted: false,
+            action_ref: None,
+            activate_pending: false,
+            use_default: false,
         }
     }
 
@@ -116,6 +125,9 @@ impl RefState {
             position: p.position,
             rotation: p.rotation,
             deleted: p.deleted,
+            action_ref: None,
+            activate_pending: false,
+            use_default: false,
         }
     }
 }

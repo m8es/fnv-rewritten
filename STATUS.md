@@ -188,7 +188,18 @@ to reach them.
       (ShowMessage as an event for the UI layer), GetRandomPercent.
 - [x] Variables of reference scripts (`Ref.variable`, from the base object's script) and GetScriptVariable.
       Every FalloutNV.esm stage result now runs to its end, and every condition function they use exists.
-- [ ] Running reference scripts (blocks per reference; actors that take their script from a template).
+- [x] Activation (`fnv_game::activation`): `Game::activate(target, by)`; a script with an `OnActivate`
+      block decides, otherwise the default activation is emitted as `Event::Activated`; locks (`Locked`
+      event for the player, key holders pass); commands Activate (default or full), IsActionRef,
+      GetActionRef; reference scripts run on their own variables (`run_reference_blocks`). Real data: the
+      player activating all 307,710 placed objects of FalloutNV.esm halts no script (2,383 are left to
+      their script). Coverage: 57.6% of script-command calls.
+- [ ] Activation follow-ups: what each kind does by default (doors open/teleport via `Travel`, containers,
+      picking items up, dialogue); whether a key holder also unlocks; the player-situation checks; marker
+      objects that forward to their linked reference; OnActivate for actors whose script comes from a
+      template.
+- [ ] Running reference scripts every frame (GameMode blocks per loaded reference), other block types
+      (OnLoad, OnDeath, OnAdd, OnHit...).
 - [ ] Conditions on a target, combat target or linked reference (run-on 1, 3, 4); terminals as lockable;
       leveled lock levels (fLeveledLockMult); broken locks (GetLocked 2).
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
@@ -632,3 +643,8 @@ to reach them.
 - 2026-12-03: `Travel` (space + streamer + portals + arrival cells) with door crossing.
 - 2026-12-03: meshview uses `Travel`; doors are crossed with Enter in fly mode. Heading on arrival: the
   game's Z rotation is clockwise from north, the camera's yaw anticlockwise from east (yaw = 90 deg - Z).
+- 2026-12-03: Activation. Rules learned: an `OnActivate` block replaces the default activation unless the
+  script calls `Activate`; `Activate` without its flag skips the script, with it runs the block; the
+  action reference stays until the next activation; nesting stops after 5 levels; the block takes no
+  argument. Scripts now know what they run on through the frame, not a plugin-local form ID, so a script
+  from one plugin can run on a reference from any other.

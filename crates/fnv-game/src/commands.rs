@@ -72,7 +72,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 60] {
+fn table<'a>() -> [Command<'a>; 63] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -122,6 +122,9 @@ fn table<'a>() -> [Command<'a>; 60] {
         ("GetDisabled", get_disabled, Some(c_get_disabled)),
         ("SetDestroyed", set_destroyed, None),
         ("GetDestroyed", get_destroyed, Some(c_get_destroyed)),
+        ("Activate", activate, None),
+        ("IsActionRef", is_action_ref, None),
+        ("GetActionRef", get_action_ref, None),
         ("Lock", lock, None),
         ("UnLock", unlock, None),
         ("GetLocked", get_locked, Some(c_get_locked)),
@@ -418,6 +421,29 @@ fn c_get_destroyed(g: &mut Game<'_>, on: Subject, _: [u32; 2]) -> f64 {
 }
 
 /// `Lock` and `UnLock` fail (stopping the script) without a reference.
+fn activate(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let target = g.target(call.on)?;
+    // Both arguments are optional: who activates, then whether the
+    // target's own `OnActivate` block runs.
+    let by = g.arg_form(call.script, call.args.first());
+    let full = g
+        .arg_number(call.script, call.args.get(1))
+        .is_some_and(|flag| flag != 0.0);
+    g.script_activate(target, by, full);
+    Some(0.0)
+}
+
+fn is_action_ref(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let asked = g.arg_form(call.script, call.args.first());
+    let actual = g.target(call.on).and_then(|id| g.action_ref(id));
+    Some(flag(asked.is_some() && asked == actual))
+}
+
+fn get_action_ref(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let actual = g.target(call.on).and_then(|id| g.action_ref(id));
+    Some(actual.map_or(0.0, |id| id.0 as f64))
+}
+
 fn lock(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let id = g.target(call.on)?;
     // The level is optional; left out, the lock keeps its level.

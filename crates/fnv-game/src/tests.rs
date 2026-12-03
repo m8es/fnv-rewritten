@@ -36,6 +36,9 @@ const MOVE_TO: u16 = 0x101D;
 const SET_POS: u16 = 0x101E;
 const ADD_PERK: u16 = 0x101F;
 const HAS_PERK: u16 = 0x1020;
+const ACTIVATE: u16 = 0x1021;
+const IS_ACTION_REF: u16 = 0x1022;
+const GET_ACTION_REF: u16 = 0x1023;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -124,6 +127,9 @@ fn tables() -> ExeTables {
         (SET_POS, "SetPos", &[1, 1]),
         (ADD_PERK, "AddPerk", &[0, 1]),
         (HAS_PERK, "HasPerk", &[0, 1]),
+        (ACTIVATE, "Activate", &[0, 1]),
+        (IS_ACTION_REF, "IsActionRef", &[0]),
+        (GET_ACTION_REF, "GetActionRef", &[]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -142,7 +148,7 @@ fn tables() -> ExeTables {
                 is_reference: false,
             },
         ],
-        blocks: vec![cmd(0, "GameMode", &[])],
+        blocks: vec![cmd(0, "GameMode", &[]), cmd(1, "OnActivate", &[])],
         script,
         ..Default::default()
     }
@@ -564,7 +570,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 31, "every named command the table has");
+    assert_eq!(g.command_count(), 34, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -1331,4 +1337,222 @@ fn perks() {
         .unwrap();
     assert!(g.conditions_hold(0, Some(guard), &conditions));
     assert!(!g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &conditions));
+}
+
+// Forms of the activation world.
+const SWITCH: u32 = 0xB10;
+const POLITE: u32 = 0xB11;
+const RELAY: u32 = 0xB12;
+const LOOPER: u32 = 0xB13;
+const BOX: u32 = 0xB14;
+const GATE: u32 = 0xB15;
+const GATE_KEY: u32 = 0xB16;
+const OFF_SWITCH: u32 = 0xB17;
+
+/// A world for activation: scripted activators whose scripts have the
+/// variables `count`, `byPlayer` and `who`, each with one `OnActivate`
+/// block that first counts (`set count to count + 1`), then:
+///
+/// * the switch: `set byPlayer to IsActionRef player`,
+///   `set who to GetActionRef`;
+/// * the polite one: `Activate` (lets the default activation happen);
+/// * the relay: `Polite.Activate player 1` (a full activation of the
+///   polite one);
+/// * the looper: `Activate player 1` on itself, forever if allowed.
+///
+/// Also a box without a script, a gate locked with a key, and a switch
+/// that starts disabled.
+fn activation_world() -> LoadOrder {
+    let hedr = {
+        let mut h = 1.34f32.to_le_bytes().to_vec();
+        h.extend_from_slice(&[0; 8]);
+        h
+    };
+    let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+    let count = {
+        let mut set = b"f\x01\x00".to_vec();
+        set.extend(expr(b" f\x01\x00 1 +"));
+        stmt(0x15, &set)
+    };
+    let block = |body: &[u8]| {
+        let mut code = stmt(0x10, &[1, 0, 0, 0, 0, 0]);
+        code.extend(&count);
+        code.extend_from_slice(body);
+        code.extend(stmt(0x11, &[]));
+        code
+    };
+    let switch = {
+        let mut by_player = b"f\x02\x00".to_vec();
+        let mut call = b" X".to_vec();
+        call.extend_from_slice(&IS_ACTION_REF.to_le_bytes());
+        call.extend_from_slice(&5u16.to_le_bytes());
+        call.extend_from_slice(&1u16.to_le_bytes());
+        call.extend_from_slice(b"r\x01\x00");
+        by_player.extend(expr(&call));
+        let mut who = b"f\x03\x00".to_vec();
+        let mut call = b" X".to_vec();
+        call.extend_from_slice(&GET_ACTION_REF.to_le_bytes());
+        call.extend_from_slice(&0u16.to_le_bytes());
+        who.extend(expr(&call));
+        let mut body = stmt(0x15, &by_player);
+        body.extend(stmt(0x15, &who));
+        block(&body)
+    };
+    let scripts: [(u32, Vec<u8>, Vec<u32>); 4] = [
+        (0xB00, switch, vec![PLAYER_REF.0]),
+        (0xB01, block(&call(ACTIVATE, &[], &[])), vec![]),
+        (
+            0xB02,
+            block(&call_on_with(1, ACTIVATE, 2, &[1])),
+            vec![POLITE, PLAYER_REF.0],
+        ),
+        (
+            0xB03,
+            block(&call(ACTIVATE, &[1], &[1])),
+            vec![PLAYER_REF.0],
+        ),
+    ];
+    for (id, code, refs) in &scripts {
+        let mut scpt = sub(b"SCHR", &[0; 20]);
+        scpt.extend(sub(b"SCDA", code));
+        for (index, name) in [(1u32, "count"), (2, "byPlayer"), (3, "who")] {
+            let mut slsd = index.to_le_bytes().to_vec();
+            slsd.extend_from_slice(&[0; 20]);
+            scpt.extend(sub(b"SLSD", &slsd));
+            scpt.extend(sub(b"SCVR", format!("{name}\0").as_bytes()));
+        }
+        for r in refs {
+            scpt.extend(sub(b"SCRO", &r.to_le_bytes()));
+        }
+        file.extend(record(b"SCPT", *id, &scpt));
+        // The activator that carries the script.
+        file.extend(record(b"ACTI", id + 0x8, &sub(b"SCRI", &id.to_le_bytes())));
+    }
+    file.extend(record(b"ACTI", 0xB0F, &[]));
+    file.extend(record(b"KEYM", GATE_KEY, &[]));
+    // The player's base, so the player can carry things.
+    file.extend(record(b"NPC_", PLAYER_BASE.0, &[]));
+    let place = |id: u32, base: u32, extra: &[u8]| {
+        let mut body = sub(b"NAME", &base.to_le_bytes());
+        body.extend_from_slice(extra);
+        record(b"REFR", id, &body)
+    };
+    let mut xloc = vec![50, 0, 0, 0];
+    xloc.extend_from_slice(&GATE_KEY.to_le_bytes());
+    xloc.extend_from_slice(&[0; 12]);
+    let mut refs = place(SWITCH, 0xB08, &[]);
+    refs.extend(place(POLITE, 0xB09, &[]));
+    refs.extend(place(RELAY, 0xB0A, &[]));
+    refs.extend(place(LOOPER, 0xB0B, &[]));
+    refs.extend(place(BOX, 0xB0F, &[]));
+    refs.extend(place(GATE, 0xB0F, &sub(b"XLOC", &xloc)));
+    let mut off = sub(b"NAME", &0xB08u32.to_le_bytes());
+    off.extend(sub(b"DATA", &[0; 24]));
+    refs.extend(flagged(
+        b"REFR",
+        fnv_esm::flags::INITIALLY_DISABLED,
+        OFF_SWITCH,
+        &off,
+    ));
+    file.extend(cell(0xB20, b"Lab\0", &refs));
+    let mut lo = LoadOrder::new();
+    lo.add("Act.esm", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    lo
+}
+
+#[test]
+fn activation_runs_the_script_or_the_default() {
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    let count = |g: &mut Game<'_>, r: u32| g.script_locals(id(r)).unwrap().get(1).unwrap();
+    let activated = |g: &mut Game<'_>| -> Vec<events::Event> { g.drain_events().collect() };
+
+    // No script: the object does its own thing, and remembers who did it.
+    assert!(g.activate(id(BOX), PLAYER_REF));
+    assert_eq!(g.action_ref(id(BOX)), Some(PLAYER_REF));
+    assert_eq!(
+        activated(&mut g),
+        [events::Event::Activated {
+            target: id(BOX),
+            by: PLAYER_REF
+        }]
+    );
+
+    // An OnActivate block replaces the default activation, and sees who
+    // activated the object.
+    assert!(!g.activate(id(SWITCH), PLAYER_REF));
+    assert!(activated(&mut g).is_empty());
+    let vars = g.script_locals(id(SWITCH)).unwrap();
+    assert_eq!(
+        [vars.get(1), vars.get(2), vars.get(3)],
+        [Some(1.0), Some(1.0), Some(PLAYER_REF.0 as f64)]
+    );
+    // Activated by something else, it is not the player's doing.
+    assert!(!g.activate(id(SWITCH), id(BOX)));
+    let vars = g.script_locals(id(SWITCH)).unwrap();
+    assert_eq!(
+        [vars.get(1), vars.get(2), vars.get(3)],
+        [Some(2.0), Some(0.0), Some(BOX as f64)]
+    );
+
+    // A block that calls `Activate` lets the default happen, once.
+    assert!(g.activate(id(POLITE), PLAYER_REF));
+    assert_eq!(count(&mut g, POLITE), 1.0);
+    assert_eq!(
+        activated(&mut g),
+        [events::Event::Activated {
+            target: id(POLITE),
+            by: PLAYER_REF
+        }]
+    );
+
+    // `Ref.Activate actor 1` is a full activation of another object: its
+    // block runs, and here that leads to its default activation. The
+    // relay itself did nothing by default.
+    g.activate(id(RELAY), id(BOX));
+    assert_eq!((count(&mut g, RELAY), count(&mut g, POLITE)), (1.0, 2.0));
+    assert_eq!(
+        activated(&mut g),
+        [events::Event::Activated {
+            target: id(POLITE),
+            by: PLAYER_REF
+        }]
+    );
+
+    // An object that activates itself in full stops after a few levels.
+    assert!(!g.activate(id(LOOPER), PLAYER_REF));
+    assert_eq!(count(&mut g, LOOPER), activation::MAX_NESTING as f64);
+    assert!(g.halts.is_empty() && g.missing.is_empty());
+}
+
+#[test]
+fn locked_disabled_and_the_player_are_not_activated() {
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+
+    // Locked: the player is told; another actor just fails.
+    assert!(!g.activate(id(GATE), PLAYER_REF));
+    assert!(!g.activate(id(GATE), id(BOX)));
+    assert_eq!(
+        g.drain_events().collect::<Vec<_>>(),
+        [events::Event::Locked { target: id(GATE) }]
+    );
+    assert_eq!(g.action_ref(id(GATE)), None);
+    // With the key, or unlocked, it opens.
+    assert!(g.add_item(PLAYER_REF, id(GATE_KEY), 1));
+    assert!(g.activate(id(GATE), PLAYER_REF));
+    assert!(g.unlock(id(GATE)));
+    assert!(g.activate(id(GATE), id(BOX)));
+    assert_eq!(g.action_ref(id(GATE)), Some(id(BOX)));
+    g.drain_events();
+
+    // A disabled object, the player, and something that does not exist.
+    assert!(!g.activate(id(OFF_SWITCH), PLAYER_REF));
+    assert_eq!(g.script_locals(id(OFF_SWITCH)).unwrap().get(1), Some(0.0));
+    assert!(!g.activate(PLAYER_REF, id(BOX)));
+    assert!(!g.activate(id(0xBFF), PLAYER_REF));
+    assert!(g.pending_events().is_empty());
 }

@@ -34,6 +34,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod activation;
 pub mod actors;
 pub mod commands;
 pub mod events;
@@ -90,7 +91,7 @@ impl ObjectiveState {
     }
 }
 
-/// A quest's script, decoded once.
+/// A quest's or an object's script, decoded once.
 struct QuestScript {
     script: EmbeddedScript,
     program: Program,
@@ -192,6 +193,8 @@ enum ObjectiveChange {
 struct Frame {
     plugin: u8,
     vars: Vars,
+    /// The reference the script runs on, if any.
+    this: Option<GlobalFormId>,
 }
 
 enum Vars {
@@ -199,6 +202,8 @@ enum Vars {
     Quest(GlobalFormId),
     /// A result script's private variables.
     Own(Locals),
+    /// The script instance of a placed reference.
+    Reference(GlobalFormId),
 }
 
 /// What a condition function is asked about.
@@ -234,6 +239,13 @@ pub struct Game<'a> {
     /// Script variables of the references scripts have asked about
     /// (`None` for a reference without a script).
     ref_locals: HashMap<GlobalFormId, Option<Locals>>,
+    /// The scripts of the references that have run one, decoded once
+    /// (`None` for a reference without a script that decodes).
+    ref_scripts: HashMap<GlobalFormId, Option<Rc<QuestScript>>>,
+    /// Activation in progress (see [`activation`]).
+    activating: activation::InProgress,
+    /// The `OnActivate` block type, if the executable's table has it.
+    on_activate: Option<u16>,
     /// The cell each placed reference is authored in.
     ref_cells: HashMap<GlobalFormId, GlobalFormId>,
     /// The worldspace of each exterior cell.
@@ -282,6 +294,9 @@ impl<'a> Game<'a> {
             quests: HashMap::new(),
             refs: HashMap::new(),
             ref_locals: HashMap::new(),
+            ref_scripts: HashMap::new(),
+            activating: Default::default(),
+            on_activate: fnv_script::program::block_type(tables, "OnActivate"),
             ref_cells: HashMap::new(),
             cell_worlds: HashMap::new(),
             events: Vec::new(),
@@ -639,7 +654,6 @@ impl<'a> Game<'a> {
         &mut self,
         frame: Frame,
         script: &EmbeddedScript,
-        this: Option<ScriptRef>,
         run: &dyn Fn(&mut Machine<'_, Dispatcher<'_, Game<'a>>>) -> Outcome,
     ) -> Outcome {
         if self.frames.len() >= MAX_SCRIPT_DEPTH {
@@ -661,7 +675,8 @@ impl<'a> Game<'a> {
             run(&mut Machine {
                 script,
                 host: &mut host,
-                this,
+                // The frame knows what the script runs on.
+                this: None,
             })
         };
         for (opcode, n) in std::mem::take(&mut self.missing) {
@@ -690,10 +705,9 @@ impl<'a> Game<'a> {
         let frame = Frame {
             plugin,
             vars: Vars::Own(Locals::for_script(script)),
+            this: Some(PLAYER_REF),
         };
-        // Form 0x14 is the player in every plugin.
-        let player = Some(ScriptRef::Form(FormId(PLAYER_REF.0)));
-        self.run_frame(frame, script, player, &|m| program.run_result(m))
+        self.run_frame(frame, script, &|m| program.run_result(m))
     }
 
     /// Run a quest script's blocks of type `kind` (see
@@ -704,8 +718,9 @@ impl<'a> Game<'a> {
         let frame = Frame {
             plugin: qs.plugin,
             vars: Vars::Quest(id),
+            this: None,
         };
-        Some(self.run_frame(frame, &qs.script, None, &|m| {
+        Some(self.run_frame(frame, &qs.script, &|m| {
             qs.program.run_blocks(kind, m, &mut |_| true)
         }))
     }
@@ -729,24 +744,65 @@ impl<'a> Game<'a> {
 
     /// The script of a placed reference's base object.
     fn reference_script(&mut self, id: GlobalFormId) -> Option<EmbeddedScript> {
+        self.reference_script_from(id).map(|(script, _)| script)
+    }
+
+    /// The script of a placed reference's base object and the plugin the
+    /// script record came from.
+    fn reference_script_from(&mut self, id: GlobalFormId) -> Option<(EmbeddedScript, u8)> {
         let base = self.reference(id)?.base?;
         let (owner, rec) = self.lo.get(base).ok()??;
         let subs = rec.subrecords().ok()?;
         let scri = subs.iter().find(|s| &s.sig.0 == b"SCRI")?;
         let local = u32::from_le_bytes(scri.data.get(..4)?.try_into().ok()?);
-        let (_, script) = self.lo.get(owner.resolve(FormId(local))).ok()??;
-        EmbeddedScript::all_in(&script.subrecords().ok()?)
+        let (script_owner, script) = self.lo.get(owner.resolve(FormId(local))).ok()??;
+        let script = EmbeddedScript::all_in(&script.subrecords().ok()?)
             .ok()?
             .into_iter()
-            .next()
+            .next()?;
+        Some((script, script_owner.global_index()))
+    }
+
+    /// A placed reference's script, decoded on first use.
+    fn reference_program(&mut self, id: GlobalFormId) -> Option<Rc<QuestScript>> {
+        if let Some(known) = self.ref_scripts.get(&id) {
+            return known.clone();
+        }
+        let decoded = self.reference_script_from(id).and_then(|(script, plugin)| {
+            let program = Program::compile(self.tables, &script).ok()?;
+            Some(Rc::new(QuestScript {
+                script,
+                program,
+                plugin,
+            }))
+        });
+        self.ref_scripts.insert(id, decoded.clone());
+        decoded
+    }
+
+    /// Run the blocks of type `kind` of a placed reference's script, on
+    /// that reference. `None` if it has no script.
+    pub fn run_reference_blocks(&mut self, id: GlobalFormId, kind: u16) -> Option<Outcome> {
+        let rs = self.reference_program(id)?;
+        // Its variables exist from the first run on.
+        self.script_locals(id)?;
+        let frame = Frame {
+            plugin: rs.plugin,
+            vars: Vars::Reference(id),
+            this: Some(id),
+        };
+        Some(self.run_frame(frame, &rs.script, &|m| {
+            rs.program.run_blocks(kind, m, &mut |_| true)
+        }))
     }
 
     /// The placed reference a command is called on: the explicit one
     /// (`Ref.Command`) or the script's own.
     fn target(&mut self, on: Option<ScriptRef>) -> Option<GlobalFormId> {
-        match on? {
-            ScriptRef::Form(f) => Some(self.resolve(self.scope(), f)),
-            ScriptRef::Local(l) => Some(GlobalFormId(self.local(l)? as u32)),
+        match on {
+            None => self.frames.last()?.this,
+            Some(ScriptRef::Form(f)) => Some(self.resolve(self.scope(), f)),
+            Some(ScriptRef::Local(l)) => Some(GlobalFormId(self.local(l)? as u32)),
         }
     }
 
@@ -786,6 +842,7 @@ impl Variables for Game<'_> {
         match &self.frames.last()?.vars {
             Vars::Quest(q) => self.quests.get(q)?.locals.get(index),
             Vars::Own(l) => l.get(index),
+            Vars::Reference(r) => self.ref_locals.get(r)?.as_ref()?.get(index),
         }
     }
 
@@ -796,6 +853,13 @@ impl Variables for Game<'_> {
                 .get_mut(q)
                 .is_some_and(|q| q.locals.set(index, value)),
             Some(Vars::Own(l)) => l.set(index, value),
+            Some(Vars::Reference(r)) => {
+                let r = *r;
+                self.ref_locals
+                    .get_mut(&r)
+                    .and_then(Option::as_mut)
+                    .is_some_and(|l| l.set(index, value))
+            }
             None => false,
         }
     }

@@ -13,6 +13,11 @@
 //! * `ApplyImageSpaceModifier modifier [strength]` (strength 1 if left
 //!   out) and `RemoveImageSpaceModifier modifier`.
 //!
+//! * Activation ([`crate::activation`]): what an activated object does
+//!   by itself belongs to the systems that own doors, containers, items
+//!   and dialogue; the game tells them with `Activated`, and tells the
+//!   interface about a locked object with `Locked`.
+//!
 //! If nothing takes the events, the queue stops growing at
 //! [`MAX_PENDING_EVENTS`] and later requests are counted as dropped.
 
@@ -43,6 +48,18 @@ pub enum Event {
     },
     ImageSpaceModifierRemoved {
         modifier: GlobalFormId,
+    },
+    /// A reference was activated and does what its kind of object does
+    /// (a door opens or leads elsewhere, a container opens, an item is
+    /// picked up, an actor talks): see [`crate::activation`].
+    Activated {
+        target: GlobalFormId,
+        /// Who activated it.
+        by: GlobalFormId,
+    },
+    /// The player tried a locked reference they cannot open.
+    Locked {
+        target: GlobalFormId,
     },
 }
 

@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        60,
+        63,
         "every implemented command is in the table"
     );
 
@@ -57,6 +57,47 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.in_cell(doc, doc_cell) && !game.in_same_cell(doc, sunny));
     assert_eq!(game.distance(doc, sunny), Some(f32::MAX));
     assert_eq!(game.distance(doc, doc), Some(0.0));
+
+    // Activation, in a fresh game: the player activates every placed
+    // object once. Each either does its default activation, or its script
+    // decides (and may still ask for the default), or it is locked or
+    // disabled. Nothing may stop a script with an error.
+    let mut game = Game::new(&lo, &tables).unwrap();
+    let mut placed = Vec::new();
+    for owner in lo.plugins() {
+        owner
+            .plugin
+            .for_each_record(|_, r| {
+                if r.record_type() == fnv_esm::RecordType::Refr {
+                    placed.push(owner.resolve(r.form_id));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let start = std::time::Instant::now();
+    let (mut default, mut scripted) = (0usize, 0usize);
+    for reference in &placed {
+        let before = game.pending_events().len();
+        let happened = game.activate(*reference, fnv_game::PLAYER_REF);
+        if game.action_ref(*reference).is_some() {
+            if happened {
+                default += 1;
+            } else {
+                scripted += 1;
+            }
+        }
+        assert!(game.pending_events().len() >= before);
+        game.drain_events();
+    }
+    eprintln!(
+        "activated {} references in {:?}: {default} by default, {scripted} left to their script; halts {:?}",
+        placed.len(),
+        start.elapsed(),
+        game.halts
+    );
+    assert!(default > 100_000 && scripted > 500);
+    assert!(game.halts.is_empty(), "{:?}", game.halts);
 
     // A minute of 60 fps frames in a fresh game: quest scripts take their
     // turns, spread over frames by their starting countdowns.
