@@ -20,6 +20,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Expression decoding for `set`/`if`/`elseif`/`while` payloads (postfix token stream).
 - [x] Source-like disassembler (`fnv_script::disasm`, `fnvtool script`): statements as source-like text with
       EditorIDs, local names and other scripts' variable names; checked against SCTX line for line.
+- [ ] Split the GPU upload across frames so large scenes do not hitch when they arrive.
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
@@ -294,4 +295,3 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   look was turning the orbit camera instead of the fly camera; fixed. CI publishes a rolling `nightly`
   pre-release (owner-approved) that gets installed into the owner's MO2 tools folder. The windowed path
   cannot be exercised in the cloud workspace (no window surface under Xvfb); it is tested on the owner's PC.
-- [ ] (follow-up) Split the GPU upload across frames so large scenes do not hitch when they arrive.
