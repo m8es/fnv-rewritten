@@ -12,14 +12,14 @@
 //! does when a mod calls a command from a plugin that is not installed.
 //! The noted opcodes are the to-do list for command coverage.
 
-use crate::vm::{CallSite, Host, Locals};
+use crate::vm::{CallSite, Host};
 use fnv_esm::FormId;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 /// Runs one command against the world; `None` means the command failed,
 /// which stops the calling script.
-pub type Executor<W> = fn(&mut W, &CallSite<'_>, &mut Locals) -> Option<f64>;
+pub type Executor<W> = fn(&mut W, &CallSite<'_>) -> Option<f64>;
 
 struct Entry<W> {
     provider: &'static str,
@@ -98,6 +98,10 @@ impl<W> Registry<W> {
 
 /// What a world must answer itself, besides running commands.
 pub trait Variables {
+    /// Variable `index` of the running script instance.
+    fn local(&mut self, index: u32) -> Option<f64>;
+    /// Assign it; false if it does not exist.
+    fn set_local(&mut self, index: u32, value: f64) -> bool;
     /// Value of a global variable.
     fn global(&mut self, global: FormId) -> Option<f64>;
     /// Assign a global; false if it does not exist.
@@ -119,6 +123,12 @@ pub struct Dispatcher<'a, W> {
 }
 
 impl<W: Variables> Host for Dispatcher<'_, W> {
+    fn local(&mut self, index: u32) -> Option<f64> {
+        self.world.local(index)
+    }
+    fn set_local(&mut self, index: u32, value: f64) -> bool {
+        self.world.set_local(index, value)
+    }
     fn global(&mut self, global: FormId) -> Option<f64> {
         self.world.global(global)
     }
@@ -134,9 +144,9 @@ impl<W: Variables> Host for Dispatcher<'_, W> {
     fn form_value(&mut self, form: FormId) -> f64 {
         self.world.form_value(form)
     }
-    fn call(&mut self, call: &CallSite<'_>, locals: &mut Locals) -> Option<f64> {
+    fn call(&mut self, call: &CallSite<'_>) -> Option<f64> {
         match self.registry.entries.get(&call.opcode) {
-            Some(e) => (e.run)(self.world, call, locals),
+            Some(e) => (e.run)(self.world, call),
             None => {
                 *self.missing.entry(call.opcode).or_default() += 1;
                 Some(0.0)
@@ -151,17 +161,24 @@ mod tests {
     use crate::args::{Arg, Value};
     use crate::expr::{Expr, Stmt, Token};
     use crate::program::{Block, Program};
-    use crate::vm::{Machine, Outcome, RunError};
+    use crate::vm::{Locals, Machine, Outcome, RunError};
     use fnv_esm::script::{EmbeddedScript, LocalVar, ScriptHeader};
 
     /// A world with a stage number and a log of what ran.
     #[derive(Default)]
     struct World {
+        locals: Locals,
         stage: f64,
         log: Vec<&'static str>,
     }
 
     impl Variables for World {
+        fn local(&mut self, index: u32) -> Option<f64> {
+            self.locals.get(index)
+        }
+        fn set_local(&mut self, index: u32, value: f64) -> bool {
+            self.locals.set(index, value)
+        }
         fn global(&mut self, _: FormId) -> Option<f64> {
             None
         }
@@ -179,7 +196,7 @@ mod tests {
         }
     }
 
-    fn set_stage(w: &mut World, call: &CallSite<'_>, _: &mut Locals) -> Option<f64> {
+    fn set_stage(w: &mut World, call: &CallSite<'_>) -> Option<f64> {
         match call.args.first() {
             Some(Arg::Value(Value::Int(i))) => {
                 w.stage = *i as f64;
@@ -190,7 +207,7 @@ mod tests {
         }
     }
 
-    fn get_stage(w: &mut World, _: &CallSite<'_>, _: &mut Locals) -> Option<f64> {
+    fn get_stage(w: &mut World, _: &CallSite<'_>) -> Option<f64> {
         w.log.push("get_stage");
         Some(w.stage)
     }
@@ -307,11 +324,11 @@ mod tests {
         };
         let (s, r) = (script(), registry());
         let mut world = World {
+            locals: Locals::for_script(&s),
             stage: 10.0,
             ..Default::default()
         };
         let mut missing = BTreeMap::new();
-        let mut locals = Locals::for_script(&s);
         let mut host = Dispatcher {
             world: &mut world,
             registry: &r,
@@ -319,13 +336,12 @@ mod tests {
         };
         let mut machine = Machine {
             script: &s,
-            locals: &mut locals,
             host: &mut host,
             this: None,
         };
         let outcome = program.run_blocks(0, &mut machine, &mut |_| true);
         assert_eq!(outcome, Outcome::Returned);
-        assert_eq!(locals.get(1), Some(10.0));
+        assert_eq!(world.locals.get(1), Some(10.0));
         assert_eq!(
             world.stage, 30.0,
             "the type 2 block and code after return did not run"
@@ -337,7 +353,6 @@ mod tests {
         // The block filter sees the arguments; a failing command halts
         // with the statement's index in the whole script.
         let mut seen = Vec::new();
-        let mut locals = Locals::for_script(&s);
         let mut host = Dispatcher {
             world: &mut world,
             registry: &r,
@@ -345,7 +360,6 @@ mod tests {
         };
         let mut machine = Machine {
             script: &s,
-            locals: &mut locals,
             host: &mut host,
             this: None,
         };

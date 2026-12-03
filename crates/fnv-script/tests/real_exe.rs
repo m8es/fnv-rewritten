@@ -205,8 +205,14 @@ fn every_script_runs_in_an_empty_world() {
     use fnv_esm::script::EmbeddedScript;
     use fnv_esm::{FormId, Plugin, Sig};
     use fnv_script::vm::{CallSite, Host, Locals, Machine, Outcome};
-    struct Empty;
+    struct Empty(Locals);
     impl Host for Empty {
+        fn local(&mut self, index: u32) -> Option<f64> {
+            self.0.get(index)
+        }
+        fn set_local(&mut self, index: u32, value: f64) -> bool {
+            self.0.set(index, value)
+        }
         fn global(&mut self, _: FormId) -> Option<f64> {
             Some(0.0)
         }
@@ -222,7 +228,7 @@ fn every_script_runs_in_an_empty_world() {
         fn form_value(&mut self, f: FormId) -> f64 {
             f.0 as f64
         }
-        fn call(&mut self, _: &CallSite<'_>, _: &mut Locals) -> Option<f64> {
+        fn call(&mut self, _: &CallSite<'_>) -> Option<f64> {
             Some(0.0)
         }
     }
@@ -262,11 +268,9 @@ fn every_script_runs_in_an_empty_world() {
                     starts.push(0);
                 }
                 for start in starts {
-                    let mut locals = Locals::for_script(&sc);
                     let outcome = Machine {
                         script: &sc,
-                        locals: &mut locals,
-                        host: &mut Empty,
+                        host: &mut Empty(Locals::for_script(&sc)),
                         this: None,
                     }
                     .run(&stmts[start..]);

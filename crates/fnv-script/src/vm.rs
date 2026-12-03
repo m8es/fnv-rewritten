@@ -84,9 +84,16 @@ pub struct CallSite<'a> {
     pub script: &'a EmbeddedScript,
 }
 
-/// The world the VM runs in: everything outside the script's own locals.
-/// Forms are plugin-local IDs from the script's reference list.
+/// The world the VM runs in, including the running script's own
+/// variables: the host owns every script instance's [`Locals`], so a
+/// command that runs another script (a quest stage's result, say) can
+/// reach any instance, the caller's included. Forms are plugin-local IDs
+/// from the script's reference list.
 pub trait Host {
+    /// Variable `index` of the running script instance.
+    fn local(&mut self, index: u32) -> Option<f64>;
+    /// Assign it (truncating for `short`/`long`); false if it does not exist.
+    fn set_local(&mut self, index: u32, value: f64) -> bool;
     /// Value of a global variable.
     fn global(&mut self, global: FormId) -> Option<f64>;
     /// Assign a global; false if it does not exist.
@@ -100,7 +107,7 @@ pub trait Host {
     /// the running game).
     fn form_value(&mut self, form: FormId) -> f64;
     /// Run a command; `None` if it failed, which stops the script.
-    fn call(&mut self, call: &CallSite<'_>, locals: &mut Locals) -> Option<f64>;
+    fn call(&mut self, call: &CallSite<'_>) -> Option<f64>;
 }
 
 /// A script instance's local variables.
@@ -220,10 +227,9 @@ fn binary(op: Op, a: Operand, b: Operand) -> Result<Operand, RunError> {
     }
 }
 
-/// A script being run: its code, its variables and the world.
+/// A script being run: its code and the world.
 pub struct Machine<'a, H: Host> {
     pub script: &'a EmbeddedScript,
-    pub locals: &'a mut Locals,
     pub host: &'a mut H,
     /// The reference the script runs on, used by commands called without
     /// an explicit `Ref.` prefix.
@@ -256,7 +262,7 @@ impl<H: Host> Machine<'_, H> {
         match self.reference(index)? {
             ScriptRef::Form(f) => Ok(f),
             ScriptRef::Local(l) => {
-                let value = self.locals.get(l).ok_or(RunError::MissingVariable)?;
+                let value = self.host.local(l).ok_or(RunError::MissingVariable)?;
                 Ok(FormId(value as u32))
             }
         }
@@ -267,8 +273,8 @@ impl<H: Host> Machine<'_, H> {
             Value::Int(i) => *i as f64,
             Value::Float(f) => *f,
             Value::Local { index, .. } => self
-                .locals
-                .get(*index as u32)
+                .host
+                .local(*index as u32)
                 .ok_or(RunError::MissingVariable)?,
             Value::Global(i) => {
                 let global = self.form(*i)?;
@@ -284,7 +290,7 @@ impl<H: Host> Machine<'_, H> {
             }
             Value::FormValue(i) => match self.reference(*i)? {
                 ScriptRef::Form(f) => self.host.form_value(f),
-                ScriptRef::Local(l) => self.locals.get(l).ok_or(RunError::MissingVariable)?,
+                ScriptRef::Local(l) => self.host.local(l).ok_or(RunError::MissingVariable)?,
             },
             Value::Call(c) => self.call(c.on, c.opcode, &c.args)?,
         })
@@ -301,9 +307,7 @@ impl<H: Host> Machine<'_, H> {
             args,
             script: self.script,
         };
-        self.host
-            .call(&site, self.locals)
-            .ok_or(RunError::CommandFailed(opcode))
+        self.host.call(&site).ok_or(RunError::CommandFailed(opcode))
     }
 
     /// Evaluate a postfix expression to the double the game would get.
@@ -338,7 +342,7 @@ impl<H: Host> Machine<'_, H> {
 
     fn set(&mut self, target: &Value, value: f64) -> Result<(), RunError> {
         let done = match target {
-            Value::Local { index, .. } => self.locals.set(*index as u32, value),
+            Value::Local { index, .. } => self.host.set_local(*index as u32, value),
             Value::Global(i) => {
                 let global = self.form(*i)?;
                 self.host.set_global(global, value as f32)
@@ -442,12 +446,19 @@ mod tests {
     /// first argument, 0x1002 fails, anything else returns 0.
     #[derive(Default)]
     struct World {
+        locals: Locals,
         global: f32,
         quest_vars: Vec<(u16, f64)>,
         calls: Vec<(u16, Option<ScriptRef>)>,
     }
 
     impl Host for World {
+        fn local(&mut self, index: u32) -> Option<f64> {
+            self.locals.get(index)
+        }
+        fn set_local(&mut self, index: u32, value: f64) -> bool {
+            self.locals.set(index, value)
+        }
         fn global(&mut self, g: FormId) -> Option<f64> {
             (g.0 == 0x10).then_some(self.global as f64)
         }
@@ -468,7 +479,7 @@ mod tests {
         fn form_value(&mut self, form: FormId) -> f64 {
             form.0 as f64
         }
-        fn call(&mut self, call: &CallSite<'_>, _locals: &mut Locals) -> Option<f64> {
+        fn call(&mut self, call: &CallSite<'_>) -> Option<f64> {
             self.calls.push((call.opcode, call.on));
             match call.opcode {
                 0x1001 => match call.args.first() {
@@ -531,11 +542,13 @@ mod tests {
     }
 
     fn eval(tokens: Vec<Token>) -> Result<f64, RunError> {
-        let (s, mut world) = (script(), World::default());
-        let mut locals = Locals::for_script(&s);
+        let s = script();
+        let mut world = World {
+            locals: Locals::for_script(&s),
+            ..Default::default()
+        };
         Machine {
             script: &s,
-            locals: &mut locals,
             host: &mut world,
             this: None,
         }
@@ -607,11 +620,13 @@ mod tests {
 
     #[test]
     fn both_sides_of_a_logical_operator_run() {
-        let (s, mut world) = (script(), World::default());
-        let mut locals = Locals::for_script(&s);
+        let s = script();
+        let mut world = World {
+            locals: Locals::for_script(&s),
+            ..Default::default()
+        };
         let mut m = Machine {
             script: &s,
-            locals: &mut locals,
             host: &mut world,
             this: None,
         };
@@ -621,16 +636,18 @@ mod tests {
     }
 
     fn run(statements: &[Stmt]) -> (Outcome, Locals, World) {
-        let (s, mut world) = (script(), World::default());
-        let mut locals = Locals::for_script(&s);
+        let s = script();
+        let mut world = World {
+            locals: Locals::for_script(&s),
+            ..Default::default()
+        };
         let outcome = Machine {
             script: &s,
-            locals: &mut locals,
             host: &mut world,
             this: Some(ScriptRef::Form(FormId(0x99))),
         }
         .run(statements);
-        (outcome, locals, world)
+        (outcome, world.locals.clone(), world)
     }
 
     fn set(index: u16, tokens: Vec<Token>) -> Stmt {

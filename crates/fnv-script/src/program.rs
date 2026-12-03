@@ -208,8 +208,14 @@ mod tests {
     fn fuzz_compile_and_run() {
         use crate::vm::{CallSite, Host, Locals, Machine};
         use fnv_esm::FormId;
-        struct Empty;
+        struct Empty(Locals);
         impl Host for Empty {
+            fn local(&mut self, index: u32) -> Option<f64> {
+                self.0.get(index)
+            }
+            fn set_local(&mut self, index: u32, value: f64) -> bool {
+                self.0.set(index, value)
+            }
             fn global(&mut self, _: FormId) -> Option<f64> {
                 Some(1.0)
             }
@@ -225,7 +231,7 @@ mod tests {
             fn form_value(&mut self, f: FormId) -> f64 {
                 f.0 as f64
             }
-            fn call(&mut self, _: &CallSite<'_>, _: &mut Locals) -> Option<f64> {
+            fn call(&mut self, _: &CallSite<'_>) -> Option<f64> {
                 Some(1.0)
             }
         }
@@ -257,11 +263,10 @@ mod tests {
             let Ok(p) = Program::compile(&t, &sc) else {
                 return;
             };
-            let mut locals = Locals::for_script(&sc);
+            let mut host = Empty(Locals::for_script(&sc));
             let mut m = Machine {
                 script: &sc,
-                locals: &mut locals,
-                host: &mut Empty,
+                host: &mut host,
                 this: None,
             };
             for kind in 0..3 {
