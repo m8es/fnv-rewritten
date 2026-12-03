@@ -312,19 +312,6 @@ mod tests {
         out
     }
 
-    fn temp_data() -> PathBuf {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static N: AtomicU32 = AtomicU32::new(0);
-        let d = std::env::temp_dir().join(format!(
-            "fnv-vfs-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     fn write(path: &Path, data: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::File::create(path)
@@ -335,7 +322,8 @@ mod tests {
 
     #[test]
     fn priority_is_ini_then_plugins_then_loose() {
-        let data = temp_data();
+        let scratch = fnv_testkit::ScratchDir::new("fnv-vfs");
+        let data = scratch.path();
         write(
             &data.join("Base - Meshes.bsa"),
             &bsa(&[
@@ -356,7 +344,7 @@ mod tests {
         write(&data.join("Meshes").join("C.NIF"), b"loose c");
 
         let vfs = Vfs::for_game(
-            &data,
+            data,
             &["Base - Meshes.bsa".into(), "Missing.bsa".into()],
             &["Dlc.esm".into()],
         )
@@ -380,7 +368,8 @@ mod tests {
 
     #[test]
     fn finds_plugin_archives_by_name() {
-        let data = temp_data();
+        let scratch = fnv_testkit::ScratchDir::new("fnv-vfs");
+        let data = scratch.path();
         for n in [
             "DeadMoney - Main.bsa",
             "deadmoney - sounds.BSA",
@@ -391,7 +380,7 @@ mod tests {
             write(&data.join(n), b"");
         }
         assert_eq!(
-            plugin_archives(&data, "DeadMoney.esm").unwrap(),
+            plugin_archives(data, "DeadMoney.esm").unwrap(),
             vec![
                 "DeadMoney - Main.bsa",
                 "deadmoney - sounds.BSA",

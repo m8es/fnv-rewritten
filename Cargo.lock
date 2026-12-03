@@ -437,6 +437,7 @@ name = "fnv-install"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-testkit",
  "fnv-vfs",
 ]
 
@@ -494,6 +495,7 @@ name = "fnv-vfs"
 version = "0.1.0"
 dependencies = [
  "fnv-bsa",
+ "fnv-testkit",
 ]
 
 [[package]]

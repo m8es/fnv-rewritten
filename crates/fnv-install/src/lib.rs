@@ -194,7 +194,8 @@ mod tests {
 
     #[test]
     fn locate_uses_defaults_next_to_data() {
-        let root = std::env::temp_dir().join(format!("fnv-install-{}", std::process::id()));
+        let scratch = fnv_testkit::ScratchDir::new("fnv-install");
+        let root = scratch.path();
         let data = root.join("Data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("FalloutNV.esm"), b"").unwrap();

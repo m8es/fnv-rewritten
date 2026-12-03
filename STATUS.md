@@ -236,3 +236,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   alpha. The mesh's vertex RGB is red and unused (the sky shader takes only alpha). Unused layers in
   NVWastelandClear point at sky\alpha.dds (transparent) with junk colours. Material uniform gained a
   uv offset + no-fog vector, visible to the vertex stage.
+- 2026-12-03: Tests no longer leave folders in the temp dir: fnv-testkit::ScratchDir (unique, removed on drop
+  even after a panic) used by the fnv-bsa, fnv-vfs and fnv-install tests.

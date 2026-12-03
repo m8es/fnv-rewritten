@@ -1,6 +1,7 @@
 //! Tests against small archives built in memory.
 
 use super::*;
+use fnv_testkit::ScratchDir;
 use std::io::Write;
 
 /// zlib stream using one stored (uncompressed) block, valid for any input.
@@ -99,28 +100,34 @@ fn build(flags: u32, files: &[File_]) -> Vec<u8> {
     out
 }
 
-fn open(bytes: &[u8]) -> Archive {
-    let dir = std::env::temp_dir().join(format!(
-        "fnv-bsa-test-{}-{}",
-        std::process::id(),
-        rand_suffix()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("t.bsa");
+/// An archive opened from a scratch file; the folder goes when this does
+/// (fields drop in order: the archive closes its file first).
+struct Opened {
+    archive: Archive,
+    _dir: ScratchDir,
+}
+
+impl std::ops::Deref for Opened {
+    type Target = Archive;
+    fn deref(&self) -> &Archive {
+        &self.archive
+    }
+}
+
+fn open(bytes: &[u8]) -> Opened {
+    let dir = ScratchDir::new("fnv-bsa-test");
+    let path = dir.path().join("t.bsa");
     std::fs::File::create(&path)
         .unwrap()
         .write_all(bytes)
         .unwrap();
-    Archive::open(&path).unwrap()
+    Opened {
+        archive: Archive::open(&path).unwrap(),
+        _dir: dir,
+    }
 }
 
-fn rand_suffix() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static N: AtomicU64 = AtomicU64::new(0);
-    N.fetch_add(1, Ordering::Relaxed)
-}
-
-fn sample(flags: u32) -> Archive {
+fn sample(flags: u32) -> Opened {
     open(&build(
         flags,
         &[
@@ -220,9 +227,8 @@ fn reads_from_many_threads_at_once() {
 fn rejects_bad_headers() {
     let mut bytes = build(flags::DIRECTORY_NAMES | flags::FILE_NAMES, &[]);
     bytes[4] = 105;
-    let dir = std::env::temp_dir().join(format!("fnv-bsa-bad-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join("v105.bsa");
+    let dir = ScratchDir::new("fnv-bsa-bad");
+    let p = dir.path().join("v105.bsa");
     std::fs::write(&p, &bytes).unwrap();
     assert!(matches!(
         Archive::open(&p),
@@ -298,9 +304,8 @@ fn corrupted_archives_never_panic() {
             }],
         ),
     ];
-    let dir = std::env::temp_dir().join(format!("fnv-bsa-fuzz-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("f.bsa");
+    let dir = ScratchDir::new("fnv-bsa-fuzz");
+    let path = dir.path().join("f.bsa");
     fnv_testkit::fuzz(0xB5A, 5_000, &bases, |d| {
         std::fs::write(&path, &d).unwrap();
         if let Ok(a) = Archive::open(&path) {
