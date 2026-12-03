@@ -1272,10 +1272,28 @@ impl Renderer {
         camera: &dyn Camera,
         light: &Lighting,
     ) {
+        self.draw_scene(encoder, target, &[model], camera, light);
+    }
+
+    /// Record drawing several models into `target` in one pass, as one
+    /// scene: everything opaque from every model first, then everything
+    /// blended, so a see-through surface of one model shows the solid
+    /// parts of the others behind it.
+    pub fn draw_scene(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &Target<'_>,
+        models: &[&Model],
+        camera: &dyn Camera,
+        light: &Lighting,
+    ) {
         let (aspect, clear) = (target.aspect, target.clear);
         let (target, depth) = (target.color, target.depth);
         self.write_frame(camera, aspect, light);
-        self.cull(model, &camera.view_projection(aspect));
+        let view_projection = camera.view_projection(aspect);
+        for model in models {
+            self.cull(model, &view_projection);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("model"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1323,14 +1341,28 @@ impl Renderer {
                 });
             }
         }
+        for blended in [false, true] {
+            for model in models {
+                self.draw_phase(&mut pass, model, blended);
+            }
+        }
+    }
+
+    /// Draw a model's opaque batches, or its blended ones (in model
+    /// order), into an open pass.
+    fn draw_phase(&self, pass: &mut wgpu::RenderPass<'_>, model: &Model, blended: bool) {
         if let (Some(d), Some(path)) = (&model.driven, &self.driven) {
             // Everything is bound once; each run of batches that share a
             // pipeline is one multi-draw.
-            pass.set_bind_group(1, &d.group, &[]);
-            pass.set_vertex_buffer(0, d.vertices.slice(..));
-            pass.set_vertex_buffer(1, d.instances.slice(..));
-            pass.set_index_buffer(d.indices.slice(..), wgpu::IndexFormat::Uint32);
-            for run in &d.runs {
+            let mut bound = false;
+            for run in d.runs.iter().filter(|r| r.pipeline.is_some() == blended) {
+                if !bound {
+                    pass.set_bind_group(1, &d.group, &[]);
+                    pass.set_vertex_buffer(0, d.vertices.slice(..));
+                    pass.set_vertex_buffer(1, d.instances.slice(..));
+                    pass.set_index_buffer(d.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    bound = true;
+                }
                 pass.set_pipeline(run.pipeline.as_deref().unwrap_or(&path.opaque));
                 pass.multi_draw_indexed_indirect(
                     &d.indirect,
@@ -1340,27 +1372,26 @@ impl Renderer {
             }
             return;
         }
-        // Opaque first, then blended on top in model order.
-        pass.set_pipeline(&self.opaque);
+        if !blended {
+            pass.set_pipeline(&self.opaque);
+        }
         let mut current: Option<&Rc<wgpu::RenderPipeline>> = None;
-        for blended in [false, true] {
-            for item in model.items.iter().filter(|i| i.blend.is_some() == blended) {
-                if let Some(p) = &item.blend {
-                    if !current.is_some_and(|c| Rc::ptr_eq(c, p)) {
-                        pass.set_pipeline(p);
-                        current = Some(p);
-                    }
+        for item in model.items.iter().filter(|i| i.blend.is_some() == blended) {
+            if let Some(p) = &item.blend {
+                if !current.is_some_and(|c| Rc::ptr_eq(c, p)) {
+                    pass.set_pipeline(p);
+                    current = Some(p);
                 }
-                let visible = model.sets[item.set].visible.get();
-                if visible == 0 {
-                    continue;
-                }
-                pass.set_bind_group(1, &item.material, &[]);
-                pass.set_vertex_buffer(0, item.vertices.slice(..));
-                pass.set_vertex_buffer(1, item.instances.slice(..));
-                pass.set_index_buffer(item.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..item.index_count, 0, 0..visible);
             }
+            let visible = model.sets[item.set].visible.get();
+            if visible == 0 {
+                continue;
+            }
+            pass.set_bind_group(1, &item.material, &[]);
+            pass.set_vertex_buffer(0, item.vertices.slice(..));
+            pass.set_vertex_buffer(1, item.instances.slice(..));
+            pass.set_index_buffer(item.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..item.index_count, 0, 0..visible);
         }
     }
 
@@ -1413,7 +1444,7 @@ impl Renderer {
     fn encode_offscreen(
         &self,
         target: &Offscreen,
-        model: &Model,
+        models: &[&Model],
         camera: &dyn Camera,
         light: &Lighting,
     ) -> wgpu::CommandEncoder {
@@ -1430,7 +1461,7 @@ impl Renderer {
                 a: 1.0,
             },
         };
-        self.draw(&mut encoder, &t, model, camera, light);
+        self.draw_scene(&mut encoder, &t, models, camera, light);
         encoder
     }
 
@@ -1446,7 +1477,7 @@ impl Renderer {
         light: &Lighting,
     ) -> std::time::Duration {
         let start = std::time::Instant::now();
-        let encoder = self.encode_offscreen(target, model, camera, light);
+        let encoder = self.encode_offscreen(target, &[model], camera, light);
         self.gpu.queue.submit([encoder.finish()]);
         let prepared = start.elapsed();
         let _ = self.gpu.device.poll(wgpu::PollType::Wait {
@@ -1465,6 +1496,19 @@ impl Renderer {
         height: u32,
         light: &Lighting,
     ) -> Vec<u8> {
+        self.render_scene_to_rgba(&[model], camera, width, height, light)
+    }
+
+    /// As [`Renderer::render_to_rgba`], for several models drawn as one
+    /// scene.
+    pub fn render_scene_to_rgba(
+        &self,
+        models: &[&Model],
+        camera: &dyn Camera,
+        width: u32,
+        height: u32,
+        light: &Lighting,
+    ) -> Vec<u8> {
         let device = &self.gpu.device;
         let offscreen = self.offscreen(width, height);
         let target = &offscreen.color;
@@ -1475,7 +1519,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self.encode_offscreen(&offscreen, model, camera, light);
+        let mut encoder = self.encode_offscreen(&offscreen, models, camera, light);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: target,

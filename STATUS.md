@@ -31,6 +31,8 @@ to reach them.
 - [x] Loading split in two: `fnv_render::prepare` (packing meshes, reading texture files; no GPU, runs on
       any thread) and `Renderer::upload`. The viewer prepares on its loader thread, so the window's thread
       no longer reads texture files.
+- [x] `Renderer::draw_scene`: several models drawn in one pass as one scene (all opaque, then all
+      blended), identical to drawing them as a single model. This is what lets each cell be its own model.
 - [ ] Streaming, next: one prepared model per cell made on the job system by distance and view direction;
       uploads spread over frames under a byte budget; cells dropped under a memory budget; a scene made of
       many per-cell models drawn together.
@@ -566,3 +568,5 @@ to reach them.
   2026) is "3D-guided neural rendering" for RTX 50 series GPUs, integrated through NVIDIA Streamline, with
   model choice and Structure/Tone Intensity controls. Recorded in docs/rendering.md, including the risk
   that the public Streamline release did not yet document it in October 2026.
+- 2026-12-03: `draw_scene` draws many models in one pass with opaque-then-blended ordering across models,
+  tested against the same scene loaded as one model on both drawing paths.

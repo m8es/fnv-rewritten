@@ -694,3 +694,65 @@ fn prepare_on_a_worker_then_upload() {
             == r.render_to_rgba(&direct, &cam, 96, 64, &light)
     );
 }
+
+/// A scene split into several models draws like the same scene as one
+/// model, including a blended surface of one in front of another's solids.
+#[test]
+fn a_scene_of_several_models_draws_as_one() {
+    let Some(r) = renderer() else { return };
+    let tinted = |rgba: [f32; 4]| {
+        let mut b = cube();
+        b.colors = vec![rgba; b.positions.len()];
+        b
+    };
+    let solid = [tinted([1.0, 0.3, 0.2, 1.0])];
+    let mut glass = tinted([0.3, 1.0, 0.4, 0.5]);
+    glass.material.alpha = Some(fnv_nif::Alpha {
+        flags: 0xED,
+        threshold: 0,
+    });
+    let glass = [glass];
+    let at = |x: f32, y: f32| [glam::Mat4::from_translation(glam::Vec3::new(x, y, 0.0))];
+    let (near, far, far2) = (at(-300.0, 0.0), at(300.0, 0.0), at(300.0, 400.0));
+    // The glass is nearest the camera; the solids are behind it.
+    let glass_mesh = MeshInstances {
+        batches: &glass,
+        transforms: &near,
+    };
+    let solid_a = MeshInstances {
+        batches: &solid,
+        transforms: &far,
+    };
+    let solid_b = MeshInstances {
+        batches: &solid,
+        transforms: &far2,
+    };
+    let whole = r.load_instanced(
+        &[
+            MeshInstances { ..glass_mesh },
+            MeshInstances { ..solid_a },
+            MeshInstances { ..solid_b },
+        ],
+        &mut |_| None,
+    );
+    // Split with the glass first, so drawing model by model would paint
+    // it before the solids behind it.
+    let parts = [
+        r.load_instanced(&[glass_mesh], &mut |_| None),
+        r.load_instanced(&[solid_a], &mut |_| None),
+        r.load_instanced(&[solid_b], &mut |_| None),
+    ];
+    let cam = FlyCamera {
+        position: glam::Vec3::new(-1500.0, 100.0, 150.0),
+        yaw: 0.0,
+        pitch: -0.05,
+        fov_y: 50f32.to_radians(),
+    };
+    let light = Lighting::default();
+    let one = r.render_to_rgba(&whole, &cam, 160, 120, &light);
+    let refs: Vec<&Model> = parts.iter().collect();
+    let many = r.render_scene_to_rgba(&refs, &cam, 160, 120, &light);
+    assert!(one == many, "split scene drew differently");
+    let drawn: u64 = parts.iter().map(|m| m.drawn().instances).sum();
+    assert_eq!(drawn, whole.drawn().instances);
+}
