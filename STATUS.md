@@ -492,3 +492,8 @@ to reach them.
 - 2026-12-03: Perks. An actor keeps a rank per perk in two lists (its own and an alternate one selected by
   the commands' optional flag). AddPerk adds one rank while below the perk's rank count and returns the
   resulting rank; HasPerk is rank > 0.
+- 2026-12-03: Cloud sessions can test Vulkan features: `apt-get update && apt-get install -y
+  --no-install-recommends mesa-vulkan-drivers` adds lavapipe, and wgpu then picks "llvmpipe (Vulkan, Cpu)"
+  instead of the GL backend. On it the Goodsprings flight spends 8.5 ms of CPU a frame preparing and
+  submitting 1,406 draws (about 6 microseconds a draw): half the 60 fps budget on the CPU side alone, which
+  is what the GPU-driven path removes.
