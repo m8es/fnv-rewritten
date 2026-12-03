@@ -96,6 +96,10 @@ The engine ships a built-in, 64-bit successor to NVSE, designed in from the star
    additionally checks every reader against your install (set `FNV_DATA`, and `FNV_EXE` for the
    script tables).
 
+Prebuilt Windows tools from every commit on `main` are attached to its CI run on the Actions page
+(artifact `fnv-rewritten-windows`). To run them from Mod Organizer 2 with your mods, see
+[docs/mo2.md](docs/mo2.md).
+
 ## Contributing
 
 Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: the clean-room
