@@ -464,6 +464,7 @@ name = "fnv-records"
 version = "0.1.0"
 dependencies = [
  "fnv-esm",
+ "fnv-testkit",
 ]
 
 [[package]]

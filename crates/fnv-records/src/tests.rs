@@ -212,3 +212,77 @@ fn weather_cloud_layers() {
     let (p, r) = first(&lo);
     assert!(Weather::parse(&r, p).is_err());
 }
+
+/// Every parser, on mutated record bodies of every type it reads: errors
+/// are fine, panics and overflows are not.
+#[test]
+fn fuzz_parsers_never_panic() {
+    let f32s = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let mut stat = sub(b"EDID", b"RockA\0");
+    stat.extend(sub(b"OBND", &[0; 12]));
+    stat.extend(sub(b"MODL", b"Rocks\\RockA.NIF\0"));
+    let mut refr = sub(b"NAME", &0x1234u32.to_le_bytes());
+    refr.extend(sub(b"XSCL", &2.0f32.to_le_bytes()));
+    refr.extend(sub(b"XESP", &[0, 9, 0, 1, 1, 0, 0, 0]));
+    refr.extend(sub(b"DATA", &f32s(&[1.0, 2.0, 3.0, 0.0, 0.0, 1.5])));
+    let mut cell = sub(b"DATA", &[0x02]);
+    cell.extend(sub(
+        b"XCLC",
+        &[0xFD, 0xFF, 0xFF, 0xFF, 7, 0, 0, 0, 0, 0, 0, 0],
+    ));
+    cell.extend(sub(b"XCLL", &[7; 40]));
+    cell.extend(sub(b"XCLW", &1.0f32.to_le_bytes()));
+    let mut land = sub(b"DATA", &1u32.to_le_bytes());
+    let mut vhgt = 2.0f32.to_le_bytes().to_vec();
+    vhgt.extend(vec![1u8; LAND_GRID * LAND_GRID + 3]);
+    land.extend(sub(b"VHGT", &vhgt));
+    land.extend(sub(b"BTXT", &[0xAA, 0x0A, 0, 0, 2, 0, 0, 0]));
+    land.extend(sub(b"ATXT", &[0xBB, 0x0B, 0, 0, 1, 0, 3, 0]));
+    land.extend(sub(b"VTXT", &[5, 0, 0, 0, 0, 0, 0x80, 0x3E]));
+    let mut wthr = sub(b"NAM0", &[9; 240]);
+    wthr.extend(sub(b"FNAM", &[0; 24]));
+    wthr.extend(sub(b"PNAM", &[3; 96]));
+    wthr.extend(sub(b"ONAM", &[1, 2, 3, 4]));
+    wthr.extend(sub(b"DNAM", b"sky\\a.dds\0"));
+    let mut clmt = sub(b"WLST", &[1, 8, 0, 0, 50, 0, 0, 0, 0, 0, 0, 0]);
+    clmt.extend(sub(b"TNAM", &[36, 48, 108, 120, 20, 3]));
+    let mut ltex = sub(b"TNAM", &0x0C0Cu32.to_le_bytes());
+    ltex.extend(sub(b"HNAM", &[2, 30, 30]));
+    let mut txst = sub(b"TX00", b"landscape\\dirt.dds\0");
+    txst.extend(sub(b"TX01", b"landscape\\dirt_n.dds\0"));
+    txst.extend(sub(b"DNAM", &[1, 0]));
+    let mut wrld = sub(b"EDID", b"World\0");
+    wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
+    let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"STAT", stat),
+        (b"REFR", refr),
+        (b"CELL", cell),
+        (b"LAND", land),
+        (b"WTHR", wthr),
+        (b"CLMT", clmt),
+        (b"LTEX", ltex),
+        (b"TXST", txst),
+        (b"WRLD", wrld),
+    ];
+    let bodies: Vec<Vec<u8>> = bases.iter().map(|(_, b)| b.clone()).collect();
+    let mut n = 0usize;
+    fnv_testkit::fuzz(0x8EC0, 4_000, &bodies, |body| {
+        // Same body under every record type, so each parser sees all shapes.
+        let (sig, _) = bases[n % bases.len()];
+        n += 1;
+        let lo = load(&[record(sig, 0, 0x0100_0800, &body)]);
+        let Some(p) = lo.plugin(1) else { return };
+        let _ = p.plugin.for_each_record(|_, r| {
+            let _ = BaseObject::parse(r, p);
+            let _ = Placed::parse(r, p);
+            let _ = Cell::parse(r, p);
+            let _ = Worldspace::parse(r, p);
+            let _ = Land::parse(r, p);
+            let _ = LandTexture::parse(r, p);
+            let _ = TextureSet::parse(r, p);
+            let _ = Weather::parse(r, p);
+            let _ = Climate::parse(r, p);
+            Ok(())
+        });
+    });
+}
