@@ -26,12 +26,36 @@
 //! motion blur) are built on this. Camera jitter is left out of it. So
 //! far everything drawn is static, so the motion is the camera's; the
 //! sky and see-through surfaces write none (zero).
+//!
+//! Solid surfaces also write their world-space normal ([`NORMAL_FORMAT`],
+//! packed from -1..1 into 0..1) and their own colour before lighting
+//! ([`ALBEDO_FORMAT`]). Together with depth this is the *G-buffer* that
+//! screen-space passes (ambient occlusion, reflections) and DLSS's
+//! guided rendering read. Where nothing solid was drawn both are zero.
 
 /// The format the scene is drawn in.
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// The format of the motion vectors.
 pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+
+/// The format of the normals.
+pub const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The format of the surface colours.
+pub const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// The targets written beside the scene colour, in attachment order.
+pub(crate) const EXTRA_FORMATS: [wgpu::TextureFormat; 3] =
+    [MOTION_FORMAT, NORMAL_FORMAT, ALBEDO_FORMAT];
+
+/// One of the targets written beside the scene colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extra {
+    Motion,
+    Normals,
+    Albedo,
+}
 
 /// A 16-bit float as an `f32`.
 pub(crate) fn half_to_f32(half: u16) -> f32 {
@@ -55,9 +79,9 @@ pub(crate) struct Resolve {
 pub(crate) struct SceneTarget {
     pub size: (u32, u32),
     pub view: wgpu::TextureView,
-    /// Motion vectors, written beside the colour.
-    pub motion: wgpu::Texture,
-    pub motion_view: wgpu::TextureView,
+    /// Motion vectors, normals and surface colours, written beside the
+    /// colour (in the order of [`EXTRA_FORMATS`]).
+    pub extras: [(wgpu::Texture, wgpu::TextureView); 3],
     group: wgpu::BindGroup,
 }
 
@@ -139,28 +163,30 @@ impl Resolve {
                 resource: wgpu::BindingResource::TextureView(&view),
             }],
         });
-        let motion = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("motion vectors"),
-            size: wgpu::Extent3d {
-                width: size.0.max(1),
-                height: size.1.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: MOTION_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+        let extras = EXTRA_FORMATS.map(|format| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("scene extra"),
+                size: wgpu::Extent3d {
+                    width: size.0.max(1),
+                    height: size.1.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            (texture, view)
         });
-        let motion_view = motion.create_view(&Default::default());
         SceneTarget {
             size,
             view,
-            motion,
-            motion_view,
+            extras,
             group,
         }
     }

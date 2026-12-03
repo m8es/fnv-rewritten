@@ -87,8 +87,12 @@ to reach them.
       surfaces write screen-space motion to an `Rg16Float` target beside the colour
       (`Renderer::read_motion`, `reset_history` for scene changes). Tested against projected camera
       movement on both drawing paths.
+- [x] G-buffer: solid surfaces also write their world normal and their unlit colour
+      (`fnv_render::Extra`, `Renderer::extra_to_rgba`); `meshview --show motion|normals|albedo` saves a
+      target as a picture. Looked at for Goodsprings: normals follow the terrain and buildings, motion
+      grows towards the camera as parallax should.
 - [ ] Render groundwork for DLSS and effects, next: motion for the sky and for pixels nothing solid
-      covers (from depth and the camera); a normal/albedo target; actually jittering the projection;
+      covers (from depth and the camera); actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
       things move (animation, physics); a debug view of the extra targets in the viewer.
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
@@ -723,3 +727,4 @@ to reach them.
   the resolve pass (old pictures differ by up to 3/255 and in alpha).
 - 2026-12-03: Motion vectors. Convention: a pixel at `uv` was at `uv - motion` the frame before (x right,
   y down, in screen sizes), jitter excluded.
+- 2026-12-03: Normal and albedo targets; `--show` in the viewer.

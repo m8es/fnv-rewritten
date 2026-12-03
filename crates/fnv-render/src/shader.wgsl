@@ -59,6 +59,10 @@ struct FsOut {
     // How far the surface moved on screen since the frame before, in
     // screen widths and heights (x to the right, y down); see resolve.rs.
     @location(1) motion: vec2<f32>,
+    // The surface's normal in the world, packed from -1..1 into 0..1.
+    @location(2) normal: vec4<f32>,
+    // The surface's own colour before any light.
+    @location(3) albedo: vec4<f32>,
 };
 
 @vertex
@@ -110,6 +114,12 @@ fn fs_main(i: VsOut) -> FsOut {
         discard;
     }
     var lit = base.rgb;
+    // The normal light is worked out with; towards the eye for surfaces
+    // that have none.
+    var surface_normal = to_eye;
+    if (dot(i.normal, i.normal) > 1e-8) {
+        surface_normal = normalize(i.normal);
+    }
     if (material.params.z < 0.5) {
         var n = normalize(i.normal);
         // DirectX-style maps: red along +U, green along +V.
@@ -117,6 +127,7 @@ fn fs_main(i: VsOut) -> FsOut {
             let t = nm.xyz * 2.0 - 1.0;
             n = normalize(t.x * normalize(i.along_u) + t.y * normalize(i.along_v) + t.z * n);
         }
+        surface_normal = n;
         let to_light = -frame.light_dir.xyz;
         let diffuse = max(dot(n, to_light), 0.0);
         lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
@@ -138,5 +149,7 @@ fn fs_main(i: VsOut) -> FsOut {
     var o: FsOut;
     o.color = vec4<f32>(lit, base.a);
     o.motion = (now - before) * vec2<f32>(0.5, -0.5);
+    o.normal = vec4<f32>(surface_normal * 0.5 + 0.5, 1.0);
+    o.albedo = vec4<f32>(base.rgb, 1.0);
     return o;
 }

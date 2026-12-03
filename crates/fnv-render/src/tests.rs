@@ -1030,3 +1030,45 @@ fn motion_vectors_follow_the_camera() {
     r.render_to_rgba(&glass, &at(10.0), 16, 16, &light);
     assert_eq!(centre(&r), [0.0, 0.0]);
 }
+
+#[test]
+fn solid_surfaces_write_their_normal_and_colour() {
+    let Some(r) = renderer() else { return };
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 0.5,
+    };
+    let centre = |r: &Renderer, which| {
+        let picture = r.extra_to_rgba(which, 1.0);
+        assert_eq!(picture.len(), 16 * 16 * 4);
+        <[u8; 4]>::try_from(&picture[(8 * 16 + 8) * 4..][..4]).unwrap()
+    };
+    // A lit wall facing the camera (its normal is -X), tinted by its
+    // vertex colours.
+    let mut lit = lit_wall();
+    lit.material.textures[1] = None;
+    lit.colors = vec![[1.0, 0.5, 0.0, 1.0]; 4];
+    let model = r.load_model(&[lit], &mut |_| None);
+    r.render_to_rgba(&model, &cam, 16, 16, &Lighting::default());
+    let normal = centre(&r, crate::Extra::Normals);
+    assert!(normal[0] <= 1 && normal[1].abs_diff(128) <= 1 && normal[2].abs_diff(128) <= 1);
+    assert_eq!(normal[3], 255);
+    // The colour is the surface's own, whatever the light does to it
+    // (0.5 linear is ~188 in sRGB).
+    let albedo = centre(&r, crate::Extra::Albedo);
+    assert!(
+        albedo[0] >= 254 && albedo[1].abs_diff(188) <= 2 && albedo[2] <= 1,
+        "{albedo:?}"
+    );
+
+    // Nothing solid: nothing written. A see-through wall leaves it so.
+    let glass = r.load_model(&[wall(0.5, 0x12ED & !(1 << 9))], &mut |_| None);
+    r.render_to_rgba(&glass, &cam, 16, 16, &Lighting::default());
+    assert_eq!(centre(&r, crate::Extra::Normals), [0; 4]);
+    assert_eq!(centre(&r, crate::Extra::Albedo), [0; 4]);
+    // Motion as a picture: no movement is mid-grey.
+    let motion = centre(&r, crate::Extra::Motion);
+    assert!(motion[0].abs_diff(128) <= 1 && motion[1].abs_diff(128) <= 1);
+}

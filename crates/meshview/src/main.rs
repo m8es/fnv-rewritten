@@ -17,6 +17,9 @@
 //!                                                   camera flies from --eye to --to (or,
 //!                                                   without --eye, circles the scene) and
 //!                                                   report frame times against 60 fps
+//!          --show motion|normals|albedo             with --png: save that target of the scene
+//!                                                   instead of the picture (motion: from
+//!                                                   --to to --eye)
 //!          --enter-door                             with --eye and --png: first go through
 //!                                                   the nearest door within reach
 //!          --streaming                              with --bench on an exterior: start with
@@ -49,7 +52,7 @@ use fnv_jobs::JobSystem;
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
 use fnv_render::{
-    png, Camera, CloudLayer, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera,
+    png, Camera, CloudLayer, Extra, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera,
     PreparedModel, Renderer, Sky, Target,
 };
 use fnv_stream::travel::{Limits, Travel};
@@ -113,10 +116,15 @@ struct Args {
     png: Option<PathBuf>,
     /// Benchmark: number of frames, and where the flight ends.
     bench: Option<(u32, Option<[f32; 3]>)>,
+    /// `--to`: where a benchmark flight ends, or where the camera was the
+    /// frame before for a picture of the motion.
+    to: Option<[f32; 3]>,
     /// Benchmark with cells streaming in during the flight.
     streaming: bool,
     /// Go through the nearest door before rendering a picture.
     enter_door: bool,
+    /// Save one of the scene's extra targets instead of the picture.
+    show: Option<Extra>,
     size: (u32, u32),
     /// Starting fly camera, if given.
     eye: Option<FlyCamera>,
@@ -128,6 +136,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut hour, mut weather) = (12.0f32, None);
     let (mut eye, mut look) = (None, [0.0f32; 2]);
     let (mut bench, mut to, mut streaming, mut enter_door) = (None, None, false, false);
+    let mut show = None;
     let float = |s: Option<String>, what: &str| -> Result<f32, String> {
         s.ok_or(format!("{what} needs a number"))?
             .parse::<f32>()
@@ -179,6 +188,14 @@ fn parse_args() -> Result<Args, String> {
             }
             "--streaming" => streaming = true,
             "--enter-door" => enter_door = true,
+            "--show" => {
+                show = Some(match it.next().as_deref() {
+                    Some("motion") => Extra::Motion,
+                    Some("normals") => Extra::Normals,
+                    Some("albedo") => Extra::Albedo,
+                    _ => return Err("--show takes motion, normals or albedo".into()),
+                })
+            }
             "--to" => {
                 to = Some([
                     float(it.next(), "--to X")?,
@@ -228,8 +245,10 @@ fn parse_args() -> Result<Args, String> {
         weather,
         png,
         bench: bench.map(|frames| (frames, to)),
+        to,
         streaming,
         enter_door,
+        show,
         size,
         eye: eye.map(|p| FlyCamera {
             position: p.into(),
@@ -748,7 +767,20 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
         None => &orbit,
     };
     let (w, h) = args.size;
-    let img = r.render_scene_to_rgba(&scene.models(), cam, w, h, &light);
+    // For a picture of the motion, a frame from --to comes first, so the
+    // picture shows the movement from there to --eye.
+    if let (Some(Extra::Motion), Some(eye), Some(from)) = (args.show, &eye, args.to) {
+        let before = FlyCamera {
+            position: from.into(),
+            ..*eye
+        };
+        r.render_scene_to_rgba(&scene.models(), &before, w, h, &light);
+    }
+    let mut img = r.render_scene_to_rgba(&scene.models(), cam, w, h, &light);
+    if let Some(which) = args.show {
+        // Full red or green for a move of a tenth of the screen.
+        img = r.extra_to_rgba(which, 10.0);
+    }
     std::fs::write(out, png::encode_rgba(w, h, &img)).map_err(|e| format!("{}: {e}", out.display()))
 }
 

@@ -22,6 +22,7 @@ pub use renderer::{
     prepare, prepare_sharing, CloudLayer, Lighting, MeshInstances, Model, ModelStats, Offscreen,
     PreparedModel, Renderer, Sky, Target,
 };
+pub use resolve::Extra;
 
 #[cfg(test)]
 mod tests;

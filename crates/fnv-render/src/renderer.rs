@@ -6,7 +6,7 @@ use crate::driven::{self, DrivenBatch, DrivenModel, DrivenPath, Run};
 use crate::gpu::Gpu;
 use crate::mesh;
 use crate::pool::{self, Pins, Pooled, TextureIndex, TexturePool};
-use crate::resolve::{Resolve, SceneTarget, MOTION_FORMAT, SCENE_FORMAT};
+use crate::resolve::{Extra, Resolve, SceneTarget, EXTRA_FORMATS, SCENE_FORMAT};
 use crate::texture::{self, GpuTexture};
 use fnv_nif::Batch;
 use fnv_nif::BlendFactor;
@@ -605,12 +605,10 @@ impl Renderer {
                             blend,
                             write_mask: wgpu::ColorWrites::ALL,
                         }),
-                        // The sky writes no motion.
-                        Some(wgpu::ColorTargetState {
-                            format: MOTION_FORMAT,
-                            blend: None,
-                            write_mask: wgpu::ColorWrites::empty(),
-                        }),
+                        // The sky writes nothing beside its colour.
+                        unwritten(EXTRA_FORMATS[0]),
+                        unwritten(EXTRA_FORMATS[1]),
+                        unwritten(EXTRA_FORMATS[2]),
                     ],
                     compilation_options: Default::default(),
                 }),
@@ -1393,6 +1391,17 @@ impl Renderer {
         camera: &dyn Camera,
         light: &Lighting,
     ) {
+        let cleared = |view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        };
         let size = (target.size.0.max(1), target.size.1.max(1));
         let (aspect, clear) = (size.0 as f32 / size.1 as f32, target.clear);
         let (output, depth) = (target.color, target.depth);
@@ -1423,15 +1432,9 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 }),
-                Some(wgpu::RenderPassColorAttachment {
-                    view: &scene.motion_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                }),
+                cleared(&scene.extras[0].1),
+                cleared(&scene.extras[1].1),
+                cleared(&scene.extras[2].1),
             ],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
@@ -1535,23 +1538,53 @@ impl Renderer {
     /// down). Zero where nothing solid was drawn. Reads the target back
     /// from the GPU: for tests and debugging views, not for every frame.
     pub fn read_motion(&self) -> Vec<[f32; 2]> {
+        let half = |b: &[u8]| crate::resolve::half_to_f32(u16::from_le_bytes([b[0], b[1]]));
+        self.read_extra(Extra::Motion)
+            .chunks_exact(4)
+            .map(|texel| [half(&texel[..2]), half(&texel[2..])])
+            .collect()
+    }
+
+    /// One of the last frame's extra targets as an RGBA8 picture (rows
+    /// from the top), for looking at: normals and surface colours as they
+    /// are stored; motion as a colour around mid-grey, one full step of
+    /// red or green per `1 / motion_scale` of the screen. Reads the
+    /// target back from the GPU.
+    pub fn extra_to_rgba(&self, which: Extra, motion_scale: f32) -> Vec<u8> {
+        match which {
+            Extra::Normals | Extra::Albedo => self.read_extra(which),
+            Extra::Motion => self
+                .read_motion()
+                .iter()
+                .flat_map(|m| {
+                    let shade =
+                        |v: f32| ((0.5 + v * motion_scale * 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+                    [shade(m[0]), shade(m[1]), 128, 255]
+                })
+                .collect(),
+        }
+    }
+
+    /// The bytes of one extra target of the last frame, four per pixel,
+    /// rows from the top. Empty before any frame was drawn.
+    fn read_extra(&self, which: Extra) -> Vec<u8> {
         let scene = self.scene_target.borrow();
         let Some(scene) = scene.as_ref() else {
             return Vec::new();
         };
         let (width, height) = scene.size;
         let device = &self.gpu.device;
-        // Two 16-bit floats per pixel.
+        // Every extra format has four bytes per pixel.
         let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("motion readback"),
+            label: Some("extra readback"),
             size: row as u64 * height as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
-            scene.motion.as_image_copy(),
+            scene.extras[which as usize].0.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
@@ -1576,16 +1609,11 @@ impl Renderer {
         let Ok(data) = slice.get_mapped_range() else {
             return Vec::new();
         };
-        let mut motion = Vec::with_capacity((width * height) as usize);
+        let mut bytes = Vec::with_capacity((width * height * 4) as usize);
         for line in data.chunks_exact(row as usize) {
-            for texel in line[..(width * 4) as usize].chunks_exact(4) {
-                motion.push([
-                    crate::resolve::half_to_f32(u16::from_le_bytes([texel[0], texel[1]])),
-                    crate::resolve::half_to_f32(u16::from_le_bytes([texel[2], texel[3]])),
-                ]);
-            }
+            bytes.extend_from_slice(&line[..(width * 4) as usize]);
         }
-        motion
+        bytes
     }
 
     /// Number of texture files on the GPU now, each counted once however
@@ -1835,9 +1863,20 @@ fn mesh_pipeline(
     depth_compare: wgpu::CompareFunction,
     instances: wgpu::VertexBufferLayout<'static>,
 ) -> wgpu::RenderPipeline {
-    // The mesh shaders write motion; the cloud shader, also drawn through
-    // here, is always blended and does not.
-    let motion = blend.is_none();
+    // The mesh shaders write the extra targets; the cloud shader, also
+    // drawn through here, is always blended and does not.
+    let solid = blend.is_none();
+    let extra = |format| {
+        if solid {
+            Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })
+        } else {
+            unwritten(format)
+        }
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if blend.is_some() {
             "static mesh blended"
@@ -1875,22 +1914,25 @@ fn mesh_pipeline(
                     blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 }),
-                // Solid surfaces say how they moved; see-through ones
-                // leave what is behind them.
-                Some(wgpu::ColorTargetState {
-                    format: MOTION_FORMAT,
-                    blend: None,
-                    write_mask: if motion {
-                        wgpu::ColorWrites::ALL
-                    } else {
-                        wgpu::ColorWrites::empty()
-                    },
-                }),
+                // Solid surfaces say how they moved and what they are;
+                // see-through ones leave what is behind them.
+                extra(EXTRA_FORMATS[0]),
+                extra(EXTRA_FORMATS[1]),
+                extra(EXTRA_FORMATS[2]),
             ],
             compilation_options: Default::default(),
         }),
         multiview_mask: None,
         cache: None,
+    })
+}
+
+/// A colour target a pipeline leaves untouched.
+fn unwritten(format: wgpu::TextureFormat) -> Option<wgpu::ColorTargetState> {
+    Some(wgpu::ColorTargetState {
+        format,
+        blend: None,
+        write_mask: wgpu::ColorWrites::empty(),
     })
 }
 
