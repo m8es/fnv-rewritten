@@ -3,6 +3,8 @@
 
 pub mod args;
 pub mod exe;
+pub mod expr;
 
 pub use args::{decode_call, Arg, ArgError, Call, Value};
 pub use exe::{ExeError, ExeTables, ParamKind, RawCommand, RawParam};
+pub use expr::{decode_expr, decode_stmt, to_infix, Expr, ExprError, Op, Stmt, Token};

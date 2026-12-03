@@ -20,7 +20,8 @@ const BLOCK_COUNT: usize = 38;
 const CONSOLE_VA: u32 = 0x0118_E8E0;
 const CONSOLE_COUNT: usize = 206;
 const SCRIPT_VA: u32 = 0x0119_0910;
-const SCRIPT_COUNT: usize = 0x27C; // 0x1000..=0x127B
+/// 0x1000..=0x127F. Entry 0x1280 is the game's end-of-table marker.
+const SCRIPT_COUNT: usize = 0x280;
 
 const PARAM_KINDS_VA: u32 = 0x0118_CDD0;
 const PARAM_KIND_COUNT: usize = 70;
@@ -106,7 +107,7 @@ pub struct ExeTables {
     pub blocks: Vec<RawCommand>,
     /// Opcodes 0x0100..0x01CE.
     pub console: Vec<RawCommand>,
-    /// Opcodes 0x1000..=0x127B.
+    /// Opcodes 0x1000..=0x127F.
     pub script: Vec<RawCommand>,
 }
 
@@ -287,6 +288,16 @@ impl ExeTables {
                 })
             })
             .collect::<Result<_, _>>()?;
+        // The slot after the last command is a marker with the next opcode;
+        // if it's missing, the table isn't the one we expect.
+        let end_opcode = img.u32(SCRIPT_VA + ENTRY_SIZE * SCRIPT_COUNT as u32 + 8)?;
+        if end_opcode != 0x1000 + SCRIPT_COUNT as u32 {
+            return Err(ExeError::TableMismatch {
+                table: "script end marker",
+                index: SCRIPT_COUNT,
+                opcode: end_opcode,
+            });
+        }
         Ok(Self {
             param_kinds,
             blocks: img.table(BLOCKS_VA, BLOCK_COUNT, None, "block")?,
@@ -299,7 +310,7 @@ impl ExeTables {
     pub fn command(&self, opcode: u16) -> Option<&RawCommand> {
         match opcode {
             0x100..=0x1CD => self.console.get((opcode - 0x100) as usize),
-            0x1000..=0x127B => self.script.get((opcode - 0x1000) as usize),
+            0x1000..=0x127F => self.script.get((opcode - 0x1000) as usize),
             _ => None,
         }
     }
@@ -363,6 +374,11 @@ mod tests {
             d[off(va + 4)] = matches!(i, 1 | 2 | 23) as u8;
             d[off(va + 5)] = matches!(i, 4 | 3) as u8;
         }
+        put(
+            &mut d,
+            SCRIPT_VA + ENTRY_SIZE * SCRIPT_COUNT as u32 + 8,
+            0x1000 + SCRIPT_COUNT as u32,
+        );
         for (va, count, first) in [
             (BLOCKS_VA, BLOCK_COUNT, 0u32),
             (CONSOLE_VA, CONSOLE_COUNT, 0x100),
@@ -391,7 +407,7 @@ mod tests {
         let t = ExeTables::from_exe(&fake_exe()).unwrap();
         assert_eq!(
             (t.blocks.len(), t.console.len(), t.script.len()),
-            (38, 206, 636)
+            (38, 206, 640)
         );
         let c = t.command(0x1022).unwrap();
         assert_eq!(c.name, "Cmd1022");
@@ -405,9 +421,9 @@ mod tests {
                 optional: true
             }]
         );
-        assert_eq!(t.command(0x127B).unwrap().name, "Cmd127B");
+        assert_eq!(t.command(0x127F).unwrap().name, "Cmd127F");
         assert_eq!(t.command(0x105).unwrap().name, "Cmd105");
-        assert!(t.command(0x127C).is_none());
+        assert!(t.command(0x1280).is_none());
         assert_eq!(t.block(37).unwrap().name, "Cmd25");
         assert_eq!(t.param_kinds.len(), 70);
         assert_eq!(

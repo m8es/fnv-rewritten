@@ -23,7 +23,7 @@
 //! and that many value tokens after the declared arguments. ShowMessage's
 //! parser then appends an `i32` display duration.
 
-use crate::exe::{ExeTables, ParamKind};
+use crate::exe::{ExeTables, ParamKind, RawParam};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -184,16 +184,50 @@ pub fn decode_call(tables: &ExeTables, opcode: u16, payload: &[u8]) -> Result<Ve
     Ok(args)
 }
 
+/// Decode one value token at the start of `bytes`; returns it and its size.
+pub fn decode_value_at(tables: &ExeTables, bytes: &[u8]) -> Result<(Value, usize), ArgError> {
+    let mut c = Cursor { d: bytes, p: 0 };
+    let v = decode_value(tables, &mut c)?;
+    Ok((v, c.p))
+}
+
+/// Decode a full argument list against an explicit parameter list (used for
+/// `begin` block arguments). The whole of `bytes` must be used.
+pub fn decode_with_params(
+    tables: &ExeTables,
+    params: &[RawParam],
+    bytes: &[u8],
+) -> Result<Vec<Arg>, ArgError> {
+    let mut c = Cursor { d: bytes, p: 0 };
+    let args = decode_param_list(tables, 0x10, params, &mut c)?;
+    if c.p != bytes.len() {
+        return Err(ArgError::TrailingBytes {
+            opcode: 0x10,
+            left: bytes.len() - c.p,
+        });
+    }
+    Ok(args)
+}
+
 fn decode_args(tables: &ExeTables, opcode: u16, c: &mut Cursor) -> Result<Vec<Arg>, ArgError> {
     let cmd = tables
         .command(opcode)
         .ok_or(ArgError::UnknownCommand(opcode))?;
+    decode_param_list(tables, opcode, &cmd.params, c)
+}
+
+fn decode_param_list(
+    tables: &ExeTables,
+    opcode: u16,
+    params: &[RawParam],
+    c: &mut Cursor,
+) -> Result<Vec<Arg>, ArgError> {
     let count = c.u16()? as i16;
-    if count < 0 || count as usize > cmd.params.len() {
+    if count < 0 || count as usize > params.len() {
         return Err(ArgError::TooManyArgs { opcode, count });
     }
     let mut out = Vec::with_capacity(count as usize);
-    for p in &cmd.params[..count as usize] {
+    for p in &params[..count as usize] {
         let kind: ParamKind = tables
             .param_kind(p.type_id)
             .ok_or(ArgError::UnknownParamType(p.type_id))?;
@@ -267,7 +301,7 @@ fn decode_nested(tables: &ExeTables, c: &mut Cursor, on: Option<u16>) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exe::{RawCommand, RawParam};
+    use crate::exe::RawCommand;
 
     fn tables() -> ExeTables {
         let mut t = ExeTables {
@@ -296,7 +330,7 @@ mod tests {
             parse_fn: 0,
             flags: 0,
         };
-        t.script = (0..0x27C).map(|i| cmd(0x1000 + i, &[])).collect();
+        t.script = (0..0x280).map(|i| cmd(0x1000 + i, &[])).collect();
         t.script[0x10] = cmd(0x1010, &[(4, false), (1, false), (0, true)]); // ref, int, opt string
         t.script[0x11] = cmd(0x1011, &[(2, false), (8, false), (5, false)]); // float, byte, code
         t.script[0x12] = cmd(0x1012, &[(1, false)]); // int (for nested call)

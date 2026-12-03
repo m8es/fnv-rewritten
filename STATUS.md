@@ -17,9 +17,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Parameter decoding: map the game's parameter type numbers to a `ParamType` enum and decode
       command arguments in bytecode (literals, locals, globals, refs, quest vars), so the disassembler
       prints full calls like `Disable` / `SetStage VMS01 10`.
-- [ ] Expression decoding for `set`/`if`/`elseif`/`while` payloads (infix token stream with operators
-      0x00–0x0F, reusing the value tokens), then a full source-like disassembler with names for refs
-      (EditorIDs via the load order) and locals; compare against SCTX for every vanilla script.
+- [x] Expression decoding for `set`/`if`/`elseif`/`while` payloads (postfix token stream).
+- [ ] Source-like disassembler: print decoded statements with names for refs (EditorIDs via the
+      load order), locals (SCVR names) and commands; round-trip check against SCTX for vanilla scripts
+      (normalised: case, whitespace, comments, short names).
 - [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
       `ARMO`, `MISC`, `ALCH`, `NPC_`, `CREA`, `RACE`, `CELL`, `REFR`, `ACHR`, `WRLD`, `LAND`, `STAT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
@@ -80,3 +81,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   All 51,586 command calls in the 6 masters decode exactly. ShowMessage/ShowWarning use custom
   parsers (0x5B3C70/0x5B3CA0) that append `u16` count + format-variable tokens (+ `i32` duration for
   ShowMessage) after the declared args.
+- 2026-12-03: Expression + statement decoder (`fnv_script::decode_stmt`, `to_infix`). Expressions are
+  postfix, space-separated: ASCII number literals and operators, binary value tokens. All 142,164
+  statements in the 6 masters decode. Corrections: vanilla commands run to 0x127F (640; table end
+  marker at 0x1280; OWB calls 0x127C/0x127F), not 0x127B as the decomp's enum says. 3 INFO result
+  scripts in FalloutNV.esm have a stray extra argument in an `if` (leaves 2 values); the original
+  evaluator flags a syntax error, warns and halts that script run, so `Expr::stack_error` marks them.

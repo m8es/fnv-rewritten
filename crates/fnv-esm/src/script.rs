@@ -95,7 +95,7 @@ pub enum OpcodeRange {
     Statement,
     Console,
     Vanilla,
-    /// 0x127C–0x13FF: reserved, never used by vanilla or NVSE.
+    /// 0x1280–0x13FF: reserved, never used by vanilla or NVSE.
     Reserved,
     /// 0x1400 and up: NVSE and plugin command sets.
     Extender,
@@ -107,11 +107,10 @@ impl OpcodeRange {
     pub const CONSOLE_START: u16 = 0x0100;
     pub const CONSOLE_END: u16 = 0x01CE;
     pub const VANILLA_START: u16 = 0x1000;
-    /// One past the last vanilla command. The game's own end-of-section
-    /// marker is 0x127B, but 0x127B itself is used by shipped scripts
-    /// (`SystemSave`, in the five endgame scripts that force a save), so
-    /// it counts as vanilla.
-    pub const VANILLA_END: u16 = 0x127C;
+    /// One past the last vanilla command. The command table in the
+    /// executable ends with a marker at 0x1280; the decomp's opcode enum
+    /// stops earlier (0x127B), but shipped DLC scripts call 0x127C–0x127F.
+    pub const VANILLA_END: u16 = 0x1280;
     pub const EXTENDER_START: u16 = 0x1400;
 
     pub fn of(op: u16) -> Self {
@@ -424,9 +423,9 @@ mod tests {
         assert_eq!(OpcodeRange::of(0x15), OpcodeRange::Statement);
         assert_eq!(OpcodeRange::of(0x0100), OpcodeRange::Console);
         assert_eq!(OpcodeRange::of(0x01CE), OpcodeRange::Invalid);
-        assert_eq!(OpcodeRange::of(0x127A), OpcodeRange::Vanilla);
-        assert_eq!(OpcodeRange::of(0x127B), OpcodeRange::Vanilla); // SystemSave
-        assert_eq!(OpcodeRange::of(0x127C), OpcodeRange::Reserved);
+
+        assert_eq!(OpcodeRange::of(0x127F), OpcodeRange::Vanilla);
+        assert_eq!(OpcodeRange::of(0x1280), OpcodeRange::Reserved);
         assert_eq!(OpcodeRange::of(0x1400), OpcodeRange::Extender);
         assert_eq!(OpcodeRange::of(0x0005), OpcodeRange::Invalid);
     }
