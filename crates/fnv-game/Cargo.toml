@@ -1,0 +1,11 @@
+[package]
+name = "fnv-game"
+description = "Game state the scripts act on: quests, globals, script instances, and the vanilla commands"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-esm = { path = "../fnv-esm" }
+fnv-records = { path = "../fnv-records" }
+fnv-script = { path = "../fnv-script" }

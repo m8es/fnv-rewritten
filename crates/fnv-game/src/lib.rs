@@ -1,0 +1,480 @@
+//! Game state that scripts read and change, and the running of scripts
+//! against it.
+//!
+//! [`Game`] is built from a load order: every global variable (`GLOB`) and
+//! quest (`QUST`, with its script's variables) starts in its authored
+//! state, later plugins overriding earlier ones. It owns the opcode
+//! registry with the vanilla commands implemented so far
+//! ([`commands`]), and runs scripts through the VM with itself as the
+//! world.
+//!
+//! Quest stages follow the original's rules:
+//!
+//! * A stage number is one byte. Setting a stage the quest does not define
+//!   does nothing.
+//! * Setting a stage starts the quest (unless it is completed and does not
+//!   allow repeated stages), raises the quest's current stage if the new
+//!   one is higher (it never goes down), and marks the stage done.
+//! * Each log entry of the stage whose conditions hold is logged once
+//!   (again only if the quest allows repeated stages): its flags can
+//!   complete or fail the quest, and its result script runs on the player.
+//! * Conditions combine as the editor documents: consecutive conditions
+//!   joined by "or" form a group, and all groups must hold.
+//!
+//! Commands and condition functions that are not implemented yet return 0
+//! and are counted in [`Game::missing`] / [`Game::missing_conditions`].
+
+#![forbid(unsafe_code)]
+
+pub mod commands;
+
+use fnv_esm::script::{EmbeddedScript, ScriptRef};
+use fnv_esm::{FormId, GlobalFormId, LoadOrder, RecordType};
+use fnv_records::{Condition, Global, Operand, Quest};
+use fnv_script::program::Program;
+use fnv_script::registry::{Dispatcher, Registry, Variables};
+use fnv_script::vm::{Locals, Machine, Outcome, RunError};
+use fnv_script::{Arg, ExeTables, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
+/// The player's reference.
+pub const PLAYER_REF: GlobalFormId = GlobalFormId(0x14);
+
+/// `QUST` flag: the quest runs from the start of the game.
+const QUEST_START_ENABLED: u8 = 0x01;
+/// `QUST` flag: stages can be set, and entries logged, more than once.
+const QUEST_REPEAT_STAGES: u8 = 0x04;
+/// Log entry flag: logging the entry completes the quest.
+const ENTRY_COMPLETES: u8 = 0x01;
+/// Log entry flag: logging the entry fails the quest.
+const ENTRY_FAILS: u8 = 0x02;
+/// Scripts running scripts (a stage result setting another stage, …)
+/// deeper than this are stopped.
+const MAX_SCRIPT_DEPTH: usize = 64;
+
+/// A quest's script, decoded once.
+struct QuestScript {
+    script: EmbeddedScript,
+    program: Program,
+    /// Plugin the script record came from (its forms are local to it).
+    plugin: u8,
+}
+
+/// A quest and where it stands.
+pub struct QuestState {
+    pub def: Quest,
+    /// Plugin the winning quest record came from.
+    plugin: u8,
+    pub running: bool,
+    pub completed: bool,
+    pub failed: bool,
+    /// Highest stage set so far (what `GetStage` returns).
+    pub stage: u8,
+    /// Per stage of `def.stages`: done, and which entries were logged.
+    progress: Vec<(bool, Vec<bool>)>,
+    script: Option<Rc<QuestScript>>,
+    /// The quest script's variables.
+    pub locals: Locals,
+}
+
+impl QuestState {
+    fn position(&self, stage: u8) -> Option<usize> {
+        // Stage numbers are stored as 16 bits but used as one byte.
+        self.def.stages.iter().position(|s| s.index as u8 == stage)
+    }
+
+    pub fn stage_done(&self, stage: u8) -> bool {
+        self.position(stage).is_some_and(|i| self.progress[i].0)
+    }
+
+    fn repeats(&self) -> bool {
+        self.def.flags & QUEST_REPEAT_STAGES != 0
+    }
+}
+
+/// Whose variables a running script uses, and which plugin its forms are
+/// local to.
+struct Frame {
+    plugin: u8,
+    vars: Vars,
+}
+
+enum Vars {
+    /// The quest's own script instance.
+    Quest(GlobalFormId),
+    /// A result script's private variables.
+    Own(Locals),
+}
+
+/// A condition function: (game, plugin the condition came from, raw
+/// parameters) to its value.
+pub type ConditionFn = fn(&mut Game<'_>, u8, [u32; 2]) -> f64;
+
+pub struct Game<'a> {
+    lo: &'a LoadOrder,
+    tables: &'a ExeTables,
+    commands: Rc<Registry<Game<'a>>>,
+    conditions: HashMap<u32, ConditionFn>,
+    globals: HashMap<GlobalFormId, f32>,
+    quests: HashMap<GlobalFormId, QuestState>,
+    frames: Vec<Frame>,
+    /// Commands called without an implementation, with how often.
+    pub missing: BTreeMap<u16, u64>,
+    /// Condition functions (by function index) evaluated without an
+    /// implementation, with how often.
+    pub missing_conditions: BTreeMap<u32, u64>,
+}
+
+impl<'a> Game<'a> {
+    /// The game at its start, from the load order's winning records.
+    pub fn new(lo: &'a LoadOrder, tables: &'a ExeTables) -> fnv_esm::Result<Self> {
+        let mut registry = Registry::new();
+        let mut conditions = HashMap::new();
+        commands::register(&mut registry, &mut conditions, tables);
+        let mut game = Game {
+            lo,
+            tables,
+            commands: Rc::new(registry),
+            conditions,
+            globals: HashMap::new(),
+            quests: HashMap::new(),
+            frames: Vec::new(),
+            missing: BTreeMap::new(),
+            missing_conditions: BTreeMap::new(),
+        };
+        // In load order, so a later plugin's version replaces an earlier one.
+        for owner in lo.plugins() {
+            let plugin = owner.global_index();
+            owner.plugin.for_each_record(|_, r| {
+                match r.record_type() {
+                    RecordType::Glob => {
+                        let g = Global::parse(r, owner)?;
+                        game.globals.insert(owner.resolve(r.form_id), g.value);
+                    }
+                    RecordType::Qust => {
+                        let def = Quest::parse(r, owner)?;
+                        let state = QuestState {
+                            plugin,
+                            running: def.flags & QUEST_START_ENABLED != 0,
+                            completed: false,
+                            failed: false,
+                            stage: 0,
+                            progress: def
+                                .stages
+                                .iter()
+                                .map(|s| (false, vec![false; s.entries.len()]))
+                                .collect(),
+                            script: None,
+                            locals: Locals::default(),
+                            def,
+                        };
+                        game.quests.insert(owner.resolve(r.form_id), state);
+                    }
+                    _ => {}
+                }
+                Ok(())
+            })?;
+        }
+        // Quest scripts, once every plugin's overrides are known.
+        let scripted: Vec<(GlobalFormId, GlobalFormId)> = game
+            .quests
+            .iter()
+            .filter_map(|(id, q)| Some((*id, q.def.script?)))
+            .collect();
+        for (quest, script_id) in scripted {
+            let Some((owner, rec)) = lo.get(script_id)? else {
+                continue;
+            };
+            let Some(script) = EmbeddedScript::all_in(&rec.subrecords()?)?
+                .into_iter()
+                .next()
+            else {
+                continue;
+            };
+            // A script that does not decode stays off, as in the original.
+            let Ok(program) = Program::compile(tables, &script) else {
+                continue;
+            };
+            if let Some(q) = game.quests.get_mut(&quest) {
+                q.locals = Locals::for_script(&script);
+                q.script = Some(Rc::new(QuestScript {
+                    script,
+                    program,
+                    plugin: owner.global_index(),
+                }));
+            }
+        }
+        Ok(game)
+    }
+
+    pub fn quest(&self, id: GlobalFormId) -> Option<&QuestState> {
+        self.quests.get(&id)
+    }
+
+    pub fn quest_count(&self) -> usize {
+        self.quests.len()
+    }
+
+    pub fn global_value(&self, id: GlobalFormId) -> Option<f32> {
+        self.globals.get(&id).copied()
+    }
+
+    pub fn set_global_value(&mut self, id: GlobalFormId, value: f32) -> bool {
+        self.globals.get_mut(&id).map(|g| *g = value).is_some()
+    }
+
+    /// Number of commands with an implementation.
+    pub fn command_count(&self) -> usize {
+        self.commands.len()
+    }
+
+    fn resolve(&self, plugin: u8, local: FormId) -> GlobalFormId {
+        match self.lo.plugin(plugin) {
+            Some(p) => p.resolve(local),
+            None => GlobalFormId(local.0),
+        }
+    }
+
+    /// The plugin whose script is running (0 outside any script).
+    fn scope(&self) -> u8 {
+        self.frames.last().map_or(0, |f| f.plugin)
+    }
+
+    pub fn start_quest(&mut self, id: GlobalFormId) -> bool {
+        self.quests.get_mut(&id).map(|q| q.running = true).is_some()
+    }
+
+    pub fn stop_quest(&mut self, id: GlobalFormId) -> bool {
+        self.quests
+            .get_mut(&id)
+            .map(|q| q.running = false)
+            .is_some()
+    }
+
+    /// Set a quest stage (see the module notes). False if the quest or the
+    /// stage does not exist.
+    pub fn set_stage(&mut self, id: GlobalFormId, stage: u8) -> bool {
+        let Some(q) = self.quests.get_mut(&id) else {
+            return false;
+        };
+        let Some(si) = q.position(stage) else {
+            return false;
+        };
+        if !q.completed || q.repeats() {
+            q.running = true;
+        }
+        q.stage = q.stage.max(stage);
+        q.progress[si].0 = true;
+        let plugin = q.plugin;
+        for ei in 0..q.def.stages[si].entries.len() {
+            // Looked up again each time: a result script may have changed
+            // any quest, this one included.
+            let Some(q) = self.quests.get(&id) else { break };
+            if q.progress[si].1[ei] && !q.repeats() {
+                continue;
+            }
+            let entry = &q.def.stages[si].entries[ei];
+            let (flags, conditions) = (entry.flags, entry.conditions.clone());
+            let result = entry.result.clone().filter(|s| !s.bytecode.is_empty());
+            if !self.conditions_hold(plugin, &conditions) {
+                continue;
+            }
+            if let Some(q) = self.quests.get_mut(&id) {
+                q.progress[si].1[ei] = true;
+                q.completed |= flags & ENTRY_COMPLETES != 0;
+                q.failed |= flags & ENTRY_FAILS != 0;
+            }
+            if let Some(script) = result {
+                // An error stops that result script only.
+                let _ = self.run_result(plugin, &script);
+            }
+        }
+        true
+    }
+
+    /// Whether a condition list holds: "or"-joined neighbours form groups,
+    /// and every group must hold. An empty list holds.
+    pub fn conditions_hold(&mut self, plugin: u8, conditions: &[Condition]) -> bool {
+        let (mut all, mut group, mut open) = (true, false, false);
+        for c in conditions {
+            group |= self.condition(plugin, c);
+            open = c.or_next;
+            if !open {
+                all &= group;
+                group = false;
+            }
+        }
+        if open {
+            all &= group;
+        }
+        all
+    }
+
+    fn condition(&mut self, plugin: u8, c: &Condition) -> bool {
+        let result = match self.conditions.get(&c.function).copied() {
+            Some(f) => f(self, plugin, c.params),
+            None => {
+                *self.missing_conditions.entry(c.function).or_default() += 1;
+                0.0
+            }
+        };
+        let operand = match c.operand {
+            Operand::Value(v) => v,
+            Operand::Global(g) => g.and_then(|g| self.global_value(g)).unwrap_or(0.0),
+        };
+        c.compare(result as f32, operand)
+    }
+
+    /// Run a script with `frame` as its variables, through the VM.
+    fn run_frame(
+        &mut self,
+        frame: Frame,
+        script: &EmbeddedScript,
+        this: Option<ScriptRef>,
+        run: &dyn Fn(&mut Machine<'_, Dispatcher<'_, Game<'a>>>) -> Outcome,
+    ) -> Outcome {
+        if self.frames.len() >= MAX_SCRIPT_DEPTH {
+            return Outcome::Halted {
+                line: 0,
+                error: RunError::Unsupported("scripts nested this deep"),
+            };
+        }
+        self.frames.push(frame);
+        let registry = self.commands.clone();
+        // Nested runs count into the (emptied) map on `self`; merged below.
+        let mut missing = std::mem::take(&mut self.missing);
+        let outcome = {
+            let mut host = Dispatcher {
+                world: self,
+                registry: &registry,
+                missing: &mut missing,
+            };
+            run(&mut Machine {
+                script,
+                host: &mut host,
+                this,
+            })
+        };
+        for (opcode, n) in std::mem::take(&mut self.missing) {
+            *missing.entry(opcode).or_default() += n;
+        }
+        self.missing = missing;
+        self.frames.pop();
+        outcome
+    }
+
+    /// Run a result script (quest stage, dialogue) from `plugin` on the
+    /// player, with its own variables.
+    pub fn run_result(&mut self, plugin: u8, script: &EmbeddedScript) -> Outcome {
+        let program = match Program::compile(self.tables, script) {
+            Ok(p) => p,
+            Err(_) => {
+                return Outcome::Halted {
+                    line: 0,
+                    error: RunError::Unsupported("bytecode that does not decode"),
+                }
+            }
+        };
+        let frame = Frame {
+            plugin,
+            vars: Vars::Own(Locals::for_script(script)),
+        };
+        // Form 0x14 is the player in every plugin.
+        let player = Some(ScriptRef::Form(FormId(PLAYER_REF.0)));
+        self.run_frame(frame, script, player, &|m| program.run_result(m))
+    }
+
+    /// Run a quest script's blocks of type `kind` (see
+    /// [`fnv_script::program::block_type`]). `None` if the quest has no
+    /// script.
+    pub fn run_quest_blocks(&mut self, id: GlobalFormId, kind: u16) -> Option<Outcome> {
+        let qs = self.quests.get(&id)?.script.clone()?;
+        let frame = Frame {
+            plugin: qs.plugin,
+            vars: Vars::Quest(id),
+        };
+        Some(self.run_frame(frame, &qs.script, None, &|m| {
+            qs.program.run_blocks(kind, m, &mut |_| true)
+        }))
+    }
+
+    /// The form a command argument names.
+    fn arg_form(&mut self, script: &EmbeddedScript, arg: Option<&Arg>) -> Option<GlobalFormId> {
+        let Arg::Form(index) = arg? else { return None };
+        match script.refs.get((*index as usize).checked_sub(1)?)? {
+            ScriptRef::Form(f) => Some(self.resolve(self.scope(), *f)),
+            // A `ref` variable holds a form ID of the running game.
+            ScriptRef::Local(l) => Some(GlobalFormId(self.local(*l)? as u32)),
+        }
+    }
+
+    /// The number a command argument gives.
+    fn arg_number(&mut self, script: &EmbeddedScript, arg: Option<&Arg>) -> Option<f64> {
+        let form = |index: u16| match script.refs.get((index as usize).checked_sub(1)?)? {
+            ScriptRef::Form(f) => Some(*f),
+            ScriptRef::Local(_) => None,
+        };
+        match arg? {
+            Arg::Value(Value::Int(i)) => Some(*i as f64),
+            Arg::Value(Value::Float(f)) => Some(*f),
+            Arg::Value(Value::Local { index, .. }) => self.local(*index as u32),
+            Arg::Value(Value::Global(i)) => Variables::global(self, form(*i)?),
+            Arg::Value(Value::RefLocal {
+                reference, index, ..
+            }) => self.variable(form(*reference)?, *index),
+            Arg::Code(c) => Some(*c as f64),
+            Arg::Byte(b) => Some(*b as f64),
+            _ => None,
+        }
+    }
+}
+
+impl Variables for Game<'_> {
+    fn local(&mut self, index: u32) -> Option<f64> {
+        match &self.frames.last()?.vars {
+            Vars::Quest(q) => self.quests.get(q)?.locals.get(index),
+            Vars::Own(l) => l.get(index),
+        }
+    }
+
+    fn set_local(&mut self, index: u32, value: f64) -> bool {
+        match self.frames.last_mut().map(|f| &mut f.vars) {
+            Some(Vars::Quest(q)) => self
+                .quests
+                .get_mut(q)
+                .is_some_and(|q| q.locals.set(index, value)),
+            Some(Vars::Own(l)) => l.set(index, value),
+            None => false,
+        }
+    }
+
+    fn global(&mut self, global: FormId) -> Option<f64> {
+        let id = self.resolve(self.scope(), global);
+        self.globals.get(&id).map(|v| *v as f64)
+    }
+
+    fn set_global(&mut self, global: FormId, value: f32) -> bool {
+        let id = self.resolve(self.scope(), global);
+        self.set_global_value(id, value)
+    }
+
+    fn variable(&mut self, owner: FormId, index: u16) -> Option<f64> {
+        let id = self.resolve(self.scope(), owner);
+        self.quests.get(&id)?.locals.get(index as u32)
+    }
+
+    fn set_variable(&mut self, owner: FormId, index: u16, value: f64) -> bool {
+        let id = self.resolve(self.scope(), owner);
+        self.quests
+            .get_mut(&id)
+            .is_some_and(|q| q.locals.set(index as u32, value))
+    }
+
+    fn form_value(&mut self, form: FormId) -> f64 {
+        self.resolve(self.scope(), form).0 as f64
+    }
+}
+
+#[cfg(test)]
+mod tests;

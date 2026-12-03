@@ -433,6 +433,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv-game"
+version = "0.1.0"
+dependencies = [
+ "fnv-esm",
+ "fnv-records",
+ "fnv-script",
+]
+
+[[package]]
 name = "fnv-install"
 version = "0.1.0"
 dependencies = [

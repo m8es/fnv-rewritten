@@ -25,10 +25,14 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       by line counts with the ten-level flag stack, `return`, commands through a `Host` trait.
 - [x] Script VM: compiled `Program`s with block dispatch, and the opcode `Registry`/`Dispatcher` (duplicate
       opcodes are an error naming both providers; unregistered commands return 0 and are counted).
-- [ ] Script VM next: a game-state crate (`fnv-game`: quest stages/objectives, globals, script instances on
-      quests and references, enable states) with the first real commands registered against it (GetStage,
-      SetStage, GetQuestRunning, StartQuest/StopQuest, GetGlobalValue, Enable/Disable, GetDisabled...), quest
-      script delay; `fnvtool scripts --missing`; then NVSE `while`/arrays/strings per docs/fnvse64.md.
+- [x] `fnv-game`: game state (globals, quests with stages/entries/flags, quest script instances) as the VM's
+      world; commands GetStage, GetStageDone, SetStage, GetQuestRunning, GetQuestCompleted, StartQuest,
+      StopQuest, GetGlobalValue (+ condition forms); conditions with or-groups.
+- [ ] Commands next, by use in stage results: SetObjectiveDisplayed/Completed + GetObjective* (objective
+      state), CompleteAllObjectives, CompleteQuest/FailQuest, SetQuestDelay, GetQuestVariable/GetScriptVariable
+      conditions, IsXBox/IsPS3/IsWin32; then reference state (Enable/Disable/GetDisabled, SetDestroyed, Lock/
+      UnLock), RewardXP/AddReputation (player state). `fnvtool scripts --missing` over the load order. Quest
+      script scheduling (delay, GameMode each interval). NVSE `while`/arrays/strings per docs/fnvse64.md.
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
@@ -314,3 +318,12 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Programs + registry. FalloutNV.esm: 64,732 scripts compile (62,332 have no blocks: result
   scripts, most of them empty INFO begin/end pairs); block types by count: OnTriggerEnter 706, GameMode 663,
   OnActivate 526, OnDeath 415, OnLoad 333, OnAdd 201, OnHit 154, ScriptEffectStart 142.
+- 2026-12-03: fnv-game. Original rules implemented: stage numbers are one byte; SetStage on an undefined
+  stage does nothing; it starts the quest unless completed without repeat-stages (QUST flag 0x04), raises the
+  current stage (never lowers; GetStage returns that), marks the stage done, then per log entry: skip if
+  already logged (unless repeat-stages), check its conditions, log it, QSDT bit 0 completes / bit 1 fails the
+  quest, run its result script on the player. VM change: the host owns script locals, so a stage result can
+  write the calling quest script's variables mid-run. Real data (FalloutNV.esm): 436 quests; setting all 1,028
+  stages runs every result script; 91 unimplemented commands called 1,889 times, led by SetObjectiveDisplayed
+  411, SetObjectiveCompleted 233, Enable 117, RewardXP 111, Disable 107, UnLock 95, AddReputation 68.
+  VCG01 stage 0's result stops VCG00 and sets fTimer 0.2 / bRunTimer 1 as its source says.

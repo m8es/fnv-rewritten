@@ -28,7 +28,8 @@ contains no game files, and none are ever committed. Point the tools at your own
 |---|---|---|
 | `fnv-esm` | working | Read ESM/ESP files: TES4 header, masters, groups, records, subrecords, `XXXX` oversize fields, zlib-compressed records (std-only inflate) |
 | `esmdump` | working | CLI to summarise, list, verify or disassemble a plugin |
-| `fnv-script` | working | Command tables read from the player's FalloutNV.exe; argument, expression and statement decoding for all compiled scripts |
+| `fnv-script` | working | Command tables read from the player's FalloutNV.exe; decoding and source-like listings of all compiled scripts; the script VM and opcode registry |
+| `fnv-game` | started | Game state scripts act on: globals, quests and stages, quest script instances; the first vanilla commands and condition functions |
 | `fnv-bsa` / `bsadump` | working | BSA v104 archives: index, compressed files, threaded positioned reads |
 | `fnv-vfs` | working | Archives in game priority order + loose-file overrides |
 | `fnv-records` | working | Typed render records: objects, references, cells, worldspaces, terrain, texture sets |

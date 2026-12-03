@@ -1,0 +1,156 @@
+//! The vanilla script commands implemented so far, and their
+//! condition-function forms.
+//!
+//! Commands are registered by name: the opcode comes from the executable's
+//! command table, so nothing here hard-codes a number. A name the table
+//! does not have is skipped. A command's condition function has the index
+//! `opcode - 0x1000` and takes its parameters raw (forms local to the
+//! plugin the condition came from) instead of decoded arguments.
+//!
+//! | Command | Does |
+//! |---|---|
+//! | `GetStage quest` | highest stage set so far |
+//! | `GetStageDone quest stage` | 1 if that stage has been set |
+//! | `SetStage quest stage` | sets the stage (rules in the crate notes) |
+//! | `GetQuestRunning quest` | 1 while the quest is running |
+//! | `GetQuestCompleted quest` | 1 once the quest is completed |
+//! | `StartQuest quest` / `StopQuest quest` | starts / stops the quest |
+//! | `GetGlobalValue global` | the global's value |
+
+use crate::{ConditionFn, Game};
+use fnv_esm::{FormId, GlobalFormId};
+use fnv_script::registry::{Executor, Registry};
+use fnv_script::vm::CallSite;
+use fnv_script::ExeTables;
+use std::collections::HashMap;
+
+/// Name of the provider these commands are registered under.
+pub const PROVIDER: &str = "vanilla";
+
+type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
+
+/// Register every implemented command (and condition function) whose name
+/// the executable's table has.
+pub(crate) fn register<'a>(
+    registry: &mut Registry<Game<'a>>,
+    conditions: &mut HashMap<u32, ConditionFn>,
+    tables: &ExeTables,
+) {
+    let commands: [Command<'a>; 8] = [
+        ("GetStage", get_stage, Some(c_get_stage)),
+        ("GetStageDone", get_stage_done, Some(c_get_stage_done)),
+        ("SetStage", set_stage, None),
+        (
+            "GetQuestRunning",
+            get_quest_running,
+            Some(c_get_quest_running),
+        ),
+        (
+            "GetQuestCompleted",
+            get_quest_completed,
+            Some(c_get_quest_completed),
+        ),
+        ("StartQuest", start_quest, None),
+        ("StopQuest", stop_quest, None),
+        ("GetGlobalValue", get_global_value, Some(c_get_global_value)),
+    ];
+    for (name, run, condition) in commands {
+        let Some(command) = tables
+            .script
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(name))
+        else {
+            continue;
+        };
+        // Names are unique in the table, so this cannot conflict.
+        if registry.register(PROVIDER, command.opcode, run).is_ok() {
+            if let Some(f) = condition {
+                conditions.insert(command.opcode as u32 - 0x1000, f);
+            }
+        }
+    }
+}
+
+fn flag(v: bool) -> f64 {
+    v as u8 as f64
+}
+
+/// First argument as a quest.
+fn quest_arg(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<GlobalFormId> {
+    g.arg_form(call.script, call.args.first())
+}
+
+/// A condition parameter as a form.
+fn param_form(g: &Game<'_>, plugin: u8, raw: u32) -> GlobalFormId {
+    g.resolve(plugin, FormId(raw))
+}
+
+fn get_stage(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    Some(g.quest(quest).map_or(0.0, |q| q.stage as f64))
+}
+
+fn c_get_stage(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, plugin, p[0]);
+    g.quest(quest).map_or(0.0, |q| q.stage as f64)
+}
+
+fn get_stage_done(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let stage = g.arg_number(call.script, call.args.get(1))? as i64 as u8;
+    Some(flag(g.quest(quest).is_some_and(|q| q.stage_done(stage))))
+}
+
+fn c_get_stage_done(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, plugin, p[0]);
+    flag(g.quest(quest).is_some_and(|q| q.stage_done(p[1] as u8)))
+}
+
+fn set_stage(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let stage = g.arg_number(call.script, call.args.get(1))? as i64 as u8;
+    g.set_stage(quest, stage);
+    Some(0.0)
+}
+
+fn get_quest_running(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    Some(flag(g.quest(quest).is_some_and(|q| q.running)))
+}
+
+fn c_get_quest_running(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, plugin, p[0]);
+    flag(g.quest(quest).is_some_and(|q| q.running))
+}
+
+fn get_quest_completed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    Some(flag(g.quest(quest).is_some_and(|q| q.completed)))
+}
+
+fn c_get_quest_completed(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, plugin, p[0]);
+    flag(g.quest(quest).is_some_and(|q| q.completed))
+}
+
+fn start_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    g.start_quest(quest);
+    Some(0.0)
+}
+
+fn stop_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    g.stop_quest(quest);
+    Some(0.0)
+}
+
+fn get_global_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let global = g.arg_form(call.script, call.args.first())?;
+    Some(g.global_value(global).unwrap_or(0.0) as f64)
+}
+
+fn c_get_global_value(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
+    let global = param_form(g, plugin, p[0]);
+    g.global_value(global).unwrap_or(0.0) as f64
+}

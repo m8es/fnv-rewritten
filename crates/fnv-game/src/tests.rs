@@ -1,0 +1,336 @@
+use super::*;
+use fnv_esm::Plugin;
+use fnv_script::program::block_type;
+use fnv_script::{ParamKind, RawCommand, RawParam};
+
+// Opcodes of the synthetic command table.
+const GET_STAGE: u16 = 0x1001;
+const GET_STAGE_DONE: u16 = 0x1002;
+const SET_STAGE: u16 = 0x1003;
+const GET_QUEST_RUNNING: u16 = 0x1004;
+const STOP_QUEST: u16 = 0x1005;
+const GET_GLOBAL_VALUE: u16 = 0x1006;
+const UNKNOWN: u16 = 0x1007;
+
+// Forms of the synthetic plugin.
+const GLOBAL: u32 = 0x800;
+const SCRIPT: u32 = 0x810;
+const QUEST_A: u32 = 0x820;
+const QUEST_B: u32 = 0x830;
+
+fn tables() -> ExeTables {
+    let cmd = |opcode: u16, name: &str, types: &[u32]| RawCommand {
+        opcode,
+        name: name.into(),
+        short_name: String::new(),
+        needs_ref: false,
+        params: types
+            .iter()
+            .map(|&type_id| RawParam {
+                label: String::new(),
+                type_id,
+                optional: false,
+            })
+            .collect(),
+        has_condition_eval: false,
+        parse_fn: 0,
+        flags: 0,
+    };
+    // Parameter type 0 is a form, type 1 a number.
+    let named = [
+        (GET_STAGE, "GetStage", &[0][..]),
+        (GET_STAGE_DONE, "GetStageDone", &[0, 1]),
+        (SET_STAGE, "SetStage", &[0, 1]),
+        (GET_QUEST_RUNNING, "GetQuestRunning", &[0]),
+        (STOP_QUEST, "StopQuest", &[0]),
+        (GET_GLOBAL_VALUE, "GetGlobalValue", &[0]),
+        (UNKNOWN, "NotImplementedYet", &[]),
+    ];
+    let mut script: Vec<RawCommand> = (0..0x280u16)
+        .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
+        .collect();
+    for (opcode, name, types) in named {
+        script[(opcode - 0x1000) as usize] = cmd(opcode, name, types);
+    }
+    ExeTables {
+        param_kinds: vec![
+            ParamKind {
+                numeric: false,
+                is_reference: true,
+            },
+            ParamKind {
+                numeric: true,
+                is_reference: false,
+            },
+        ],
+        blocks: vec![cmd(0, "GameMode", &[])],
+        script,
+        ..Default::default()
+    }
+}
+
+fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut v = sig.to_vec();
+    v.extend_from_slice(&(data.len() as u16).to_le_bytes());
+    v.extend_from_slice(data);
+    v
+}
+
+fn record(sig: &[u8; 4], id: u32, body: &[u8]) -> Vec<u8> {
+    let mut v = sig.to_vec();
+    v.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    v.extend_from_slice(&0u32.to_le_bytes());
+    v.extend_from_slice(&id.to_le_bytes());
+    v.extend_from_slice(&[0; 8]);
+    v.extend_from_slice(body);
+    v
+}
+
+fn stmt(op: u16, data: &[u8]) -> Vec<u8> {
+    let mut v = op.to_le_bytes().to_vec();
+    v.extend_from_slice(&(data.len() as u16).to_le_bytes());
+    v.extend_from_slice(data);
+    v
+}
+
+/// A command statement: reference-list arguments, then integer ones.
+fn call(op: u16, refs: &[u16], ints: &[i32]) -> Vec<u8> {
+    let mut d = ((refs.len() + ints.len()) as u16).to_le_bytes().to_vec();
+    for r in refs {
+        d.push(b'r');
+        d.extend_from_slice(&r.to_le_bytes());
+    }
+    for i in ints {
+        d.push(b'n');
+        d.extend_from_slice(&i.to_le_bytes());
+    }
+    stmt(op, &d)
+}
+
+fn expr(tokens: &[u8]) -> Vec<u8> {
+    let mut v = (tokens.len() as u16).to_le_bytes().to_vec();
+    v.extend_from_slice(tokens);
+    v
+}
+
+/// Script subrecords: header, bytecode and the forms it refers to.
+fn script_subs(code: &[u8], refs: &[u32]) -> Vec<u8> {
+    let mut v = sub(b"SCHR", &[0; 20]);
+    v.extend(sub(b"SCDA", code));
+    for r in refs {
+        v.extend(sub(b"SCRO", &r.to_le_bytes()));
+    }
+    v
+}
+
+/// `CTDA`: function result compared with `value` (`>=` or `==`).
+fn condition(at_least: bool, value: f32, opcode: u16, params: [u32; 2], or_next: bool) -> Vec<u8> {
+    let mut v = vec![if at_least { 0x60 } else { 0 } | or_next as u8, 0, 0, 0];
+    v.extend_from_slice(&value.to_le_bytes());
+    v.extend_from_slice(&(opcode as u32 - 0x1000).to_le_bytes());
+    v.extend_from_slice(&params[0].to_le_bytes());
+    v.extend_from_slice(&params[1].to_le_bytes());
+    v.extend_from_slice(&[0; 8]);
+    sub(b"CTDA", &v)
+}
+
+/// The test world:
+///
+/// * a global worth 5;
+/// * quest A (start enabled) with a script: `float fTimer`, and a GameMode
+///   block doing `set fTimer to fTimer + 1`, `SetStage A 10`;
+///   - stage 10: one entry, result `set A.fTimer to 7`, `SetStage B 20`,
+///     an unimplemented command;
+///   - stage 20: entry 0 completes the quest if `GetStage B >= 20`; entry 1
+///     needs `GetGlobalValue == 99 or GetQuestRunning B == 1`, result
+///     `StopQuest A`; entry 2 needs `GetGlobalValue == 99`, result
+///     `SetStage B 30`;
+/// * quest B (not started): stage 20 with an entry whose result is
+///   `SetStage A 20`; stage 30 without entries.
+fn load_order() -> LoadOrder {
+    let mut slsd = 1u32.to_le_bytes().to_vec();
+    slsd.extend_from_slice(&[0; 20]);
+    let mut gamemode = stmt(0x10, &[0, 0, 0, 0, 0, 0]);
+    let mut set = b"f\x01\x00".to_vec();
+    set.extend(expr(b" f\x01\x00 1 +"));
+    gamemode.extend(stmt(0x15, &set));
+    gamemode.extend(call(SET_STAGE, &[1], &[10]));
+    gamemode.extend(stmt(0x11, &[]));
+    let mut scpt = sub(b"EDID", b"QuestAScript\0");
+    scpt.extend(sub(b"SCHR", &[0; 20]));
+    scpt.extend(sub(b"SCDA", &gamemode));
+    scpt.extend(sub(b"SLSD", &slsd));
+    scpt.extend(sub(b"SCVR", b"fTimer\0"));
+    scpt.extend(sub(b"SCRO", &QUEST_A.to_le_bytes()));
+
+    let mut result10 = b"r\x01\x00f\x01\x00".to_vec();
+    result10.extend(expr(b" 7"));
+    let mut result10 = stmt(0x15, &result10);
+    result10.extend(call(SET_STAGE, &[2], &[20]));
+    result10.extend(call(UNKNOWN, &[], &[]));
+    let mut a = sub(b"EDID", b"QuestA\0");
+    a.extend(sub(b"SCRI", &SCRIPT.to_le_bytes()));
+    a.extend(sub(b"DATA", &[1, 50, 0, 0, 0, 0, 0, 0]));
+    a.extend(sub(b"INDX", &10i16.to_le_bytes()));
+    a.extend(sub(b"QSDT", &[0]));
+    a.extend(script_subs(&result10, &[QUEST_A, QUEST_B]));
+    a.extend(sub(b"INDX", &20i16.to_le_bytes()));
+    a.extend(sub(b"QSDT", &[1]));
+    a.extend(condition(true, 20.0, GET_STAGE, [QUEST_B, 0], false));
+    a.extend(sub(b"QSDT", &[0]));
+    a.extend(condition(false, 99.0, GET_GLOBAL_VALUE, [GLOBAL, 0], true));
+    a.extend(condition(
+        false,
+        1.0,
+        GET_QUEST_RUNNING,
+        [QUEST_B, 0],
+        false,
+    ));
+    a.extend(script_subs(&call(STOP_QUEST, &[1], &[]), &[QUEST_A]));
+    a.extend(sub(b"QSDT", &[0]));
+    a.extend(condition(false, 99.0, GET_GLOBAL_VALUE, [GLOBAL, 0], false));
+    a.extend(script_subs(&call(SET_STAGE, &[1], &[30]), &[QUEST_B]));
+
+    let mut b = sub(b"EDID", b"QuestB\0");
+    b.extend(sub(b"DATA", &[0, 50, 0, 0, 0, 0, 0, 0]));
+    b.extend(sub(b"INDX", &20i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&call(SET_STAGE, &[1], &[20]), &[QUEST_A]));
+    b.extend(sub(b"INDX", &30i16.to_le_bytes()));
+
+    let mut glob = sub(b"EDID", b"SomeGlobal\0");
+    glob.extend(sub(b"FNAM", b"f"));
+    glob.extend(sub(b"FLTV", &5.0f32.to_le_bytes()));
+
+    let mut hedr = 1.34f32.to_le_bytes().to_vec();
+    hedr.extend_from_slice(&[0; 8]);
+    let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+    file.extend(record(b"GLOB", GLOBAL, &glob));
+    file.extend(record(b"SCPT", SCRIPT, &scpt));
+    file.extend(record(b"QUST", QUEST_A, &a));
+    file.extend(record(b"QUST", QUEST_B, &b));
+    let mut lo = LoadOrder::new();
+    lo.add("Game.esm", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    lo
+}
+
+const A: GlobalFormId = GlobalFormId(QUEST_A);
+const B: GlobalFormId = GlobalFormId(QUEST_B);
+
+#[test]
+fn starts_from_the_authored_state() {
+    let (lo, t) = (load_order(), tables());
+    let g = Game::new(&lo, &t).unwrap();
+    assert_eq!(g.quest_count(), 2);
+    assert_eq!(g.command_count(), 6, "every named command the table has");
+    assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
+    let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
+    assert!(a.running && !b.running, "only A starts enabled");
+    assert_eq!((a.stage, a.locals.get(1)), (0, Some(0.0)));
+    assert!(!a.stage_done(10));
+}
+
+#[test]
+fn a_quest_script_drives_a_chain_of_stages() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let game_mode = block_type(&t, "GameMode").unwrap();
+    assert_eq!(g.run_quest_blocks(A, game_mode), Some(Outcome::Finished));
+    assert_eq!(g.run_quest_blocks(B, game_mode), None, "B has no script");
+
+    // GameMode: fTimer 0 -> 1, then SetStage A 10, whose result sets
+    // A.fTimer to 7 (the running instance's own variable) and sets B 20,
+    // whose result sets A 20.
+    let a = g.quest(A).unwrap();
+    assert_eq!(a.locals.get(1), Some(7.0));
+    assert!(a.stage_done(10) && a.stage_done(20));
+    assert_eq!(a.stage, 20);
+    // A 20, entry 0: GetStage B >= 20 held, so the quest completed.
+    assert!(a.completed && !a.failed);
+    // Entry 1: (global == 99) or (B running): the second held, so its
+    // result stopped A. Entry 2 (global == 99) did not hold.
+    assert!(!a.running);
+    let b = g.quest(B).unwrap();
+    assert!(b.running, "setting a stage started B");
+    assert_eq!((b.stage, b.stage_done(30)), (20, false));
+    assert_eq!(g.missing, BTreeMap::from([(UNKNOWN, 1)]));
+    assert!(g.missing_conditions.is_empty());
+}
+
+#[test]
+fn stage_rules() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    assert!(!g.set_stage(A, 15), "undefined stage");
+    assert!(!g.set_stage(GlobalFormId(0x999), 10), "unknown quest");
+    assert_eq!(g.quest(A).unwrap().stage, 0);
+
+    // With the global at 99, A 20's last entry also runs: SetStage B 30.
+    assert!(g.set_global_value(GlobalFormId(GLOBAL), 99.0));
+    assert!(g.set_stage(A, 20));
+    let b = g.quest(B).unwrap();
+    assert_eq!(
+        (b.stage, b.stage_done(30), b.stage_done(20)),
+        (30, true, false)
+    );
+    // GetStage B was 0 when entry 0 was checked: not completed.
+    assert!(!g.quest(A).unwrap().completed);
+
+    // The current stage never goes down, and a logged entry is not logged
+    // again: B stays stopped after being stopped by hand.
+    assert!(g.set_stage(A, 10));
+    assert_eq!(g.quest(A).unwrap().stage, 20);
+    assert!(g.stop_quest(B));
+    assert!(g.set_stage(A, 20));
+    // Entry 0 is logged now (B is at 30), completing A; entries 1 and 2
+    // were logged before and do not run again (no second SetStage B 30,
+    // which would have restarted B).
+    assert!(g.quest(A).unwrap().completed);
+    assert!(!g.quest(B).unwrap().running);
+}
+
+#[test]
+fn condition_groups() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let parse = |bytes: Vec<u8>| -> Vec<Condition> {
+        let mut hedr = 1.34f32.to_le_bytes().to_vec();
+        hedr.extend_from_slice(&[0; 8]);
+        let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+        file.extend(record(b"QUST", 0x900, &bytes));
+        let mut lo = LoadOrder::new();
+        lo.add("C.esm", Plugin::from_bytes(file).unwrap()).unwrap();
+        let p = lo.plugin(0).unwrap();
+        let mut out = Vec::new();
+        p.plugin
+            .for_each_record(|_, r| {
+                out = Quest::parse(r, p)?.conditions;
+                Ok(())
+            })
+            .unwrap();
+        out
+    };
+    let global_is = |v: f32, or_next| condition(false, v, GET_GLOBAL_VALUE, [GLOBAL, 0], or_next);
+    let mut check = |parts: Vec<Vec<u8>>| g.conditions_hold(0, &parse(parts.concat()));
+    assert!(check(vec![]));
+    assert!(check(vec![global_is(5.0, false)]));
+    assert!(!check(vec![global_is(5.0, false), global_is(6.0, false)]));
+    // (false or true) and true
+    assert!(check(vec![
+        global_is(6.0, true),
+        global_is(5.0, false),
+        global_is(5.0, false)
+    ]));
+    // true and (false or false)
+    assert!(!check(vec![
+        global_is(5.0, false),
+        global_is(6.0, true),
+        global_is(7.0, false)
+    ]));
+    // A trailing "or" closes its group at the end of the list.
+    assert!(check(vec![global_is(6.0, true), global_is(5.0, true)]));
+    // An unimplemented function reads 0 and is counted.
+    assert!(check(vec![condition(false, 0.0, UNKNOWN, [0, 0], false)]));
+    assert_eq!(g.missing_conditions, BTreeMap::from([(7, 1)]));
+}

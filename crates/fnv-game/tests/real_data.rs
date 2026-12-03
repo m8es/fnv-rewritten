@@ -1,0 +1,106 @@
+//! Checks against the real game (`FNV_DATA` and `FNV_EXE`):
+//! `cargo test -p fnv-game --release -- --ignored --nocapture`.
+
+use fnv_esm::{LoadOrder, Plugin};
+use fnv_game::Game;
+use fnv_script::ExeTables;
+
+/// The game starts from FalloutNV.esm, and setting every stage of every
+/// quest runs every stage result script without a panic. The commands the
+/// scripts call that are not implemented yet are listed by use.
+#[test]
+#[ignore = "needs FNV_EXE and FNV_DATA"]
+fn every_stage_of_every_quest_can_be_set() {
+    let (Some(exe), Some(data)) = (std::env::var_os("FNV_EXE"), std::env::var_os("FNV_DATA"))
+    else {
+        eprintln!("FNV_EXE / FNV_DATA not set; skipping");
+        return;
+    };
+    let tables = ExeTables::from_exe(&std::fs::read(exe).unwrap()).unwrap();
+    let mut lo = LoadOrder::new();
+    let path = std::path::Path::new(&data).join("FalloutNV.esm");
+    lo.add("FalloutNV.esm", Plugin::open(path).unwrap().unwrap())
+        .unwrap();
+    let ids = lo.editor_id_index().unwrap();
+    let mut game = Game::new(&lo, &tables).unwrap();
+    eprintln!(
+        "{} quests, {} commands implemented",
+        game.quest_count(),
+        game.command_count()
+    );
+    assert!(game.quest_count() > 400);
+    assert_eq!(
+        game.command_count(),
+        8,
+        "every implemented command is in the table"
+    );
+
+    // The tutorial quest: start enabled, and its first stage's result
+    // stops the quest before it.
+    let (vcg00, vcg01) = (ids["vcg00"], ids["vcg01"]);
+    let first = game.quest(vcg01).unwrap().def.stages[0].index as u8;
+    assert!(game.set_stage(vcg01, first));
+    let q = game.quest(vcg01).unwrap();
+    assert!(q.running && q.stage_done(first) && q.stage == first);
+    eprintln!(
+        "VCG01 stage {first}: VCG00 running {}, VCG01 variables {:?}",
+        game.quest(vcg00).unwrap().running,
+        q.locals
+    );
+    assert!(!game.quest(vcg00).unwrap().running, "StopQuest VCG00 ran");
+
+    // Every stage of every quest, in a fresh game.
+    let mut game = Game::new(&lo, &tables).unwrap();
+    let mut all: Vec<_> = ids
+        .values()
+        .copied()
+        .filter(|id| game.quest(*id).is_some())
+        .collect();
+    all.sort_unstable();
+    let mut set = 0usize;
+    for id in all {
+        let stages: Vec<u8> = game
+            .quest(id)
+            .unwrap()
+            .def
+            .stages
+            .iter()
+            .map(|s| s.index as u8)
+            .collect();
+        for stage in stages {
+            assert!(game.set_stage(id, stage));
+            assert!(game.quest(id).unwrap().stage_done(stage));
+            set += 1;
+        }
+    }
+    let name = |op: u16| {
+        tables
+            .command(op)
+            .map_or("?", |c| c.name.as_str())
+            .to_string()
+    };
+    let mut missing: Vec<_> = game.missing.iter().collect();
+    missing.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+    let calls: u64 = game.missing.values().sum();
+    eprintln!(
+        "{set} stages set; {} unimplemented commands called {calls} times; most used: {:?}",
+        missing.len(),
+        missing
+            .iter()
+            .take(12)
+            .map(|(op, n)| format!("{} {n}", name(**op)))
+            .collect::<Vec<_>>()
+    );
+    let mut conditions: Vec<_> = game.missing_conditions.iter().collect();
+    conditions.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+    eprintln!(
+        "{} unimplemented condition functions; most used: {:?}",
+        conditions.len(),
+        conditions
+            .iter()
+            .take(8)
+            .map(|(f, n)| format!("{} {n}", name(**f as u16 + 0x1000)))
+            .collect::<Vec<_>>()
+    );
+    assert!(set > 1000);
+}
