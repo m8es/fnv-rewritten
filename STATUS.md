@@ -93,6 +93,8 @@ to reach them.
       grows towards the camera as parallax should.
 - [x] Background motion: pixels nothing solid covers get the motion of something infinitely far away
       (a last full-screen draw at the far depth), so every pixel has motion.
+- [x] Camera jitter (`Renderer::set_jitter`, off by default; Halton 2/3 over 16 frames): frames are
+      shifted by fractions of a pixel, motion vectors leave the shift out.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
       things move (animation, physics); a debug view of the extra targets in the viewer.
@@ -738,3 +740,6 @@ to reach them.
   position the test world lacked): the local check printed the failure count but the commit was chained
   after it regardless. Fixed in the next commit; from now on the commit command only runs if the count is 0.
 - 2026-12-03: Background motion vectors (the sky turns with the camera and ignores its movement).
+- 2026-12-03: Jitter support. With HDR colour, depth, motion, normals, albedo and jitter the renderer now
+  produces every input docs/rendering.md lists for DLSS; what remains is the SDK side (`fnv-dlss`) and
+  the in-game panel, which need the owner's NVIDIA SDK access.

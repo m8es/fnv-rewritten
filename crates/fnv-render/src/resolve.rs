@@ -59,6 +59,25 @@ pub enum Extra {
     Albedo,
 }
 
+/// The sub-pixel offset of jittered frame number `index`, in pixels
+/// (each axis from -0.5 to 0.5): the Halton sequence in bases 2 and 3,
+/// repeating every 16 frames, which spreads the samples evenly over the
+/// pixel.
+pub fn jitter_offset(index: u32) -> [f32; 2] {
+    fn halton(mut i: u32, base: u32) -> f32 {
+        let (mut value, mut step) = (0.0, 1.0 / base as f32);
+        while i > 0 {
+            value += (i % base) as f32 * step;
+            i /= base;
+            step /= base as f32;
+        }
+        value
+    }
+    // The sequence proper starts at 1.
+    let i = index % 16 + 1;
+    [halton(i, 2) - 0.5, halton(i, 3) - 0.5]
+}
+
 /// A 16-bit float as an `f32`.
 pub(crate) fn half_to_f32(half: u16) -> f32 {
     let sign = if half & 0x8000 != 0 { -1.0 } else { 1.0 };
@@ -295,6 +314,21 @@ impl Resolve {
 #[cfg(test)]
 mod tests {
     use super::half_to_f32;
+
+    #[test]
+    fn jitter_covers_the_pixel_and_repeats() {
+        let samples: Vec<[f32; 2]> = (0..16).map(super::jitter_offset).collect();
+        assert_eq!(samples[0], [0.0, 1.0 / 3.0 - 0.5]);
+        assert_eq!(samples[1], [-0.25, 2.0 / 3.0 - 0.5]);
+        assert!(samples.iter().flatten().all(|v| (-0.5..0.5).contains(v)));
+        // All different, on both sides of the middle, and periodic.
+        for (i, a) in samples.iter().enumerate() {
+            assert!(samples[i + 1..].iter().all(|b| a != b));
+        }
+        let mean: f32 = samples.iter().map(|s| s[0]).sum::<f32>() / 16.0;
+        assert!(mean.abs() < 0.05, "{mean}");
+        assert_eq!(super::jitter_offset(16), samples[0]);
+    }
 
     #[test]
     fn half_floats_decode() {

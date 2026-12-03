@@ -26,16 +26,18 @@ struct Extras {
 @fragment
 fn fs_main(i: Out) -> Extras {
     // The direction this pixel looks in, from two points on its ray.
-    let near = frame.inv_view_proj * vec4<f32>(i.ndc - frame.jitter.xy, 0.0, 1.0);
-    let far = frame.inv_view_proj * vec4<f32>(i.ndc - frame.jitter.xy, 1.0, 1.0);
+    let near = frame.inv_view_proj * vec4<f32>(i.ndc, 0.0, 1.0);
+    let far = frame.inv_view_proj * vec4<f32>(i.ndc, 1.0, 1.0);
     let direction = far.xyz / far.w - near.xyz / near.w;
-    // Where a point infinitely far that way was the frame before.
+    // Where a point infinitely far that way was the frame before. Jitter
+    // is not movement: it is taken out of both positions.
     let before = frame.prev_view_proj * vec4<f32>(direction, 0.0);
     var o: Extras;
     o.motion = vec2<f32>(0.0);
     if (before.w > 0.0) {
         let now = i.ndc - frame.jitter.xy;
-        o.motion = (now - before.xy / before.w) * vec2<f32>(0.5, -0.5);
+        let then = before.xy / before.w - frame.jitter.zw;
+        o.motion = (now - then) * vec2<f32>(0.5, -0.5);
     }
     return o;
 }

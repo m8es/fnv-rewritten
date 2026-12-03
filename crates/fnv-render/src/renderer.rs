@@ -284,6 +284,10 @@ pub struct Renderer {
     background_motion: wgpu::RenderPipeline,
     /// The view-projection of the last frame drawn.
     prev_view_proj: Cell<Option<glam::Mat4>>,
+    /// Camera jitter: the number of the next sample, when it is on.
+    jitter: Cell<Option<u32>>,
+    /// The last frame's jitter in clip units.
+    prev_jitter: Cell<[f32; 2]>,
     /// The target the scene is drawn in, remade when the size changes.
     scene_target: RefCell<Option<SceneTarget>>,
     sky: wgpu::RenderPipeline,
@@ -753,6 +757,8 @@ impl Renderer {
             resolve,
             background_motion,
             prev_view_proj: Cell::new(None),
+            jitter: Cell::new(None),
+            prev_jitter: Cell::new([0.0; 2]),
             scene_target: RefCell::new(None),
             sky,
             frame_layout,
@@ -1228,8 +1234,22 @@ impl Renderer {
         }
     }
 
-    fn write_frame(&self, camera: &dyn Camera, aspect: f32, light: &Lighting) {
-        let view_proj = camera.view_projection(aspect);
+    fn write_frame(&self, camera: &dyn Camera, size: (u32, u32), light: &Lighting) {
+        // This frame's sub-pixel offset, in clip units (a pixel is 2 / size).
+        let (jitter, jitter_before) = match self.jitter.get() {
+            Some(index) => {
+                let offset = crate::resolve::jitter_offset(index);
+                self.jitter.set(Some(index.wrapping_add(1)));
+                let clip = [
+                    2.0 * offset[0] / size.0 as f32,
+                    2.0 * offset[1] / size.1 as f32,
+                ];
+                (clip, self.prev_jitter.replace(clip))
+            }
+            None => ([0.0; 2], self.prev_jitter.replace([0.0; 2])),
+        };
+        let view_proj = glam::Mat4::from_translation(Vec3::new(jitter[0], jitter[1], 0.0))
+            * camera.view_projection(size.0 as f32 / size.1 as f32);
         // The frame before, for motion vectors; this one if there is none.
         let prev_view_proj = self
             .prev_view_proj
@@ -1272,8 +1292,7 @@ impl Renderer {
             .chain(view_proj.inverse().to_cols_array())
             .chain(prev_view_proj.to_cols_array())
             .chain(vectors.iter().flat_map(|v| v.to_array()))
-            // No jitter yet.
-            .chain([0.0; 4]);
+            .chain([jitter[0], jitter[1], jitter_before[0], jitter_before[1]]);
         // Fixed-size staging: no allocation per frame.
         let mut bytes = [0u8; FRAME_BYTES];
         for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
@@ -1418,7 +1437,7 @@ impl Renderer {
         let Some(scene) = scene_target.as_ref() else {
             return;
         };
-        self.write_frame(camera, aspect, light);
+        self.write_frame(camera, size, light);
         let view_projection = camera.view_projection(aspect);
         for model in models {
             self.cull(model, &view_projection);
@@ -1532,6 +1551,16 @@ impl Renderer {
     /// ([`prepare_sharing`]).
     pub fn texture_index(&self) -> Arc<TextureIndex> {
         self.textures.index()
+    }
+
+    /// Turn camera jitter on or off (off at the start). With it on, every
+    /// frame is drawn shifted by a different fraction of a pixel
+    /// ([`crate::resolve::jitter_offset`]), which is what temporal
+    /// anti-aliasing and DLSS gather detail from; without such a pass the
+    /// picture only shimmers, so it stays off until one is in use. Motion
+    /// vectors do not include the shift.
+    pub fn set_jitter(&self, on: bool) {
+        self.jitter.set(on.then_some(0));
     }
 
     /// Forget the frame before: the next frame's motion vectors are zero.

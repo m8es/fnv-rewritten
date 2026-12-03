@@ -1118,3 +1118,47 @@ fn the_background_moves_as_the_camera_turns() {
     r.render_to_rgba(&walled, &looking(0.0, 10.0), 16, 16, &light);
     assert!(centre(&r)[0].abs() > 0.01);
 }
+
+#[test]
+fn jitter_shifts_the_picture_but_is_not_motion() {
+    let Some(r) = renderer() else { return };
+    // A wall whose edge runs through the picture: left half covered.
+    let mut solid = wall(1.0, 0);
+    solid.material.alpha = None;
+    for p in &mut solid.positions {
+        p[1] = p[1].max(0.37);
+    }
+    let model = r.load_model(&[solid], &mut |_| None);
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+    let light = Lighting::default();
+    let draw = || r.render_to_rgba(&model, &cam, 64, 64, &light);
+
+    // Without jitter every frame is the same picture.
+    r.reset_history();
+    let plain = draw();
+    assert!(plain == draw());
+
+    // With it, frames differ along the edge (the wall is drawn a fraction
+    // of a pixel elsewhere each time)...
+    r.set_jitter(true);
+    let frames: Vec<Vec<u8>> = (0..4).map(|_| draw()).collect();
+    assert!(frames.windows(2).any(|w| w[0] != w[1]));
+    // ...yet nothing has moved: the motion vectors of the still wall stay
+    // far below a hundredth of a pixel.
+    let worst = r
+        .read_motion()
+        .iter()
+        .flatten()
+        .fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!(worst * 64.0 < 0.01, "{worst}");
+
+    // Off again: the plain picture is back.
+    r.set_jitter(false);
+    draw();
+    assert!(plain == draw());
+}
