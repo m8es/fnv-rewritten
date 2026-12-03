@@ -1072,3 +1072,49 @@ fn solid_surfaces_write_their_normal_and_colour() {
     let motion = centre(&r, crate::Extra::Motion);
     assert!(motion[0].abs_diff(128) <= 1 && motion[1].abs_diff(128) <= 1);
 }
+
+#[test]
+fn the_background_moves_as_the_camera_turns() {
+    let Some(r) = renderer() else { return };
+    // Nothing solid anywhere: every pixel is background.
+    let model = r.load_model(&[], &mut |_| None);
+    let light = Lighting::default();
+    let looking = |yaw: f32, y: f32| FlyCamera {
+        position: glam::Vec3::new(0.0, y, 0.0),
+        yaw,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+    let centre = |r: &Renderer| r.read_motion()[8 * 16 + 8];
+    let draw = |cam: &FlyCamera| r.render_to_rgba(&model, cam, 16, 16, &light);
+
+    // Moving sideways does not move what is infinitely far away.
+    r.reset_history();
+    draw(&looking(0.0, 0.0));
+    draw(&looking(0.0, 500.0));
+    let still = centre(&r);
+    assert!(still[0].abs() < 1e-4 && still[1].abs() < 1e-4, "{still:?}");
+
+    // Turning does: the point now in the middle of the picture was
+    // elsewhere the frame before, by where its direction projected then.
+    let (before, now) = (looking(0.0, 500.0), looking(0.1, 500.0));
+    draw(&now);
+    let clip = before.view_projection(1.0) * now.forward().extend(0.0);
+    let expected = -glam::Vec2::new(clip.x, clip.y) / clip.w * glam::Vec2::new(0.5, -0.5);
+    assert!(expected.x.abs() > 0.05, "{expected}");
+    let turned = centre(&r);
+    assert!(
+        (turned[0] - expected.x).abs() < 5e-3,
+        "{turned:?} vs {expected}"
+    );
+    assert!(turned[1].abs() < 5e-3, "{turned:?}");
+
+    // A solid wall in front keeps its own motion.
+    let mut solid = wall(1.0, 0);
+    solid.material.alpha = None;
+    let walled = r.load_model(&[solid], &mut |_| None);
+    r.reset_history();
+    r.render_to_rgba(&walled, &looking(0.0, 0.0), 16, 16, &light);
+    r.render_to_rgba(&walled, &looking(0.0, 10.0), 16, 16, &light);
+    assert!(centre(&r)[0].abs() > 0.01);
+}

@@ -91,8 +91,9 @@ to reach them.
       (`fnv_render::Extra`, `Renderer::extra_to_rgba`); `meshview --show motion|normals|albedo` saves a
       target as a picture. Looked at for Goodsprings: normals follow the terrain and buildings, motion
       grows towards the camera as parallax should.
-- [ ] Render groundwork for DLSS and effects, next: motion for the sky and for pixels nothing solid
-      covers (from depth and the camera); actually jittering the projection;
+- [x] Background motion: pixels nothing solid covers get the motion of something infinitely far away
+      (a last full-screen draw at the far depth), so every pixel has motion.
+- [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
       things move (animation, physics); a debug view of the extra targets in the viewer.
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
@@ -736,3 +737,4 @@ to reach them.
 - 2026-12-03: 4641e39 was pushed with a failing `fnv-stream` test (its new assertion needed a grid
   position the test world lacked): the local check printed the failure count but the commit was chained
   after it regardless. Fixed in the next commit; from now on the commit command only runs if the count is 0.
+- 2026-12-03: Background motion vectors (the sky turns with the camera and ignores its movement).

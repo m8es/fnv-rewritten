@@ -280,6 +280,8 @@ pub struct Renderer {
     mesh_layout: wgpu::PipelineLayout,
     /// The pass that writes the finished scene to the picture.
     resolve: Resolve,
+    /// Gives the pixels nothing solid covers their motion.
+    background_motion: wgpu::RenderPipeline,
     /// The view-projection of the last frame drawn.
     prev_view_proj: Cell<Option<glam::Mat4>>,
     /// The target the scene is drawn in, remade when the size changes.
@@ -732,6 +734,8 @@ impl Renderer {
             }],
         });
         let resolve = Resolve::new(device, color_format);
+        let background_motion =
+            crate::resolve::background_motion(device, &frame_layout, DEPTH_FORMAT);
         Self {
             gpu,
             opaque,
@@ -747,6 +751,7 @@ impl Renderer {
             mesh_shader: shader,
             mesh_layout: layout,
             resolve,
+            background_motion,
             prev_view_proj: Cell::new(None),
             scene_target: RefCell::new(None),
             sky,
@@ -1480,6 +1485,10 @@ impl Renderer {
                 self.draw_phase(&mut pass, model, phase);
             }
         }
+        // Last: motion for what is still at the far depth.
+        pass.set_pipeline(&self.background_motion);
+        pass.set_bind_group(0, &self.frame_group, &[]);
+        pass.draw(0..3, 0..1);
         drop(pass);
         self.resolve.draw(encoder, scene, output);
     }

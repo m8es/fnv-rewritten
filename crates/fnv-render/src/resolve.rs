@@ -24,8 +24,10 @@
 //! to the right) and heights (y, down). So a pixel at `uv` was at
 //! `uv - motion` one frame ago. Temporal passes (DLSS, anti-aliasing,
 //! motion blur) are built on this. Camera jitter is left out of it. So
-//! far everything drawn is static, so the motion is the camera's; the
-//! sky and see-through surfaces write none (zero).
+//! far everything drawn is static, so the motion is the camera's.
+//! See-through surfaces write none; pixels nothing solid covers get the
+//! motion of something infinitely far away (the sky turning with the
+//! camera) from a last full-screen draw (`background_motion.wgsl`).
 //!
 //! Solid surfaces also write their world-space normal ([`NORMAL_FORMAT`],
 //! packed from -1..1 into 0..1) and their own colour before lighting
@@ -83,6 +85,75 @@ pub(crate) struct SceneTarget {
     /// colour (in the order of [`EXTRA_FORMATS`]).
     pub extras: [(wgpu::Texture, wgpu::TextureView); 3],
     group: wgpu::BindGroup,
+}
+
+/// The pipeline that gives the background its motion: a full-screen
+/// triangle at the far depth, kept where the depth is still the far
+/// depth, writing the motion target only. `frame_layout` is the layout of
+/// the frame uniforms' bind group.
+pub(crate) fn background_motion(
+    device: &wgpu::Device,
+    frame_layout: &wgpu::BindGroupLayout,
+    depth_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("background motion"),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("frame.wgsl"),
+                include_str!("background_motion.wgsl")
+            )
+            .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("background motion"),
+        bind_group_layouts: &[Some(frame_layout)],
+        immediate_size: 0,
+    });
+    let unwritten = |format| {
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::empty(),
+        })
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("background motion"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth_format,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Equal),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[
+                unwritten(SCENE_FORMAT),
+                Some(wgpu::ColorTargetState {
+                    format: MOTION_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+                unwritten(NORMAL_FORMAT),
+                unwritten(ALBEDO_FORMAT),
+            ],
+            compilation_options: Default::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 impl Resolve {
