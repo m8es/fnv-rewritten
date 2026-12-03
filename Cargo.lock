@@ -41,6 +41,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv-jobs"
+version = "0.1.0"
+
+[[package]]
 name = "fnv-nif"
 version = "0.1.0"
 dependencies = [

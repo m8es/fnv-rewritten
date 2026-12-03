@@ -1,0 +1,8 @@
+[package]
+name = "fnv-jobs"
+description = "Prioritised background job system for streaming and asset work"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
