@@ -1,4 +1,4 @@
-//! Actors' faction membership.
+//! Actors' faction membership and perks.
 //!
 //! An actor is a placed reference whose base object is an NPC or a
 //! creature. Its factions start as the base record's list and are read
@@ -11,19 +11,29 @@
 //!   the rank of one that already is); `RemoveFromFaction` ends the
 //!   membership.
 //!
-//! Not handled yet: actors that take their factions from a template, and
+//! * Perks: an actor has a rank in each perk it holds, in two separate
+//!   lists (its own, and the "alternate" list used for perks a companion
+//!   gives the player's team). `AddPerk` raises the rank by one unless the
+//!   perk is already at its last rank, and answers with the rank the actor
+//!   then has. `HasPerk` is 1 for any rank above 0.
+//!
+//! Not handled yet: `RemovePerk` (whether it takes one rank or all is not
+//! established), perk effects, actors that take their factions from a template, and
 //! the original's one-entry `GetInFaction` cache (which can return a stale
 //! answer for the same actor and faction asked twice in a row).
 
 use crate::Game;
 use fnv_esm::{GlobalFormId, RecordType};
-use fnv_records::{Creature, Npc};
+use fnv_records::{Creature, Npc, Perk};
 
 /// Script-visible state of one actor.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ActorState {
     /// Factions and the actor's rank in each.
     pub factions: Vec<(GlobalFormId, i8)>,
+    /// Perks and the actor's rank in each: its own list, then the
+    /// alternate list.
+    pub perks: [Vec<(GlobalFormId, u8)>; 2],
 }
 
 impl ActorState {
@@ -57,6 +67,43 @@ impl Game<'_> {
             self.actors.insert(id, state);
         }
         self.actors.get_mut(&id)
+    }
+
+    /// The actor's rank in a perk (0 without it, or if `id` is not an
+    /// actor), from its own list or the alternate one.
+    pub fn perk_rank(&mut self, id: GlobalFormId, perk: GlobalFormId, alternate: bool) -> u8 {
+        self.actor(id)
+            .and_then(|a| a.perks[alternate as usize].iter().find(|(p, _)| *p == perk))
+            .map_or(0, |&(_, rank)| rank)
+    }
+
+    /// `AddPerk`: one more rank, up to the perk's number of ranks. Returns
+    /// the rank the actor has afterwards; `None` if `id` is not an actor
+    /// or `perk` is not a perk.
+    pub fn add_perk(
+        &mut self,
+        id: GlobalFormId,
+        perk: GlobalFormId,
+        alternate: bool,
+    ) -> Option<u8> {
+        let ranks = {
+            let (owner, rec) = self.lo.get(perk).ok()??;
+            if rec.record_type() != RecordType::Perk {
+                return None;
+            }
+            // A perk record that does not parse has no ranks to give.
+            Perk::parse(&rec, owner).map_or(0, |p| p.ranks)
+        };
+        let list = &mut self.actor(id)?.perks[alternate as usize];
+        let rank = list.iter().find(|(p, _)| *p == perk).map_or(0, |e| e.1);
+        if ranks <= rank {
+            return Some(rank);
+        }
+        match list.iter_mut().find(|(p, _)| *p == perk) {
+            Some(entry) => entry.1 = rank + 1,
+            None => list.push((perk, rank + 1)),
+        }
+        Some(rank + 1)
     }
 
     /// `AddToFaction`. False if `id` is not an actor.

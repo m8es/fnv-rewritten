@@ -47,8 +47,9 @@
 //! | `ref.IsInList list` | 1 if the reference's base object is in the list |
 //! | `ShowMessage`, `PlaySound`, `ApplyImageSpaceModifier`, `RemoveImageSpaceModifier` | recorded as [`crate::events`] |
 //! | `GetSecondsPassed` | time since the script last ran (see [`crate::schedule`]) |
+//! | `ref.AddPerk perk [alternate]` / `ref.HasPerk perk [alternate]` | perk ranks |
 //!
-//! The faction commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
+//! The faction and perk commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
 //! commands [`crate::reputation`] and the reference commands
 //! [`crate::references`]. As condition functions, the `Get…` ones among the
 //! reference and inventory commands answer for the reference the
@@ -71,7 +72,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 58] {
+fn table<'a>() -> [Command<'a>; 60] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -107,6 +108,8 @@ fn table<'a>() -> [Command<'a>; 58] {
         ("GetLinkedRef", get_linked_ref, None),
         ("AddFormToFormList", add_form_to_form_list, None),
         ("IsInList", is_in_list, Some(c_is_in_list)),
+        ("AddPerk", add_perk, None),
+        ("HasPerk", has_perk, Some(c_has_perk)),
         ("AddToFaction", add_to_faction, None),
         ("RemoveFromFaction", remove_from_faction, None),
         ("GetInFaction", get_in_faction, Some(c_get_in_faction)),
@@ -843,4 +846,38 @@ fn move_to(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
         g.move_to(id, target, offset);
     }
     Some(0.0)
+}
+
+/// The optional "alternate list" flag of the perk commands.
+fn alternate_arg(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<bool> {
+    Some(match call.args.get(1) {
+        Some(arg) => g.arg_number(call.script, Some(arg))? != 0.0,
+        None => false,
+    })
+}
+
+fn add_perk(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let perk = g.arg_form(call.script, call.args.first())?;
+    let alternate = alternate_arg(g, call)?;
+    let rank = g
+        .target(call.on)
+        .and_then(|actor| g.add_perk(actor, perk, alternate));
+    Some(rank.map_or(0.0, f64::from))
+}
+
+fn has_perk(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let perk = g.arg_form(call.script, call.args.first())?;
+    let alternate = alternate_arg(g, call)?;
+    let actor = g.target(call.on);
+    Some(flag(
+        actor.is_some_and(|a| g.perk_rank(a, perk, alternate) > 0),
+    ))
+}
+
+fn c_has_perk(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let perk = param_form(g, on.plugin, p[0]);
+    flag(
+        on.reference
+            .is_some_and(|a| g.perk_rank(a, perk, p[1] != 0) > 0),
+    )
 }

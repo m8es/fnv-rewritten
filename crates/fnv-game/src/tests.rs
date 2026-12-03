@@ -34,6 +34,8 @@ const PLAY_SOUND: u16 = 0x101B;
 const APPLY_IMAGE_SPACE_MODIFIER: u16 = 0x101C;
 const MOVE_TO: u16 = 0x101D;
 const SET_POS: u16 = 0x101E;
+const ADD_PERK: u16 = 0x101F;
+const HAS_PERK: u16 = 0x1020;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -52,6 +54,7 @@ const ITEM_LIST: u32 = 0x8C0;
 const CHEST_REF: u32 = 0x8D0;
 const LOOSE_CAPS_REF: u32 = 0x8D8;
 const SOUND: u32 = 0x910;
+const TWO_RANK_PERK: u32 = 0x920;
 const VAULT_A: u32 = 0xA00;
 const IN_A1: u32 = 0xA01;
 const IN_A2: u32 = 0xA02;
@@ -119,6 +122,8 @@ fn tables() -> ExeTables {
         (APPLY_IMAGE_SPACE_MODIFIER, "ApplyImageSpaceModifier", &[0]),
         (MOVE_TO, "MoveToMarker", &[0, 1, 1, 1]),
         (SET_POS, "SetPos", &[1, 1]),
+        (ADD_PERK, "AddPerk", &[0, 1]),
+        (HAS_PERK, "HasPerk", &[0, 1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -438,6 +443,13 @@ fn load_order() -> LoadOrder {
     b.extend(sub(b"INDX", &130i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[0]));
     b.extend(script_subs(&result130, &[IN_B, OUT_2, IN_A2]));
+    // Stage 140: guard.AddPerk perk 0, three times (the perk has two ranks).
+    let mut result140 = call_on_with(1, ADD_PERK, 2, &[0]);
+    result140.extend(call_on_with(1, ADD_PERK, 2, &[0]));
+    result140.extend(call_on_with(1, ADD_PERK, 2, &[0]));
+    b.extend(sub(b"INDX", &140i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&result140, &[GUARD_REF, TWO_RANK_PERK]));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -505,6 +517,12 @@ fn load_order() -> LoadOrder {
         GUARD_REF,
         &sub(b"NAME", &GUARD_BASE.to_le_bytes()),
     ));
+    // A perk with two ranks (DATA: not a trait, level 2, 2 ranks, playable).
+    file.extend(record(
+        b"PERK",
+        TWO_RANK_PERK,
+        &sub(b"DATA", &[0, 2, 2, 1, 0]),
+    ));
     file.extend(record(b"FACT", TOWN_FACTION, &[]));
     file.extend(record(b"FACT", GANG_FACTION, &[]));
     // The plugin sets the size-2 bump; the size-1 bump is the executable's.
@@ -546,7 +564,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 29, "every named command the table has");
+    assert_eq!(g.command_count(), 31, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -1249,4 +1267,68 @@ fn moving_references() {
         !g.move_to(id(IN_A1), id(QUEST_A), [0.0; 3]),
         "not a reference"
     );
+}
+
+#[test]
+fn perks() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let (guard, perk) = (GlobalFormId(GUARD_REF), GlobalFormId(TWO_RANK_PERK));
+    assert_eq!(g.perk_rank(guard, perk, false), 0);
+
+    // Three AddPerk calls stop at the perk's two ranks.
+    assert!(g.set_stage(B, 140));
+    assert_eq!(g.perk_rank(guard, perk, false), 2);
+    assert_eq!(g.add_perk(guard, perk, false), Some(2));
+    assert!(g.missing.is_empty() && g.halts.is_empty());
+
+    // The alternate list is separate.
+    assert_eq!(g.perk_rank(guard, perk, true), 0);
+    assert_eq!(g.add_perk(guard, perk, true), Some(1));
+    assert_eq!(
+        (
+            g.perk_rank(guard, perk, true),
+            g.perk_rank(guard, perk, false)
+        ),
+        (1, 2)
+    );
+
+    assert_eq!(
+        g.add_perk(GlobalFormId(CHEST_REF), perk, false),
+        None,
+        "not an actor"
+    );
+    assert_eq!(
+        g.add_perk(guard, GlobalFormId(CAPS), false),
+        None,
+        "not a perk"
+    );
+    assert_eq!(g.perk_rank(GlobalFormId(CHEST_REF), perk, false), 0);
+
+    // HasPerk as a condition on the guard.
+    let hedr = {
+        let mut h = 1.34f32.to_le_bytes().to_vec();
+        h.extend_from_slice(&[0; 8]);
+        h
+    };
+    let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+    file.extend(record(
+        b"QUST",
+        0x900,
+        &condition(false, 1.0, HAS_PERK, [TWO_RANK_PERK, 0], false),
+    ));
+    let mut other = LoadOrder::new();
+    other
+        .add("C.esm", Plugin::from_bytes(file).unwrap())
+        .unwrap();
+    let p = other.plugin(0).unwrap();
+    let mut conditions = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            conditions = Quest::parse(r, p)?.conditions;
+            Ok(())
+        })
+        .unwrap();
+    assert!(g.conditions_hold(0, Some(guard), &conditions));
+    assert!(!g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &conditions));
 }

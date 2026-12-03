@@ -102,6 +102,8 @@ to reach them.
 - [x] Moving references: MoveTo (MoveToMarker), SetPos, GetPos, GetAngle. Coverage: 53.8%.
 - [ ] Movement follow-ups: SetAngle (rules to verify), references that cannot be moved, PlaceAtMe (run-time
       references), MarkForDelete.
+- [x] Perk ranks per actor: AddPerk, HasPerk (own and alternate lists). Coverage: 54.3%.
+- [ ] RemovePerk (one rank or all: to verify), perk effects.
 - [ ] Next by use across all scripts: actor life state (GetDead/KillActor/ResurrectActor: essential actors,
       "starts dead"), actor values, SetFactionRank/ModFactionRank (rules to verify), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
       GetLinkedRef, MarkForDelete, GetSelf/GetActionRef/IsActionRef (needs activation events), messages
@@ -487,3 +489,6 @@ to reach them.
 - 2026-12-03: The benchmark also reports the CPU share of each frame (preparing and submitting), so the
   owner's run shows whether the CPU side or the GPU is the limit. Installed on the PC: build 73dcd6b with
   the "FNV Rewritten - Benchmark" MO2 entry.
+- 2026-12-03: Perks. An actor keeps a rank per perk in two lists (its own and an alternate one selected by
+  the commands' optional flag). AddPerk adds one rank while below the perk's rank count and returns the
+  resulting rank; HasPerk is rank > 0.
