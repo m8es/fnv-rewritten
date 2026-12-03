@@ -1,7 +1,13 @@
 # fnv-engine
 
-A personal research project: a 64-bit engine for Fallout: New Vegas, written in Rust, that runs on the
-player's own game data and loads existing mods.
+An open-source, 64-bit engine for Fallout: New Vegas, written in Rust. It runs on your own copy of
+the game's data and aims to load existing mods, including ones that depend on NVSE, through a
+built-in 64-bit script extender (FNVSE64).
+
+> **You need to own Fallout: New Vegas** (the Steam PC release). This project contains no game files,
+> assets or code from the game, and it never will. It is not affiliated with or endorsed by
+> Bethesda Softworks, ZeniMax, Microsoft or Obsidian Entertainment. Fallout and related names are
+> trademarks of their respective owners.
 
 The behaviour reference is the matching decompilation at
 [momusdigital/fnv_decomp](https://github.com/momusdigital/fnv_decomp) (Steam 1.4.0.525). This repository
@@ -75,7 +81,29 @@ The engine ships a built-in, 64-bit successor to NVSE, designed in from the star
   in-tree ports of key plugins, a test run against curated popular mods.
 - **Vertical slice**: Doc Mitchell's house through Goodsprings, playable end to end.
 
-## Ground rules
+## Building
 
-- Never commit game data, executables, or bytes from them.
-- Keep this repository private while it contains logic ported closely from the decomp.
+1. Install Rust from [rustup.rs](https://rustup.rs). The repository pins the compiler version, so
+   rustup fetches the right one automatically.
+2. `cargo build --release`
+3. Point the tools at your install, for example on Windows:
+   ```
+   set FNV_DATA=C:\Program Files (x86)\Steam\steamapps\common\Fallout New Vegas\Data
+   target\release\fnvtool info
+   target\release\meshview meshes\architecture\goodsprings\gsprospectorsaloon.nif
+   ```
+4. `cargo test` runs everything that needs no game files. `cargo test --release -- --ignored`
+   additionally checks every reader against your install (set `FNV_DATA`, and `FNV_EXE` for the
+   script tables).
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: the clean-room
+rule and "no game data in the repository" are strict.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in this work, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.

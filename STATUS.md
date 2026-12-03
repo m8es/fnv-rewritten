@@ -157,3 +157,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   visually). glam 0.34 reorganised its camera API, so look-at/perspective are implemented locally.
 - 2026-12-03: `meshview` + `fnv_render::Gpu::for_window`. Headless `--png` verified here; the window
   path needs a real display (owner's PC). `fnv-install` now shared by fnvtool and meshview.
+- 2026-12-03: Prepared for public release at the owner's request: MIT OR Apache-2.0 license files,
+  README disclaimer/build/contributing/license sections, CONTRIBUTING.md (no game content, clean-room
+  rule, quality bar), CLAUDE.md switched from "keep private" to clean-room rules. Audit: no game data
+  in history; decomp-derived items are compatibility facts (table addresses, opcode ranges, quirks).

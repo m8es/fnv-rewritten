@@ -1,6 +1,6 @@
 # Working rules for this repository
 
-Personal research project: a 64-bit Rust engine for Fallout: New Vegas. See `README.md` for the roadmap
+Public open-source project (MIT OR Apache-2.0): a 64-bit Rust engine for Fallout: New Vegas. See `README.md` for the roadmap
 and `STATUS.md` for where work stands. Work runs continuously in one long session; keep commits small so progress is never lost.
 
 ## Each session
@@ -18,8 +18,11 @@ and `STATUS.md` for where work stands. Work runs continuously in one long sessio
 ## Reference material
 
 - Behaviour reference: the matching decompilation at https://github.com/momusdigital/fnv_decomp
-  (clone with `--depth 1`; read `src/` and `include/` for class layouts, formulas and file formats).
-  Port logic into idiomatic Rust; don't transliterate C++ line by line.
+  (clone with `--depth 1`). Clean-room rule: read it to learn *what* the game does (formats,
+  formulas, ordering, quirks, addresses), then write original Rust from that understanding. Never
+  copy, translate or closely paraphrase its C++, and never paste it into this repository. Facts
+  needed for compatibility (addresses, opcode numbers, field layouts) are fine, with a comment
+  saying what they are.
 - Game data lives only on the owner's PC (`E:\SteamLibrary\steamapps\common\Fallout New Vegas\Data`).
   Cloud sessions don't have it, so test with synthetic data built in the tests. Code that needs real
   files reads them from the `FNV_DATA` environment variable and is skipped (`#[ignore]` or an early
@@ -58,7 +61,8 @@ The owner wants this extremely organised, efficient, stable, optimised and bug-f
 ## Hard rules
 
 - Never commit game data, executables, BSA/ESM contents, extracted assets or bytes from them.
-- Keep the repository private: it contains logic ported from the decomp.
+- The repository is public. Nothing from the game (files, bytes, extracted text, renders of game
+  assets) and nothing copied from the decomp or other unlicensed sources (e.g. xNVSE) goes in it.
 - Match the game's behaviour, including its quirks (e.g. zlib checksums are not verified because the
   game's patched zlib doesn't verify them, and shipped data depends on that).
 - Prefer the standard library; add a crate only when it saves real work, and note why in the log.
