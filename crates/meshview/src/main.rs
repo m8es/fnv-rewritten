@@ -22,6 +22,10 @@
 //! F toggles fly mode: W/A/S/D move, Q/E down/up, Shift is faster,
 //! left-drag looks around, wheel changes speed. Esc quits.
 //! ```
+//!
+//! Messages also go to `meshview.log` next to the executable, so a run
+//! started from a launcher (such as Mod Organizer 2) that closes its
+//! console still leaves a record.
 
 #![forbid(unsafe_code)]
 
@@ -42,6 +46,31 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
+
+/// The log file beside the executable, opened (and emptied) on first use.
+fn log_file() -> Option<&'static std::sync::Mutex<std::fs::File>> {
+    static FILE: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> =
+        std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        let path = std::env::current_exe().ok()?.with_file_name("meshview.log");
+        std::fs::File::create(path).ok().map(std::sync::Mutex::new)
+    })
+    .as_ref()
+}
+
+/// Write a line to stderr and to the log file.
+macro_rules! log {
+    ($($arg:tt)*) => {{
+        let line = format!($($arg)*);
+        eprintln!("{line}");
+        if let Some(f) = log_file() {
+            if let Ok(mut f) = f.lock() {
+                use std::io::Write;
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }};
+}
 
 enum View {
     Mesh(String),
@@ -267,7 +296,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         let (found, stats) =
             fnv_world::scene::assemble_instanced(&lo, &index, &vfs, &mut cache, *cell)
                 .map_err(|e| e.to_string())?;
-        eprintln!(
+        log!(
             "cell {cell}: {} references, {} placed, {} missing meshes",
             stats.references,
             stats.placed,
@@ -295,7 +324,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         }
     }
     let copies: usize = groups.values().map(|g| g.placements.len()).sum();
-    eprintln!(
+    log!(
         "loaded {} cells: {} unique meshes drawn {copies} times, {} terrain batches, in {:.2?}",
         cells.len(),
         groups.len(),
@@ -349,7 +378,7 @@ fn exterior_sky(
     };
     let weather = fnv_records::Weather::parse(&r, o).map_err(|e| e.to_string())?;
     let sun = climate.map_or([6.0, 8.0, 18.0, 20.0], |c| c.sun_times);
-    eprintln!(
+    log!(
         "sky: weather {} at {:.1}h",
         weather.editor_id.as_deref().unwrap_or("?"),
         args.hour
@@ -448,7 +477,7 @@ fn lighting(src: &Source) -> Lighting {
 
 fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     let gpu = Gpu::headless().map_err(|e| e.to_string())?;
-    eprintln!("rendering on {}", gpu.adapter_name());
+    log!("rendering on {}", gpu.adapter_name());
     let r = Renderer::new(gpu, COLOR_FORMAT);
     let model = build_model(&r, src);
     let orbit = OrbitCamera::framing(model.bounds_min, model.bounds_max);
@@ -744,7 +773,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("meshview: {e}");
+            log!("meshview: {e}");
             ExitCode::FAILURE
         }
     }
