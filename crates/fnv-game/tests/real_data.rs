@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        40,
+        41,
         "every implemented command is in the table"
     );
 
@@ -48,6 +48,23 @@ fn every_stage_of_every_quest_can_be_set() {
         q.locals
     );
     assert!(!game.quest(vcg00).unwrap().running, "StopQuest VCG00 ran");
+
+    // A minute of 60 fps frames in a fresh game: quest scripts take their
+    // turns, spread over frames by their starting countdowns.
+    let mut game = Game::new(&lo, &tables).unwrap();
+    let (mut runs, mut busiest) = (0usize, 0usize);
+    let start = std::time::Instant::now();
+    for _ in 0..3600 {
+        let ran = game.tick(1.0 / 60.0);
+        runs += ran;
+        busiest = busiest.max(ran);
+    }
+    eprintln!(
+        "60 s of frames: {runs} quest script runs, at most {busiest} in one frame, {:?} per frame; halts {:?}",
+        start.elapsed() / 3600,
+        game.halts
+    );
+    assert!(runs > 100 && busiest < runs / 4);
 
     // Every stage of every quest, in a fresh game.
     let mut game = Game::new(&lo, &tables).unwrap();

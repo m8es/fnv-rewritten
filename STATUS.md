@@ -46,8 +46,13 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       GetItemCount, with form lists.
 - [ ] Inventory follow-ups: leveled items (AddItem argument and base-record entries), actors that use a
       template's inventory, negative AddItem counts (behaviour to verify), AddItemHealthPercent, equipping.
+- [x] Quest script scheduling (`fnv_game::schedule`): `Game::tick`, countdown per quest, the original's
+      staggered starting countdowns, GetSecondsPassed.
+- [ ] Scheduling follow-ups: MenuMode blocks, quest list order (form ID order used now), confirm
+      `fQuestScriptDelayTime` = 5 on the owner's PC (`GetGS fQuestScriptDelayTime`), a fnvbench entry for
+      `Game::tick` with a regression gate.
 - [ ] Also: GetReputation/SetReputation (rules to verify), ShowMap (map marker state), RemoveSpell/AddSpell;
-      quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings per
+      NVSE `while`/arrays/strings per
       docs/fnvse64.md.
 - [x] Conditions run on their subject or on the reference they name; GetDisabled, GetDestroyed, GetLocked,
       GetLockLevel and GetItemCount as condition functions.
@@ -398,3 +403,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Factions. Membership changes belong to the reference (the base record's SNAM list is the
   start). GetFactionRank is -1 for a non-member or non-actor. The original keeps a one-entry cache of the
   last GetInFaction (reference, faction) answer; not reproduced. Coverage of all script calls: 41.8%.
+- 2026-12-03: Quest script scheduling. Each frame every running quest's script is offered a run; a countdown
+  above zero is reduced by the frame time (which also accumulates as the script's seconds-passed) and blocks
+  the run while above zero; after a run the quest delay, or fQuestScriptDelayTime when that is zero, is
+  added and seconds-passed resets. Starting countdowns are staggered by a counter of loaded quest-type
+  scripts (low 8 bits select halvings of the default). fQuestScriptDelayTime is not in FalloutNV.esm (5 s
+  per the GECK documentation). A simulated minute at 60 fps over FalloutNV.esm: 6,984 script runs, at most 5
+  in a frame, 6.8 microseconds per frame, no halts.

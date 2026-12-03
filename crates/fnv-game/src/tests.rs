@@ -248,7 +248,10 @@ fn load_order() -> LoadOrder {
     gamemode.extend(call(SET_STAGE, &[1], &[10]));
     gamemode.extend(stmt(0x11, &[]));
     let mut scpt = sub(b"EDID", b"QuestAScript\0");
-    scpt.extend(sub(b"SCHR", &[0; 20]));
+    // A quest-type script.
+    let mut schr = [0u8; 20];
+    schr[16] = 1;
+    scpt.extend(sub(b"SCHR", &schr));
     scpt.extend(sub(b"SCDA", &gamemode));
     scpt.extend(sub(b"SLSD", &slsd));
     scpt.extend(sub(b"SCVR", b"fTimer\0"));
@@ -917,4 +920,50 @@ fn factions() {
     assert!(g.conditions_hold(0, Some(guard), &conditions));
     assert!(!g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &conditions));
     assert!(g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &conditions[1..]));
+}
+
+#[test]
+fn quest_scripts_run_on_their_delay() {
+    use crate::schedule::initial_countdown;
+    assert_eq!(initial_countdown(0, 5.0), 5.0);
+    assert_eq!(initial_countdown(1, 5.0), 2.5);
+    assert_eq!(initial_countdown(2, 5.0), 1.25);
+    assert_eq!(initial_countdown(3, 5.0), 3.75);
+    assert_eq!(
+        initial_countdown(256, 5.0),
+        5.0,
+        "only the low 8 bits count"
+    );
+
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let timer = |g: &Game<'_>| g.quest(A).unwrap().locals.get(1).unwrap();
+    assert_eq!(g.default_quest_delay(), 5.0);
+    assert_eq!(g.quest(A).unwrap().countdown, 5.0, "the first quest script");
+
+    // Four seconds pass without a run; the fifth brings one.
+    for _ in 0..4 {
+        assert_eq!(g.tick(1.0), 0);
+    }
+    assert_eq!((timer(&g), g.quest(A).unwrap().seconds_passed), (0.0, 4.0));
+    assert_eq!(g.seconds_passed(), 1.0, "outside quest scripts: the frame");
+    assert_eq!(g.tick(1.0), 1);
+    let a = g.quest(A).unwrap();
+    // The run added 1, then its `SetStage A 10` result set the timer to 7.
+    assert_eq!((timer(&g), a.countdown, a.seconds_passed), (7.0, 5.0, 0.0));
+
+    // The chain of stage results also stopped quest A; start it again.
+    assert!(!a.running && g.start_quest(A));
+
+    // A quest delay replaces the default from the next run on.
+    assert!(g.set_quest_delay(A, 0.5));
+    assert_eq!(g.tick(5.0), 1);
+    assert_eq!(g.quest(A).unwrap().countdown, 0.5);
+    assert_eq!((g.tick(0.25), g.tick(0.25)), (0, 1));
+    assert_eq!(timer(&g), 9.0);
+
+    // A stopped quest's script does not run, and its countdown waits.
+    assert!(g.stop_quest(A));
+    assert_eq!(g.tick(10.0), 0);
+    assert_eq!((timer(&g), g.quest(A).unwrap().countdown), (9.0, 0.5));
 }

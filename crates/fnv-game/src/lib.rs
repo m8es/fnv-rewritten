@@ -39,8 +39,9 @@ pub mod commands;
 pub mod inventory;
 pub mod references;
 pub mod reputation;
+pub mod schedule;
 
-use fnv_esm::script::{EmbeddedScript, ScriptRef};
+use fnv_esm::script::{EmbeddedScript, ScriptHeader, ScriptRef, ScriptType};
 use fnv_esm::{FormId, GlobalFormId, LoadOrder, RecordType};
 use fnv_records::{Condition, GameSetting, Global, Operand, Quest, Reputation};
 use fnv_script::program::Program;
@@ -113,6 +114,10 @@ pub struct QuestState {
     /// State of each objective of `def.objectives`.
     objectives: Vec<ObjectiveState>,
     script: Option<Rc<QuestScript>>,
+    /// Seconds until the quest script runs again (see [`schedule`]).
+    pub countdown: f32,
+    /// Seconds gathered since the script last ran.
+    pub seconds_passed: f32,
     /// The quest script's variables.
     pub locals: Locals,
 }
@@ -232,6 +237,12 @@ pub struct Game<'a> {
     /// Inventories of the holders scripts have asked about or changed.
     inventories: HashMap<GlobalFormId, HashMap<GlobalFormId, i32>>,
     frames: Vec<Frame>,
+    /// Quests in the order their scripts get their turn each frame.
+    quest_order: Vec<GlobalFormId>,
+    /// The `GameMode` block type, if the executable's table has it.
+    game_mode: Option<u16>,
+    /// Length of the current frame in seconds.
+    frame_seconds: f32,
     /// Commands called without an implementation, with how often.
     pub missing: BTreeMap<u16, u64>,
     /// Condition functions (by function index) evaluated without an
@@ -261,10 +272,14 @@ impl<'a> Game<'a> {
             actors: HashMap::new(),
             inventories: HashMap::new(),
             frames: Vec::new(),
+            quest_order: Vec::new(),
+            game_mode: fnv_script::program::block_type(tables, "GameMode"),
+            frame_seconds: 0.0,
             missing: BTreeMap::new(),
             missing_conditions: BTreeMap::new(),
             halts: BTreeMap::new(),
         };
+        let (mut load_number, mut quest_scripts) = (HashMap::new(), 0u32);
         // In load order, so a later plugin's version replaces an earlier one.
         for owner in lo.plugins() {
             let plugin = owner.global_index();
@@ -273,6 +288,19 @@ impl<'a> Game<'a> {
                     RecordType::Glob => {
                         let g = Global::parse(r, owner)?;
                         game.globals.insert(owner.resolve(r.form_id), g.value);
+                    }
+                    RecordType::Scpt => {
+                        // Quest scripts are numbered as they load, for
+                        // their starting countdown.
+                        let subs = r.subrecords()?;
+                        let header = subs
+                            .iter()
+                            .find(|s| &s.sig.0 == b"SCHR")
+                            .and_then(|s| ScriptHeader::parse(&s.data).ok());
+                        if header.is_some_and(|h| h.script_type == ScriptType::Quest) {
+                            load_number.insert(owner.resolve(r.form_id), quest_scripts);
+                            quest_scripts += 1;
+                        }
                     }
                     RecordType::Gmst => {
                         let g = GameSetting::parse(r, owner)?;
@@ -303,6 +331,8 @@ impl<'a> Game<'a> {
                                 .collect(),
                             objectives: vec![ObjectiveState::Dormant; def.objectives.len()],
                             script: None,
+                            countdown: 0.0,
+                            seconds_passed: 0.0,
                             locals: Locals::default(),
                             def,
                         };
@@ -333,7 +363,14 @@ impl<'a> Game<'a> {
             let Ok(program) = Program::compile(tables, &script) else {
                 continue;
             };
+            let default_delay = game.default_quest_delay();
             if let Some(q) = game.quests.get_mut(&quest) {
+                q.countdown = match load_number.get(&script_id) {
+                    Some(n) if default_delay > 0.0 => {
+                        schedule::initial_countdown(*n, default_delay)
+                    }
+                    _ => 0.0,
+                };
                 q.locals = Locals::for_script(&script);
                 q.script = Some(Rc::new(QuestScript {
                     script,
@@ -342,6 +379,8 @@ impl<'a> Game<'a> {
                 }));
             }
         }
+        game.quest_order = game.quests.keys().copied().collect();
+        game.quest_order.sort_unstable();
         Ok(game)
     }
 

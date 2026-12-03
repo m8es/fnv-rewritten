@@ -37,6 +37,7 @@
 //! | `ref.GetItemCount item` | how many the reference holds |
 //! | `ref.AddToFaction faction rank` / `ref.RemoveFromFaction faction` | changes membership |
 //! | `ref.GetInFaction faction` / `ref.GetFactionRank faction` | 1 for a member / the rank or -1 |
+//! | `GetSecondsPassed` | time since the script last ran (see [`crate::schedule`]) |
 //!
 //! The faction commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
 //! commands [`crate::reputation`] and the reference commands
@@ -59,12 +60,13 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 40] {
+fn table<'a>() -> [Command<'a>; 41] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
         ("AddReputationExact", add_reputation_exact, None),
         ("RemoveReputationExact", remove_reputation_exact, None),
+        ("GetSecondsPassed", get_seconds_passed, None),
         ("AddToFaction", add_to_faction, None),
         ("RemoveFromFaction", remove_from_faction, None),
         ("GetInFaction", get_in_faction, Some(c_get_in_faction)),
@@ -579,4 +581,8 @@ fn get_faction_rank(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
 fn c_get_faction_rank(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
     let faction = param_form(g, on.plugin, p[0]);
     rank_in(g, on.reference, faction).map_or(-1.0, f64::from)
+}
+
+fn get_seconds_passed(g: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
+    Some(g.seconds_passed() as f64)
 }
