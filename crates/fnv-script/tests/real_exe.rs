@@ -195,3 +195,104 @@ fn listings_match_the_source_text_line_for_line() {
     // `=` or `-` outside comments).
     assert!(exact * 1000 >= scripts * 999, "{exact}/{scripts}");
 }
+
+/// Every shipped script runs through the VM against a do-nothing world
+/// (commands, globals and other scripts' variables all read 0): no panics,
+/// and the only halts are the ones such a world must cause.
+#[test]
+#[ignore = "needs FNV_EXE and FNV_DATA"]
+fn every_script_runs_in_an_empty_world() {
+    use fnv_esm::script::EmbeddedScript;
+    use fnv_esm::{FormId, Plugin, Sig};
+    use fnv_script::vm::{CallSite, Host, Locals, Machine, Outcome};
+    struct Empty;
+    impl Host for Empty {
+        fn global(&mut self, _: FormId) -> Option<f64> {
+            Some(0.0)
+        }
+        fn set_global(&mut self, _: FormId, _: f32) -> bool {
+            true
+        }
+        fn variable(&mut self, _: FormId, _: u16) -> Option<f64> {
+            Some(0.0)
+        }
+        fn set_variable(&mut self, _: FormId, _: u16, _: f64) -> bool {
+            true
+        }
+        fn form_value(&mut self, f: FormId) -> f64 {
+            f.0 as f64
+        }
+        fn call(&mut self, _: &CallSite<'_>, _: &mut Locals) -> Option<f64> {
+            Some(0.0)
+        }
+    }
+    let (Some(exe), Some(data)) = (std::env::var_os("FNV_EXE"), std::env::var_os("FNV_DATA"))
+    else {
+        eprintln!("FNV_EXE / FNV_DATA not set; skipping");
+        return;
+    };
+    let t = ExeTables::from_exe(&std::fs::read(exe).unwrap()).unwrap();
+    let plugin = Plugin::open(std::path::Path::new(&data).join("FalloutNV.esm"))
+        .unwrap()
+        .unwrap();
+    let (mut runs, mut finished, mut returned) = (0usize, 0usize, 0usize);
+    let mut halts: std::collections::BTreeMap<String, usize> = Default::default();
+    plugin
+        .for_each_record(|_, r| {
+            let subs = r.subrecords()?;
+            if !subs.iter().any(|s| s.sig == Sig(*b"SCHR")) {
+                return Ok(());
+            }
+            for sc in EmbeddedScript::all_in(&subs)? {
+                let stmts: Option<Vec<_>> = sc
+                    .statements()?
+                    .iter()
+                    .map(|st| fnv_script::decode_stmt(&t, st.opcode, st.ref_index, st.data).ok())
+                    .collect();
+                let Some(stmts) = stmts else { continue };
+                // Each block on its own (from its `begin`), or the whole
+                // script when it has none (result scripts).
+                let mut starts: Vec<usize> = stmts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| matches!(s, fnv_script::Stmt::Begin { .. }))
+                    .map(|(i, _)| i)
+                    .collect();
+                if starts.is_empty() {
+                    starts.push(0);
+                }
+                for start in starts {
+                    let mut locals = Locals::for_script(&sc);
+                    let outcome = Machine {
+                        script: &sc,
+                        locals: &mut locals,
+                        host: &mut Empty,
+                        this: None,
+                    }
+                    .run(&stmts[start..]);
+                    runs += 1;
+                    match outcome {
+                        Outcome::Finished => finished += 1,
+                        Outcome::Returned => returned += 1,
+                        Outcome::Halted { error, .. } => {
+                            *halts.entry(error.to_string()).or_default() += 1
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    eprintln!("{runs} runs: {finished} finished, {returned} returned, halts {halts:?}");
+    assert!(runs > 15_000);
+    // With every value 0, the only possible errors are divisions by a
+    // variable or command result, and the three scripts with a broken `if`.
+    let allowed = [
+        "division by zero",
+        "expression does not reduce to one value",
+    ];
+    assert!(
+        halts.keys().all(|k| allowed.contains(&k.as_str())),
+        "{halts:?}"
+    );
+}

@@ -7,6 +7,7 @@ pub mod args;
 pub mod disasm;
 pub mod exe;
 pub mod expr;
+pub mod vm;
 
 pub use args::{decode_call, Arg, ArgError, Call, Value};
 pub use exe::{ExeError, ExeTables, ParamKind, RawCommand, RawParam};

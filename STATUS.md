@@ -21,6 +21,11 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Source-like disassembler (`fnv_script::disasm`, `fnvtool script`): statements as source-like text with
       EditorIDs, local names and other scripts' variable names; checked against SCTX line for line.
 - [ ] Split the GPU upload across frames so large scenes do not hitch when they arrive.
+- [x] Script VM, first slice (`fnv_script::vm`): typed expression evaluation, `set`, `if`/`elseif`/`else`/`endif`
+      by line counts with the ten-level flag stack, `return`, commands through a `Host` trait.
+- [ ] Script VM next: block dispatch (`begin` types and their arguments), a command registry with the first
+      real commands (GetStage/SetStage, GetGlobalValue, Enable/Disable, GetActorValue...), script instances
+      attached to quests and references, quest script delay; then NVSE `while`/arrays/strings per docs/fnvse64.md.
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
@@ -295,3 +300,11 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   look was turning the orbit camera instead of the fly camera; fixed. CI publishes a rolling `nightly`
   pre-release (owner-approved) that gets installed into the owner's MO2 tools folder. The windowed path
   cannot be exercised in the cloud workspace (no window surface under Xvfb); it is tested on the owner's PC.
+- 2026-12-03: Script VM first slice. Facts from the original runner: digit-only literals are 32-bit integer
+  operands, everything else doubles (so `7 / 2` = 3 but `var / 2` is a double division); int-int arithmetic
+  stays integer, comparisons/logic give integer 0/1, `%` truncates both sides, no short-circuit; divide or
+  mod by zero, operand underflow and leftover values stop the script run; operand stack 32; `if` keeps ten
+  nested flags (active, branch-taken), skipped statements are not interpreted, once a branch ran later
+  elseif conditions are not evaluated; `set` to short/long truncates, to a global stores a float. In real
+  data an if/elseif/else jump of N lands on the next else/elseif/endif at index+N+1. Smoke test: all 66,203
+  blocks/result scripts of FalloutNV.esm run in an empty world; only the 3 known broken `if`s halt.

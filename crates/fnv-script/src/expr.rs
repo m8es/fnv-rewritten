@@ -101,6 +101,10 @@ impl Op {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
+    /// A literal written with digits only. The game's evaluator keeps it as
+    /// a 32-bit integer, which makes `7 / 2` an integer division.
+    Integer(i32),
+    /// Any other number literal (`1.5`, `.5`), evaluated as a double.
     Number(f64),
     Value(Value),
     Op(Op),
@@ -202,10 +206,16 @@ pub fn decode_expr(tables: &ExeTables, bytes: &[u8]) -> Result<Expr, ExprError> 
             let text = std::str::from_utf8(&bytes[p..end])
                 .map_err(|_| ExprError::BadNumber { at: start })?;
             p = end;
-            Token::Number(
-                text.parse()
-                    .map_err(|_| ExprError::BadNumber { at: start })?,
-            )
+            if text.bytes().all(|b| b.is_ascii_digit()) {
+                // Longer digit runs than fit saturate, as the C library's
+                // text-to-long conversion does.
+                Token::Integer(text.parse().unwrap_or(i32::MAX))
+            } else {
+                Token::Number(
+                    text.parse()
+                        .map_err(|_| ExprError::BadNumber { at: start })?,
+                )
+            }
         } else if let Some(op) = {
             let end = bytes[p..]
                 .iter()
@@ -375,6 +385,7 @@ pub fn to_infix(expr: &Expr, name: &dyn Fn(&Value) -> String) -> String {
     let mut stack: Vec<(String, u8)> = Vec::new();
     for t in &expr.tokens {
         match t {
+            Token::Integer(n) => stack.push((n.to_string(), 9)),
             Token::Number(n) => stack.push((fmt_number(*n), 9)),
             Token::Value(v) => stack.push((name(v), 9)),
             Token::Op(op) if op.is_unary() => {
@@ -479,7 +490,7 @@ mod tests {
                     kind: b's',
                     index: 7
                 }),
-                Token::Number(0.0),
+                Token::Integer(0),
                 Token::Op(Op::Eq)
             ]
         );
@@ -506,7 +517,7 @@ mod tests {
                     index: 1
                 },
                 expr: Expr {
-                    tokens: vec![Token::Number(0.0)],
+                    tokens: vec![Token::Integer(0)],
                     stack_error: false
                 }
             }
