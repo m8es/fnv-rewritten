@@ -13,7 +13,13 @@ use fnv_records::{CellLighting, SkyColor, TimeOfDay, Weather};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkyState {
     pub sky_upper: [f32; 3],
+    pub sky_lower: [f32; 3],
     pub horizon: [f32; 3],
+    /// Sun disc colour, faded to black at night.
+    pub sun: [f32; 3],
+    /// Unit vector towards the sun along its daily arc (below the horizon
+    /// at night).
+    pub to_sun: [f32; 3],
     pub fog_color: [f32; 3],
     pub ambient: [f32; 3],
     pub sunlight: [f32; 3],
@@ -90,23 +96,38 @@ impl SkyState {
         let day_t = ((hour.rem_euclid(24.0) - rise) / (set - rise).max(1e-3)).clamp(0.0, 1.0);
         let angle = day_t * std::f32::consts::PI; // 0 east, π/2 noon, π west
         let elevation = angle.sin() * 70f32.to_radians();
-        let to_sun = if wt[0] >= 0.999 {
-            [0.3f32, -0.3, 0.9] // moon-ish fill from above at night
-        } else {
-            let (se, ce) = elevation.max(0.05).sin_cos();
-            [angle.cos() * ce, -angle.sin().abs() * ce * 0.5, se]
+        let arc = |e: f32| {
+            let (se, ce) = e.sin_cos();
+            let v = [angle.cos() * ce, -angle.sin().abs() * ce * 0.5, se];
+            let len = v.iter().map(|c| c * c).sum::<f32>().sqrt();
+            v.map(|c| c / len)
         };
-        let len = to_sun.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let to_light = if wt[0] >= 0.999 {
+            let v = [0.3f32, -0.3, 0.9]; // moon-ish fill from above at night
+            let len = v.iter().map(|c| c * c).sum::<f32>().sqrt();
+            v.map(|c| c / len)
+        } else {
+            arc(elevation.max(0.05))
+        };
+        // Outside the day the disc sits below the horizon.
+        let disc_elevation = if (rise..=set).contains(&hour.rem_euclid(24.0)) {
+            elevation
+        } else {
+            -0.3
+        };
         let night = wt[0];
         let fog_near = w.fog[0] + (w.fog[2] - w.fog[0]) * night;
         let fog_far = w.fog[1] + (w.fog[3] - w.fog[1]) * night;
         Self {
             sky_upper: blend(SkyColor::SkyUpper),
+            sky_lower: blend(SkyColor::SkyLower),
             horizon: blend(SkyColor::Horizon),
+            sun: blend(SkyColor::Sun).map(|c| c * (1.0 - night)),
+            to_sun: arc(disc_elevation),
             fog_color: blend(SkyColor::Fog),
             ambient: blend(SkyColor::Ambient),
             sunlight: blend(SkyColor::Sunlight),
-            light_direction: to_sun.map(|v| -v / len),
+            light_direction: to_light.map(|v| -v),
             fog_near,
             fog_far: fog_far.max(fog_near + 1.0),
         }
@@ -126,7 +147,10 @@ impl SkyState {
         let fog = srgb_to_linear(l.fog_color);
         Self {
             sky_upper: fog,
+            sky_lower: fog,
             horizon: fog,
+            sun: [0.0; 3],
+            to_sun: [0.0, 0.0, 1.0],
             fog_color: fog,
             ambient: srgb_to_linear(l.ambient),
             sunlight: srgb_to_linear(l.directional),
@@ -140,7 +164,10 @@ impl SkyState {
     pub fn lerp(&self, other: &SkyState, t: f32) -> SkyState {
         SkyState {
             sky_upper: mix(self.sky_upper, other.sky_upper, t),
+            sky_lower: mix(self.sky_lower, other.sky_lower, t),
             horizon: mix(self.horizon, other.horizon, t),
+            sun: mix(self.sun, other.sun, t),
+            to_sun: other.to_sun,
             fog_color: mix(self.fog_color, other.fog_color, t),
             ambient: mix(self.ambient, other.ambient, t),
             sunlight: mix(self.sunlight, other.sunlight, t),
@@ -208,5 +235,23 @@ mod tests {
             .sum::<f32>()
             .sqrt();
         assert!((len - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn sun_disc_crosses_the_sky_by_day_and_hides_at_night() {
+        let mut w = weather();
+        for t in 0..6 {
+            w.colors[SkyColor::Sun as usize][t] = [255, 255, 255];
+        }
+        let noon = SkyState::from_weather(&w, SUN, 13.0);
+        assert!(noon.to_sun[2] > 0.9 && noon.sun[0] > 0.9);
+        let morning = SkyState::from_weather(&w, SUN, 8.0);
+        assert!(
+            morning.to_sun[0] > 0.0 && morning.to_sun[2] > 0.0,
+            "east and up"
+        );
+        let night = SkyState::from_weather(&w, SUN, 2.0);
+        assert!(night.to_sun[2] < 0.0, "below the horizon");
+        assert_eq!(night.sun, [0.0; 3]);
     }
 }

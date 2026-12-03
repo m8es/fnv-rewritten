@@ -22,8 +22,22 @@ pub struct Lighting {
     /// Distance fog: colour, and the distances where it starts and is full.
     /// `None` disables fog.
     pub fog: Option<(Vec3, f32, f32)>,
-    /// Linear colour behind everything (the sky until there is a sky dome).
+    /// Linear colour behind everything where no sky is drawn.
     pub background: Vec3,
+    /// Sky dome behind the scene (exteriors); `None` leaves the background.
+    pub sky: Option<Sky>,
+}
+
+/// Sky dome colours (linear RGB) and the sun.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sky {
+    pub upper: Vec3,
+    pub lower: Vec3,
+    pub horizon: Vec3,
+    /// Sun disc colour; black hides it.
+    pub sun: Vec3,
+    /// Unit vector towards the sun.
+    pub to_sun: Vec3,
 }
 
 impl Default for Lighting {
@@ -34,6 +48,7 @@ impl Default for Lighting {
             ambient: Vec3::new(0.35, 0.33, 0.32),
             fog: None,
             background: Vec3::new(0.05, 0.05, 0.06),
+            sky: None,
         }
     }
 }
@@ -80,6 +95,7 @@ pub struct Renderer {
     pub gpu: Gpu,
     opaque: wgpu::RenderPipeline,
     blended: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
     frame_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -88,14 +104,17 @@ pub struct Renderer {
     frame_group: wgpu::BindGroup,
 }
 
-const FRAME_BYTES: u64 = 64 + 16 * 6;
+/// Size of `Frame` in frame.wgsl: two matrices and eleven vectors.
+const FRAME_BYTES: usize = 64 * 2 + 16 * 11;
 
 impl Renderer {
     pub fn new(gpu: Gpu, color_format: wgpu::TextureFormat) -> Self {
         let device = &gpu.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("static mesh"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("frame.wgsl"), include_str!("shader.wgsl")).into(),
+            ),
         });
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
@@ -189,6 +208,48 @@ impl Renderer {
                 cache: None,
             })
         };
+        let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sky"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("frame.wgsl"), include_str!("sky.wgsl")).into(),
+            ),
+        });
+        let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sky"),
+            bind_group_layouts: &[Some(&frame_layout)],
+            immediate_size: 0,
+        });
+        let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&sky_layout),
+            vertex: wgpu::VertexState {
+                module: &sky_shader,
+                entry_point: Some("vs_sky"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &sky_shader,
+                entry_point: Some("fs_sky"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let opaque = pipeline(false);
         let blended = pipeline(true);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -203,7 +264,7 @@ impl Renderer {
         let fallback = texture::solid(device, &gpu.queue, [200, 200, 200, 255], "missing texture");
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
-            size: FRAME_BYTES,
+            size: FRAME_BYTES as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -219,6 +280,7 @@ impl Renderer {
             gpu,
             opaque,
             blended,
+            sky,
             frame_layout,
             material_layout,
             sampler,
@@ -380,25 +442,46 @@ impl Renderer {
     }
 
     fn write_frame(&self, camera: &dyn Camera, aspect: f32, light: &Lighting) {
-        let mut bytes = Vec::with_capacity(FRAME_BYTES as usize);
-        for v in camera.view_projection(aspect).to_cols_array() {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
+        let view_proj = camera.view_projection(aspect);
         let (fog_color, fog_near, fog_far, fog_on) = match light.fog {
             Some((c, n, f)) => (c, n, f, 1.0),
             None => (Vec3::ZERO, 0.0, 1.0, 0.0),
         };
-        for v in [
+        let (sky, sky_on) = match light.sky {
+            Some(s) => (s, 1.0),
+            None => (
+                Sky {
+                    upper: Vec3::ZERO,
+                    lower: Vec3::ZERO,
+                    horizon: Vec3::ZERO,
+                    sun: Vec3::ZERO,
+                    to_sun: Vec3::Z,
+                },
+                0.0,
+            ),
+        };
+        let vectors = [
             light.direction.extend(0.0),
             light.color.extend(1.0),
             light.ambient.extend(1.0),
             fog_color.extend(fog_on),
             glam::Vec4::new(fog_near, fog_far, 0.0, 0.0),
             camera.position().extend(1.0),
-        ] {
-            for c in v.to_array() {
-                bytes.extend_from_slice(&c.to_le_bytes());
-            }
+            sky.upper.extend(1.0),
+            sky.lower.extend(1.0),
+            sky.horizon.extend(sky_on),
+            sky.sun.extend(1.0),
+            sky.to_sun.normalize_or(Vec3::Z).extend(0.0),
+        ];
+        let floats = view_proj
+            .to_cols_array()
+            .into_iter()
+            .chain(view_proj.inverse().to_cols_array())
+            .chain(vectors.iter().flat_map(|v| v.to_array()));
+        // Fixed-size staging: no allocation per frame.
+        let mut bytes = [0u8; FRAME_BYTES];
+        for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+            *dst = v.to_le_bytes();
         }
         self.gpu.queue.write_buffer(&self.frame_buffer, 0, &bytes);
     }
@@ -439,6 +522,10 @@ impl Renderer {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &self.frame_group, &[]);
+        if light.sky.is_some() {
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+        }
         // Opaque first, then blended on top.
         for blended in [false, true] {
             pass.set_pipeline(if blended { &self.blended } else { &self.opaque });

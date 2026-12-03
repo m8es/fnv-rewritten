@@ -79,7 +79,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Sky state (`fnv-world::sky`): weather colours blended across the climate's sunrise/sunset
       windows, sun arc east→south→west, fog distances; interiors use cell lighting. Renderer: distance
       fog, sky colour as background. meshview `--hour`, `--weather`.
-- [ ] Sky dome with horizon gradient and clouds (WTHR cloud textures), sun disc.
+- [x] Sky dome: horizon -> sky lower -> sky upper gradient by view elevation, sun disc and glow.
+- [ ] Sky clouds (WTHR cloud textures, layer speeds).
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
 ## Verified against real data
@@ -213,3 +214,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Terrain texture layers: one alpha-blended batch per ATXT layer over its quadrant, opacity in
   vertex alpha, ascending layer order, only touched grid squares. FalloutNV.esm: 29,363 LAND, 63,240 layers,
   5.95M opacity entries, positions 0..288 (17x17), layer indices up to 5, opacities all within 0..1.
+- 2026-12-03: Sky dome as a full-screen pass behind the scene (ray from the inverse view-projection),
+  coloured from WTHR Horizon / Sky-Lower / Sky-Upper and the Sun colour (faded out at night). Frame
+  uniforms now written from a fixed array (no per-frame allocation).

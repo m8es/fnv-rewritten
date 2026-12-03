@@ -26,7 +26,7 @@ use fnv_install::{Install, InstallPaths};
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
 use fnv_render::{
-    png, Camera, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer, Target,
+    png, Camera, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer, Sky, Target,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -137,6 +137,8 @@ struct Source {
     instanced: Vec<fnv_world::scene::Instanced>,
     /// Sky and lighting for cells; `None` uses neutral studio lighting.
     sky: Option<fnv_world::sky::SkyState>,
+    /// Draw the sky dome (exteriors only).
+    open_sky: bool,
     vfs: fnv_vfs::Vfs,
 }
 
@@ -167,6 +169,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             batches: fnv_nif::flatten(&nif),
             instanced: Vec::new(),
             sky: None,
+            open_sky: false,
             vfs,
         });
     }
@@ -262,6 +265,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         terrain.len(),
         t.elapsed()
     );
+    let open_sky = interior_light.is_none();
     let sky = match interior_light {
         Some(l) => Some(fnv_world::sky::SkyState::from_cell(&l)),
         None => exterior_sky(&lo, world_id, args, &find)?,
@@ -269,6 +273,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
     Ok(Source {
         batches: terrain,
         instanced: groups.into_values().collect(),
+        open_sky,
         sky,
         vfs,
     })
@@ -358,6 +363,13 @@ fn lighting(src: &Source) -> Lighting {
         ambient: v(sky.ambient),
         fog: Some((v(sky.fog_color), sky.fog_near, sky.fog_far)),
         background: v(sky.sky_upper),
+        sky: src.open_sky.then(|| Sky {
+            upper: v(sky.sky_upper),
+            lower: v(sky.sky_lower),
+            horizon: v(sky.horizon),
+            sun: v(sky.sun),
+            to_sun: v(sky.to_sun),
+        }),
     }
 }
 

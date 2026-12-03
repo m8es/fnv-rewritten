@@ -167,3 +167,52 @@ fn distant_geometry_turns_into_fog() {
         );
     }
 }
+
+#[test]
+fn sky_runs_from_horizon_to_zenith_with_the_sun_in_front() {
+    let Some(r) = renderer() else { return };
+    let model = r.load_model(&[], &mut |_| None);
+    // Looking east along the horizon, tilted up so the top rows see high sky.
+    let cam = FlyCamera {
+        position: glam::Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.6,
+        fov_y: 1.4,
+    };
+    let sky = Sky {
+        upper: glam::Vec3::new(0.0, 0.0, 1.0),
+        lower: glam::Vec3::new(0.0, 1.0, 0.0),
+        horizon: glam::Vec3::new(1.0, 0.0, 0.0),
+        sun: glam::Vec3::ZERO,
+        to_sun: glam::Vec3::X,
+    };
+    let light = Lighting {
+        sky: Some(sky),
+        ..Lighting::default()
+    };
+    let (w, h) = (32, 64);
+    let px = |img: &[u8], x: u32, y: u32| img[((y * w + x) * 4) as usize..][..3].to_vec();
+    let img = r.render_to_rgba(&model, &cam, w, h, &light);
+    let (top, bottom) = (px(&img, w / 2, 0), px(&img, w / 2, h - 1));
+    assert!(
+        top[2] > 200 && top[0] < 30,
+        "zenith is the upper colour: {top:?}"
+    );
+    assert!(
+        bottom[0] > 200 && bottom[2] < 30,
+        "horizon colour: {bottom:?}"
+    );
+
+    // Now with a white sun straight ahead on the horizon.
+    let level = FlyCamera { pitch: 0.0, ..cam };
+    let lit = Lighting {
+        sky: Some(Sky {
+            sun: glam::Vec3::ONE,
+            ..sky
+        }),
+        ..light
+    };
+    let img = r.render_to_rgba(&model, &level, w, h, &lit);
+    let centre = px(&img, w / 2, h / 2);
+    assert!(centre.iter().all(|&c| c > 240), "sun disc: {centre:?}");
+}

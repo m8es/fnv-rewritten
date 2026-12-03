@@ -2,25 +2,11 @@
 // vertex colours, alpha test. Faithful-look basics; the full lighting model
 // (docs/rendering.md) replaces this.
 
-struct Frame {
-    view_proj: mat4x4<f32>,
-    // xyz: direction the light travels, w unused
-    light_dir: vec4<f32>,
-    light_color: vec4<f32>,
-    ambient: vec4<f32>,
-    // rgb: fog colour, a: 1 when fog is on
-    fog_color: vec4<f32>,
-    // x: fog start distance, y: full-fog distance
-    fog_params: vec4<f32>,
-    camera_pos: vec4<f32>,
-};
-
 struct Material {
     // x: alpha-test threshold (0 = off), y: use vertex colours, z: unlit
     params: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var diffuse_tex: texture_2d<f32>;
 @group(1) @binding(1) var diffuse_sampler: sampler;
 @group(1) @binding(2) var<uniform> material: Material;
