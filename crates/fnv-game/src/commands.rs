@@ -4,8 +4,9 @@
 //! Commands are registered by name: the opcode comes from the executable's
 //! command table, so nothing here hard-codes a number. A name the table
 //! does not have is skipped. A command's condition function has the index
-//! `opcode - 0x1000` and takes its parameters raw (forms local to the
-//! plugin the condition came from) instead of decoded arguments.
+//! `opcode - 0x1000` and takes the reference it is asked about and its
+//! parameters raw (forms local to the plugin the condition came from)
+//! instead of decoded arguments.
 //!
 //! | Command | Does |
 //! |---|---|
@@ -34,12 +35,15 @@
 //! | `ref.AddItem item count` / `ref.RemoveItem item count` | changes an inventory |
 //! | `ref.GetItemCount item` | how many the reference holds |
 //!
-//! The inventory commands follow [`crate::inventory`]. The reputation commands follow [`crate::reputation`]. The reference commands follow the rules in [`crate::references`]; their
-//! condition forms wait for conditions to carry a subject.
+//! The inventory commands follow [`crate::inventory`], the reputation
+//! commands [`crate::reputation`] and the reference commands
+//! [`crate::references`]. As condition functions, the `Get…` ones among the
+//! reference and inventory commands answer for the reference the
+//! condition runs on.
 
 use crate::inventory::Items;
 use crate::reputation::Standing;
-use crate::{ConditionFn, Game};
+use crate::{ConditionFn, Game, Subject};
 use fnv_esm::{FormId, GlobalFormId};
 use fnv_script::registry::{Executor, Registry};
 use fnv_script::vm::CallSite;
@@ -65,16 +69,16 @@ pub(crate) fn register<'a>(
         ("RemoveReputationExact", remove_reputation_exact, None),
         ("AddItem", add_item, None),
         ("RemoveItem", remove_item, None),
-        ("GetItemCount", get_item_count, None),
+        ("GetItemCount", get_item_count, Some(c_get_item_count)),
         ("Enable", enable, None),
         ("Disable", disable, None),
-        ("GetDisabled", get_disabled, None),
+        ("GetDisabled", get_disabled, Some(c_get_disabled)),
         ("SetDestroyed", set_destroyed, None),
-        ("GetDestroyed", get_destroyed, None),
+        ("GetDestroyed", get_destroyed, Some(c_get_destroyed)),
         ("Lock", lock, None),
         ("UnLock", unlock, None),
-        ("GetLocked", get_locked, None),
-        ("GetLockLevel", get_lock_level, None),
+        ("GetLocked", get_locked, Some(c_get_locked)),
+        ("GetLockLevel", get_lock_level, Some(c_get_lock_level)),
         ("SetObjectiveDisplayed", set_objective_displayed, None),
         ("SetObjectiveCompleted", set_objective_completed, None),
         (
@@ -151,8 +155,8 @@ fn get_stage(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(g.quest(quest).map_or(0.0, |q| q.stage as f64))
 }
 
-fn c_get_stage(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, plugin, p[0]);
+fn c_get_stage(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, on.plugin, p[0]);
     g.quest(quest).map_or(0.0, |q| q.stage as f64)
 }
 
@@ -162,8 +166,8 @@ fn get_stage_done(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(flag(g.quest(quest).is_some_and(|q| q.stage_done(stage))))
 }
 
-fn c_get_stage_done(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, plugin, p[0]);
+fn c_get_stage_done(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, on.plugin, p[0]);
     flag(g.quest(quest).is_some_and(|q| q.stage_done(p[1] as u8)))
 }
 
@@ -179,8 +183,8 @@ fn get_quest_running(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(flag(g.quest(quest).is_some_and(|q| q.running)))
 }
 
-fn c_get_quest_running(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, plugin, p[0]);
+fn c_get_quest_running(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, on.plugin, p[0]);
     flag(g.quest(quest).is_some_and(|q| q.running))
 }
 
@@ -189,8 +193,8 @@ fn get_quest_completed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(flag(g.quest(quest).is_some_and(|q| q.completed)))
 }
 
-fn c_get_quest_completed(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, plugin, p[0]);
+fn c_get_quest_completed(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, on.plugin, p[0]);
     flag(g.quest(quest).is_some_and(|q| q.completed))
 }
 
@@ -211,8 +215,8 @@ fn get_global_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(g.global_value(global).unwrap_or(0.0) as f64)
 }
 
-fn c_get_global_value(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let global = param_form(g, plugin, p[0]);
+fn c_get_global_value(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let global = param_form(g, on.plugin, p[0]);
     g.global_value(global).unwrap_or(0.0) as f64
 }
 
@@ -250,8 +254,8 @@ fn get_objective_displayed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64>
     Some(flag(objective(g, quest, index).displayed()))
 }
 
-fn c_get_objective_displayed(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, plugin, p[0]);
+fn c_get_objective_displayed(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, on.plugin, p[0]);
     flag(objective(g, quest, p[1] as i32).displayed())
 }
 
@@ -261,8 +265,8 @@ fn get_objective_completed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64>
     Some(flag(objective(g, quest, index).completed()))
 }
 
-fn c_get_objective_completed(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, plugin, p[0]);
+fn c_get_objective_completed(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, on.plugin, p[0]);
     flag(objective(g, quest, p[1] as i32).completed())
 }
 
@@ -278,8 +282,8 @@ fn unused_as_command(_: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
     Some(0.0)
 }
 
-fn c_get_quest_variable(g: &mut Game<'_>, plugin: u8, p: [u32; 2]) -> f64 {
-    let quest = param_form(g, plugin, p[0]);
+fn c_get_quest_variable(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let quest = param_form(g, on.plugin, p[0]);
     g.quest(quest)
         .and_then(|q| q.locals.get(p[1]))
         .unwrap_or(0.0)
@@ -307,9 +311,17 @@ fn disable(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(0.0)
 }
 
+fn disabled(g: &mut Game<'_>, id: Option<GlobalFormId>) -> f64 {
+    flag(id.and_then(|id| g.is_disabled(id)).unwrap_or(false))
+}
+
 fn get_disabled(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
-    let disabled = g.target(call.on).and_then(|id| g.is_disabled(id));
-    Some(flag(disabled.unwrap_or(false)))
+    let id = g.target(call.on);
+    Some(disabled(g, id))
+}
+
+fn c_get_disabled(g: &mut Game<'_>, on: Subject, _: [u32; 2]) -> f64 {
+    disabled(g, on.reference)
 }
 
 fn set_destroyed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
@@ -320,12 +332,20 @@ fn set_destroyed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(0.0)
 }
 
+fn destroyed(g: &mut Game<'_>, id: Option<GlobalFormId>) -> f64 {
+    flag(
+        id.and_then(|id| g.reference(id))
+            .is_some_and(|r| r.destroyed),
+    )
+}
+
 fn get_destroyed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let id = g.target(call.on);
-    let destroyed = id
-        .and_then(|id| g.reference(id))
-        .is_some_and(|r| r.destroyed);
-    Some(flag(destroyed))
+    Some(destroyed(g, id))
+}
+
+fn c_get_destroyed(g: &mut Game<'_>, on: Subject, _: [u32; 2]) -> f64 {
+    destroyed(g, on.reference)
 }
 
 /// `Lock` and `UnLock` fail (stopping the script) without a reference.
@@ -344,29 +364,26 @@ fn unlock(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     g.unlock(id).then_some(0.0)
 }
 
+fn lock_of(g: &mut Game<'_>, id: Option<GlobalFormId>) -> Option<crate::references::Lock> {
+    id.and_then(|id| g.reference(id)).and_then(|r| r.lock)
+}
+
 fn get_locked(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let id = g.target(call.on);
-    let lock = id.and_then(|id| g.reference(id)).and_then(|r| r.lock);
-    Some(flag(lock.is_some_and(|l| l.locked)))
+    Some(flag(lock_of(g, id).is_some_and(|l| l.locked)))
+}
+
+fn c_get_locked(g: &mut Game<'_>, on: Subject, _: [u32; 2]) -> f64 {
+    flag(lock_of(g, on.reference).is_some_and(|l| l.locked))
 }
 
 fn get_lock_level(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let id = g.target(call.on);
-    let lock = id.and_then(|id| g.reference(id)).and_then(|r| r.lock);
-    Some(lock.map_or(0.0, |l| l.level as f64))
+    Some(lock_of(g, id).map_or(0.0, |l| l.level as f64))
 }
 
-fn complete_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
-    let quest = quest_arg(g, call)?;
-    g.complete_quest(quest);
-    Some(0.0)
-}
-
-fn set_quest_delay(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
-    let quest = quest_arg(g, call)?;
-    let seconds = g.arg_number(call.script, call.args.get(1))? as f32;
-    g.set_quest_delay(quest, seconds);
-    Some(0.0)
+fn c_get_lock_level(g: &mut Game<'_>, on: Subject, _: [u32; 2]) -> f64 {
+    lock_of(g, on.reference).map_or(0.0, |l| l.level as f64)
 }
 
 /// Reputation, which value, and the third argument of a reputation
@@ -457,18 +474,41 @@ fn remove_item(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     Some(0.0)
 }
 
-fn get_item_count(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
-    let item = g.arg_form(call.script, call.args.first())?;
-    let Some(holder) = g.target(call.on) else {
-        return Some(0.0);
+/// How many of `item` (an object or a form list) `holder` has.
+fn held(g: &mut Game<'_>, holder: Option<GlobalFormId>, item: GlobalFormId) -> f64 {
+    let Some(holder) = holder else {
+        return 0.0;
     };
-    let count = match g.items(item) {
+    match g.items(item) {
         Items::One(item) => g.item_count(holder, item).unwrap_or(0) as f64,
         Items::List(items) => items
             .into_iter()
             .map(|item| g.item_count(holder, item).unwrap_or(0) as f64)
             .sum(),
         Items::Leveled => 0.0,
-    };
-    Some(count)
+    }
+}
+
+fn get_item_count(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let item = g.arg_form(call.script, call.args.first())?;
+    let holder = g.target(call.on);
+    Some(held(g, holder, item))
+}
+
+fn c_get_item_count(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let item = param_form(g, on.plugin, p[0]);
+    held(g, on.reference, item)
+}
+
+fn complete_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    g.complete_quest(quest);
+    Some(0.0)
+}
+
+fn set_quest_delay(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    let seconds = g.arg_number(call.script, call.args.get(1))? as f32;
+    g.set_quest_delay(quest, seconds);
+    Some(0.0)
 }

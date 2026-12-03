@@ -193,9 +193,23 @@ enum Vars {
     Own(Locals),
 }
 
-/// A condition function: (game, plugin the condition came from, raw
-/// parameters) to its value.
-pub type ConditionFn = fn(&mut Game<'_>, u8, [u32; 2]) -> f64;
+/// What a condition function is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subject {
+    /// Plugin the condition came from (its parameters are local to it).
+    pub plugin: u8,
+    /// The reference the condition runs on, if there is one.
+    pub reference: Option<GlobalFormId>,
+}
+
+/// A condition function: (game, what it is asked about, raw parameters)
+/// to its value.
+pub type ConditionFn = fn(&mut Game<'_>, Subject, [u32; 2]) -> f64;
+
+/// `CTDA` run-on: the condition's subject.
+const RUN_ON_SUBJECT: u32 = 0;
+/// `CTDA` run-on: the reference named in the condition.
+const RUN_ON_REFERENCE: u32 = 2;
 
 pub struct Game<'a> {
     lo: &'a LoadOrder,
@@ -446,7 +460,8 @@ impl<'a> Game<'a> {
             let entry = &q.def.stages[si].entries[ei];
             let (flags, conditions) = (entry.flags, entry.conditions.clone());
             let result = entry.result.clone().filter(|s| !s.bytecode.is_empty());
-            if !self.conditions_hold(plugin, &conditions) {
+            // Log entry conditions are checked on the player.
+            if !self.conditions_hold(plugin, Some(PLAYER_REF), &conditions) {
                 continue;
             }
             if let Some(q) = self.quests.get_mut(&id) {
@@ -468,10 +483,19 @@ impl<'a> Game<'a> {
 
     /// Whether a condition list holds: "or"-joined neighbours form groups,
     /// and every group must hold. An empty list holds.
-    pub fn conditions_hold(&mut self, plugin: u8, conditions: &[Condition]) -> bool {
+    ///
+    /// Each condition runs on `subject` or on the reference it names;
+    /// conditions on a target, combat target or linked reference run on
+    /// nothing yet (reference functions then answer 0).
+    pub fn conditions_hold(
+        &mut self,
+        plugin: u8,
+        subject: Option<GlobalFormId>,
+        conditions: &[Condition],
+    ) -> bool {
         let (mut all, mut group, mut open) = (true, false, false);
         for c in conditions {
-            group |= self.condition(plugin, c);
+            group |= self.condition(plugin, subject, c);
             open = c.or_next;
             if !open {
                 all &= group;
@@ -484,9 +508,17 @@ impl<'a> Game<'a> {
         all
     }
 
-    fn condition(&mut self, plugin: u8, c: &Condition) -> bool {
+    fn condition(&mut self, plugin: u8, subject: Option<GlobalFormId>, c: &Condition) -> bool {
+        let on = Subject {
+            plugin,
+            reference: match c.run_on {
+                RUN_ON_SUBJECT => subject,
+                RUN_ON_REFERENCE => c.reference,
+                _ => None,
+            },
+        };
         let result = match self.conditions.get(&c.function).copied() {
-            Some(f) => f(self, plugin, c.params),
+            Some(f) => f(self, on, c.params),
             None => {
                 *self.missing_conditions.entry(c.function).or_default() += 1;
                 0.0

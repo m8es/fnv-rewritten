@@ -50,9 +50,11 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       verify), GetDead, ShowMap (map marker state), RemoveSpell/AddSpell; `fnvtool scripts --missing`
       over the load order; quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings
       per docs/fnvse64.md.
-- [ ] Conditions with a subject (run-on reference), so GetDisabled/GetLocked/GetDestroyed/GetLockLevel work
-      as condition functions; variables of reference scripts (`Ref.variable`: 7 stage results halt on them);
-      terminals as lockable; leveled lock levels (fLeveledLockMult); broken locks (GetLocked 2).
+- [x] Conditions run on their subject or on the reference they name; GetDisabled, GetDestroyed, GetLocked,
+      GetLockLevel and GetItemCount as condition functions.
+- [ ] Conditions on a target, combat target or linked reference (run-on 1, 3, 4); variables of reference
+      scripts (`Ref.variable`: 7 stage results halt on them) and GetScriptVariable; terminals as lockable;
+      leveled lock levels (fLeveledLockMult); broken locks (GetLocked 2).
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
@@ -373,3 +375,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   entries; AddItem with a form list adds the count of each entry, count 0 adds nothing, a leveled item is
   rolled at the holder's level (not done yet); RemoveItem takes at most what is held, per list entry.
   All-stages run: 77 commands / 684 calls left.
+- 2026-12-03: Conditions with a subject. CTDA run-on 0 is the subject, 2 the reference named in the
+  condition; quest log entry conditions are checked on the player (no target). Only GetScriptVariable is
+  left unimplemented among the condition functions quest stages use.

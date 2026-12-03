@@ -191,6 +191,18 @@ fn condition(at_least: bool, value: f32, opcode: u16, params: [u32; 2], or_next:
     sub(b"CTDA", &v)
 }
 
+/// `CTDA`: `function == value`, run on the reference `on`.
+fn condition_on(on: u32, value: f32, opcode: u16, param: u32) -> Vec<u8> {
+    let mut v = vec![0, 0, 0, 0];
+    v.extend_from_slice(&value.to_le_bytes());
+    v.extend_from_slice(&(opcode as u32 - 0x1000).to_le_bytes());
+    v.extend_from_slice(&param.to_le_bytes());
+    v.extend_from_slice(&[0; 4]);
+    v.extend_from_slice(&2u32.to_le_bytes());
+    v.extend_from_slice(&on.to_le_bytes());
+    sub(b"CTDA", &v)
+}
+
 /// The test world:
 ///
 /// * a global worth 5;
@@ -465,7 +477,7 @@ fn condition_groups() {
         out
     };
     let global_is = |v: f32, or_next| condition(false, v, GET_GLOBAL_VALUE, [GLOBAL, 0], or_next);
-    let mut check = |parts: Vec<Vec<u8>>| g.conditions_hold(0, &parse(parts.concat()));
+    let mut check = |parts: Vec<Vec<u8>>| g.conditions_hold(0, None, &parse(parts.concat()));
     assert!(check(vec![]));
     assert!(check(vec![global_is(5.0, false)]));
     assert!(!check(vec![global_is(5.0, false), global_is(6.0, false)]));
@@ -562,7 +574,7 @@ fn objectives() {
             Ok(())
         })
         .unwrap();
-    assert!(g.conditions_hold(0, &conditions));
+    assert!(g.conditions_hold(0, None, &conditions));
     assert!(g.missing_conditions.is_empty());
 }
 
@@ -711,4 +723,40 @@ fn inventories() {
     // is not in the plugin, so it holds nothing.
     assert_eq!(g.is_disabled(PLAYER_REF), Some(false));
     assert_eq!(g.item_count(PLAYER_REF, caps), None);
+}
+
+#[test]
+fn conditions_run_on_references() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let parse = |bytes: Vec<u8>| {
+        let hedr = {
+            let mut h = 1.34f32.to_le_bytes().to_vec();
+            h.extend_from_slice(&[0; 8]);
+            h
+        };
+        let mut file = record(b"TES4", 0, &sub(b"HEDR", &hedr));
+        file.extend(record(b"QUST", 0x900, &bytes));
+        let mut lo = LoadOrder::new();
+        lo.add("C.esm", Plugin::from_bytes(file).unwrap()).unwrap();
+        let p = lo.plugin(0).unwrap();
+        let mut out = Vec::new();
+        p.plugin
+            .for_each_record(|_, r| {
+                out = Quest::parse(r, p)?.conditions;
+                Ok(())
+            })
+            .unwrap();
+        out
+    };
+    // On the named reference: the chest holds 5 caps.
+    let named = parse(condition_on(CHEST_REF, 5.0, GET_ITEM_COUNT, CAPS));
+    assert!(g.conditions_hold(0, None, &named));
+    assert!(g.conditions_hold(0, Some(GlobalFormId(CRATE_REF)), &named));
+    // On the subject: only the chest passes.
+    let on_subject = parse(condition(false, 5.0, GET_ITEM_COUNT, [CAPS, 0], false));
+    assert!(g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &on_subject));
+    assert!(!g.conditions_hold(0, Some(GlobalFormId(CRATE_REF)), &on_subject));
+    assert!(!g.conditions_hold(0, None, &on_subject));
+    assert!(g.missing_conditions.is_empty());
 }
