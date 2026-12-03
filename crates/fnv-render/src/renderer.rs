@@ -4,6 +4,7 @@
 use crate::camera::Camera;
 use crate::driven::{self, DrivenBatch, DrivenModel, DrivenPath, Run};
 use crate::gpu::Gpu;
+use crate::lights::{self, PointLight};
 use crate::mesh;
 use crate::pool::{self, Pins, Pooled, TextureIndex, TexturePool};
 use crate::resolve::{Extra, Resolve, SceneTarget, EXTRA_FORMATS, SCENE_FORMAT};
@@ -19,29 +20,6 @@ use wgpu::util::DeviceExt;
 
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-
-/// A light placed in the world that shines in every direction.
-///
-/// Its light is full at the light and fades with the square of the
-/// distance to nothing at `radius`. That curve is *provisional*: it is
-/// how the original's shaders are commonly described, and has not been
-/// checked against them yet; the light record's falloff exponent and its
-/// flicker and pulse flags are not used yet either.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PointLight {
-    pub position: Vec3,
-    /// How far it reaches, in world units.
-    pub radius: f32,
-    /// Linear colour, brightness included.
-    pub color: Vec3,
-}
-
-/// Most point lights the shaders take in one frame; the nearest to the
-/// camera are used.
-pub const MAX_POINT_LIGHTS: usize = 64;
-
-/// Bytes of the point-light buffer: the count, then the lights.
-const LIGHT_BYTES: usize = 16 + MAX_POINT_LIGHTS * 32;
 
 /// Per-frame lighting.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -783,7 +761,7 @@ impl Renderer {
         });
         let light_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("point lights"),
-            size: LIGHT_BYTES as u64,
+            size: lights::BYTES as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1370,38 +1348,18 @@ impl Renderer {
 
     /// Send the point lights of `models` that matter most to a camera at
     /// `eye` to the shaders: the nearest, counting from the edge of each
-    /// light's reach, up to [`MAX_POINT_LIGHTS`].
-    fn write_lights(&self, models: &[&Model], eye: Vec3) {
+    /// light's reach, up to [`lights::MAX_POINT_LIGHTS`], with the screen tiles
+    /// each can touch ([`crate::lights`]).
+    fn write_lights(&self, models: &[&Model], eye: Vec3, view_proj: &glam::Mat4, size: (u32, u32)) {
         let mut nearest = self.light_scratch.borrow_mut();
         nearest.clear();
         for light in models.iter().flat_map(|m| &m.lights) {
             nearest.push((light.position.distance(eye) - light.radius, *light));
         }
         nearest.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        nearest.truncate(MAX_POINT_LIGHTS);
         // Fixed-size staging: no allocation per frame.
-        let mut bytes = [0u8; LIGHT_BYTES];
-        bytes[..4].copy_from_slice(&(nearest.len() as u32).to_le_bytes());
-        for (slot, (_, light)) in bytes[16..]
-            .as_chunks_mut::<32>()
-            .0
-            .iter_mut()
-            .zip(nearest.iter())
-        {
-            let floats = [
-                light.position.x,
-                light.position.y,
-                light.position.z,
-                light.radius,
-                light.color.x,
-                light.color.y,
-                light.color.z,
-                0.0,
-            ];
-            for (dst, v) in slot.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
-                *dst = v.to_le_bytes();
-            }
-        }
+        let mut bytes = [0u8; lights::BYTES];
+        lights::pack(nearest.iter().map(|(_, l)| *l), view_proj, size, &mut bytes);
         self.gpu.queue.write_buffer(&self.light_buffer, 0, &bytes);
     }
 
@@ -1542,8 +1500,8 @@ impl Renderer {
             return;
         };
         self.write_frame(camera, size, light);
-        self.write_lights(models, camera.position());
         let view_projection = camera.view_projection(aspect);
+        self.write_lights(models, camera.position(), &view_projection, size);
         for model in models {
             self.cull(model, &view_projection);
         }

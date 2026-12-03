@@ -103,9 +103,13 @@ to reach them.
       a uniform buffer, added to lit surfaces) and each cell's lights carried by its model, so streamed
       cells and interiors behind doors bring their lamps. Tested on both paths. Cost on lavapipe at
       1280x720: frame 422 ms -> 581 ms, because every pixel loops over every light: clustering is next.
+- [x] Lights, step 4: screen tiles (`fnv_render::lights`, 16 x 9): each tile has a bit mask of the
+      lights whose reach can touch it, worked out on the CPU, and a pixel only evaluates those. Same
+      picture; lavapipe frame 581 ms -> 477 ms (422 ms without any lights).
 - [ ] Lights, next: the attenuation is provisional (full at the light, fading with the square of the
       distance to zero at the radius; to be checked against the original's shaders), the falloff
-      exponent, flicker and pulse are unused; lights per cluster or tile instead of a loop over all;
+      exponent, flicker and pulse are unused; depth slices for the tiles (clusters) and more than 64
+      lights a frame;
       the light at night only (exterior lamps follow the time of day in the original? to establish);
       specular from point lights; then shadows.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
@@ -762,3 +766,4 @@ to reach them.
 - 2026-12-03: Cell light lists.
 - 2026-12-03: Point lights. New reference picture (Goodsprings by day changes in 2,691 bytes: lamps near
   the camera).
+- 2026-12-03: Tiled point lights; `PointLight` moved to `fnv_render::lights`.

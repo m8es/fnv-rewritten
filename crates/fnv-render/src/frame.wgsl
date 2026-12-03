@@ -39,9 +39,27 @@ struct PointLight {
 };
 
 struct PointLights {
-    // x: how many of the lights are in use
+    // x: how many of the lights are in use; y, z: screen tiles across, down
     count: vec4<u32>,
+    // xy: the picture's size in pixels
+    screen: vec4<f32>,
     lights: array<PointLight, 64>,
+    // For each screen tile, a bit per light whose reach can touch it:
+    // two tiles per entry (low word, high word, low word, high word).
+    tiles: array<vec4<u32>, 72>,
 };
+
+// The lights that can touch the pixel at `pixel` (frame coordinates):
+// the low and high words of its tile's mask.
+fn tile_lights(pixel: vec2<f32>) -> vec2<u32> {
+    let grid = vec2<f32>(f32(point_lights.count.y), f32(point_lights.count.z));
+    let at = clamp(pixel / point_lights.screen.xy * grid, vec2<f32>(0.0), grid - vec2<f32>(1.0));
+    let tile = u32(at.y) * point_lights.count.y + u32(at.x);
+    let entry = point_lights.tiles[tile / 2u];
+    if (tile % 2u == 0u) {
+        return entry.xy;
+    }
+    return entry.zw;
+}
 
 @group(0) @binding(1) var<uniform> point_lights: PointLights;

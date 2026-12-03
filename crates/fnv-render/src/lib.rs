@@ -8,6 +8,7 @@
 pub mod camera;
 mod driven;
 pub mod gpu;
+pub mod lights;
 pub mod mesh;
 pub mod png;
 mod pool;
@@ -17,10 +18,11 @@ pub mod texture;
 
 pub use camera::{Camera, FlyCamera, OrbitCamera};
 pub use gpu::{Gpu, GpuError};
+pub use lights::{PointLight, MAX_POINT_LIGHTS};
 pub use pool::TextureIndex;
 pub use renderer::{
     prepare, prepare_sharing, CloudLayer, Lighting, MeshInstances, Model, ModelStats, Offscreen,
-    PointLight, PreparedModel, Renderer, Sky, Target, MAX_POINT_LIGHTS,
+    PreparedModel, Renderer, Sky, Target,
 };
 pub use resolve::Extra;
 

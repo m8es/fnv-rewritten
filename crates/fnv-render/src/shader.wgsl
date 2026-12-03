@@ -132,14 +132,24 @@ fn fs_main(i: VsOut) -> FsOut {
         let diffuse = max(dot(n, to_light), 0.0);
         lit = base.rgb * (frame.ambient.rgb + frame.light_color.rgb * diffuse);
         // Placed lights: full at the light, fading with the square of the
-        // distance to nothing at its radius (see renderer.rs, PointLight).
-        for (var k = 0u; k < point_lights.count.x; k = k + 1u) {
-            let light = point_lights.lights[k];
-            let to_it = light.position_radius.xyz - i.world;
-            let reach = light.position_radius.w;
-            let fade = clamp(1.0 - dot(to_it, to_it) / (reach * reach), 0.0, 1.0);
-            let facing_it = max(dot(n, normalize(to_it)), 0.0);
-            lit = lit + base.rgb * light.color.rgb * (facing_it * fade);
+        // distance to nothing at its radius (see lights.rs). Only the
+        // lights of this pixel's screen tile are worked out.
+        let words = tile_lights(i.clip.xy);
+        for (var half = 0u; half < 2u; half = half + 1u) {
+            var bits = words.x;
+            if (half == 1u) {
+                bits = words.y;
+            }
+            while (bits != 0u) {
+                let bit = countTrailingZeros(bits);
+                bits = bits & (bits - 1u);
+                let light = point_lights.lights[half * 32u + bit];
+                let to_it = light.position_radius.xyz - i.world;
+                let reach = light.position_radius.w;
+                let fade = clamp(1.0 - dot(to_it, to_it) / (reach * reach), 0.0, 1.0);
+                let facing_it = max(dot(n, normalize(to_it)), 0.0);
+                lit = lit + base.rgb * light.color.rgb * (facing_it * fade);
+            }
         }
         if (diffuse > 0.0 && dot(material.specular.rgb, material.specular.rgb) > 0.0) {
             let h = normalize(to_light + to_eye);
