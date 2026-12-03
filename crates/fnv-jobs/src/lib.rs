@@ -33,8 +33,11 @@ pub enum Priority {
 
 const PRIORITIES: usize = 5;
 
-/// Runs the job and reports whether it panicked.
-type Task = Box<dyn FnOnce() -> bool + Send>;
+/// Runs the job. Returns whether it panicked and a closure that publishes
+/// the result to the handle. The worker updates its counters *before*
+/// publishing, so anyone who sees a result also sees it counted.
+type Task = Box<dyn FnOnce() -> (bool, Publish) + Send>;
+type Publish = Box<dyn FnOnce() + Send>;
 
 struct Queued {
     task: Task,
@@ -192,9 +195,11 @@ impl JobSystem {
                     }
                 }
             };
-            *s.value.lock().unwrap_or_else(|p| p.into_inner()) = Some(result);
-            s.done.notify_all();
-            panicked
+            let publish: Publish = Box::new(move || {
+                *s.value.lock().unwrap_or_else(|p| p.into_inner()) = Some(result);
+                s.done.notify_all();
+            });
+            (panicked, publish)
         });
         {
             let mut q = self.shared.queues.lock().unwrap_or_else(|p| p.into_inner());
@@ -208,9 +213,9 @@ impl JobSystem {
         let q = self.shared.queues.lock().unwrap_or_else(|p| p.into_inner());
         Stats {
             queued: std::array::from_fn(|i| q.lanes[i].len()),
-            running: self.shared.running.load(Ordering::Relaxed),
-            completed: self.shared.completed.load(Ordering::Relaxed),
-            panicked: self.shared.panicked.load(Ordering::Relaxed),
+            running: self.shared.running.load(Ordering::SeqCst),
+            completed: self.shared.completed.load(Ordering::SeqCst),
+            panicked: self.shared.panicked.load(Ordering::SeqCst),
         }
     }
 }
@@ -237,14 +242,16 @@ fn worker(s: &Shared) {
             }
         };
         let Some(job) = job else { return };
-        s.running.fetch_add(1, Ordering::Relaxed);
+        s.running.fetch_add(1, Ordering::SeqCst);
         // Cancelled jobs still run their wrapper so the handle receives
         // `Cancelled`; the user's closure is skipped inside it.
-        if (job.task)() {
-            s.panicked.fetch_add(1, Ordering::Relaxed);
+        let (panicked, publish) = (job.task)();
+        if panicked {
+            s.panicked.fetch_add(1, Ordering::SeqCst);
         }
-        s.running.fetch_sub(1, Ordering::Relaxed);
-        s.completed.fetch_add(1, Ordering::Relaxed);
+        s.running.fetch_sub(1, Ordering::SeqCst);
+        s.completed.fetch_add(1, Ordering::SeqCst);
+        publish();
     }
 }
 

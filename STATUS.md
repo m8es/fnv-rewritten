@@ -204,3 +204,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   (e.g. sunrise 6-8, sunset 18-20).
 - 2026-12-03: Sky and fog. WastelandNV's climate picks NVWastelandClear; noon sky renders (50,71,135),
   22:00 renders near black, scene brightness drops accordingly.
+- 2026-12-03: CI caught a real race in fnv-jobs on Windows: results were published before the worker
+  counted the job, so `stats().completed` could lag behind finished handles. Workers now count, then
+  publish (SeqCst counters); 60/60 stress runs clean.
