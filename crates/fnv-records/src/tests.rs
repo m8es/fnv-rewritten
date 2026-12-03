@@ -259,6 +259,13 @@ fn fuzz_parsers_never_panic() {
     weap.extend(sub(b"DNAM", &[2; 204]));
     weap.extend(sub(b"CRDT", &[3; 16]));
     weap.extend(sub(b"NAM0", &[4; 4]));
+    let mut items = sub(b"DATA", &[1; 13]);
+    items.extend(sub(b"DAT2", &[2; 12]));
+    items.extend(sub(b"BMDT", &[3; 8]));
+    items.extend(sub(b"DNAM", &[4; 12]));
+    items.extend(sub(b"ENIT", &[5; 20]));
+    items.extend(sub(b"EFID", &[6; 4]));
+    items.extend(sub(b"EFIT", &[7; 20]));
     let mut wrld = sub(b"EDID", b"World\0");
     wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
@@ -274,6 +281,9 @@ fn fuzz_parsers_never_panic() {
         (b"GMST", gmst),
         (b"GLOB", glob),
         (b"WEAP", weap),
+        (b"AMMO", items.clone()),
+        (b"ARMO", items.clone()),
+        (b"ALCH", items),
     ];
     let bodies: Vec<Vec<u8>> = bases.iter().map(|(_, b)| b.clone()).collect();
     let mut n = 0usize;
@@ -296,6 +306,9 @@ fn fuzz_parsers_never_panic() {
             let _ = GameSetting::parse(r, p);
             let _ = Global::parse(r, p);
             let _ = Weapon::parse(r, p);
+            let _ = Ammo::parse(r, p);
+            let _ = Armor::parse(r, p);
+            let _ = Ingestible::parse(r, p);
             Ok(())
         });
     });
@@ -425,4 +438,111 @@ fn weapons_read_data_handling_and_criticals() {
     let lo = load(&[record(b"WEAP", 0, 0x0100_0802, &long)]);
     let (p, r) = first(&lo);
     assert!(Weapon::parse(&r, p).is_err());
+}
+
+#[test]
+fn ammo_armour_and_consumables() {
+    // AMMO with a short (12-byte) DAT2.
+    let mut data = 1000.0f32.to_le_bytes().to_vec();
+    data.extend_from_slice(&[2, 0, 0, 0]);
+    data.extend_from_slice(&3i32.to_le_bytes());
+    data.push(30);
+    let mut dat2 = 1u32.to_le_bytes().to_vec();
+    dat2.extend_from_slice(&0x0000_0AAAu32.to_le_bytes());
+    dat2.extend_from_slice(&0.05f32.to_le_bytes());
+    let mut ammo = sub(b"EDID", b"Ammo10mm\0");
+    ammo.extend(sub(b"DATA", &data));
+    ammo.extend(sub(b"DAT2", &dat2));
+    ammo.extend(sub(b"RCIL", &0x0000_0BBBu32.to_le_bytes()));
+    // ARMO with the old 4-byte DNAM and with the current one.
+    let mut armo = sub(b"BMDT", &[4, 0, 0, 0, 1, 0, 0, 0]);
+    armo.extend(sub(b"DATA", &[50, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0x70, 0x41]));
+    let mut dnam = 12i16.to_le_bytes().to_vec();
+    dnam.extend_from_slice(&1u16.to_le_bytes());
+    dnam.extend_from_slice(&6.0f32.to_le_bytes());
+    dnam.extend_from_slice(&[0; 4]);
+    armo.extend(sub(b"DNAM", &dnam));
+    let mut old_armo = sub(b"DNAM", &dnam[..4]);
+    old_armo.extend(sub(b"DATA", &[0; 12]));
+    // ALCH with two effects.
+    let mut enit = 75i32.to_le_bytes().to_vec();
+    enit.extend_from_slice(&[0, 0, 0, 0]);
+    enit.extend_from_slice(&0u32.to_le_bytes());
+    enit.extend_from_slice(&0.25f32.to_le_bytes());
+    enit.extend_from_slice(&0x0000_0CCCu32.to_le_bytes());
+    let efit = |m: u32, av: i32| {
+        let mut v = m.to_le_bytes().to_vec();
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&6u32.to_le_bytes());
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&av.to_le_bytes());
+        v
+    };
+    let mut alch = sub(b"DATA", &0.5f32.to_le_bytes());
+    alch.extend(sub(b"ENIT", &enit));
+    alch.extend(sub(b"EFID", &0x0000_014Eu32.to_le_bytes()));
+    alch.extend(sub(b"EFIT", &efit(5, 16)));
+    alch.extend(sub(b"EFID", &0x0000_0200u32.to_le_bytes()));
+    alch.extend(sub(b"EFIT", &efit(1, -1)));
+    let lo = load(&[
+        record(b"AMMO", 0, 0x0100_0800, &ammo),
+        record(b"ARMO", 0, 0x0100_0801, &armo),
+        record(b"ARMO", 0, 0x0100_0802, &old_armo),
+        record(b"ALCH", 0, 0x0100_0803, &alch),
+    ]);
+    let p = lo.plugin(1).unwrap();
+    let mut recs = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            recs.push(r.offset);
+            Ok(())
+        })
+        .unwrap();
+    let rec = |i: usize| p.plugin.record_at(recs[i]).unwrap();
+    let a = Ammo::parse(&rec(0), p).unwrap();
+    assert_eq!(
+        (a.speed, a.flags, a.value, a.clip_rounds),
+        (1000.0, 2, 3, 30)
+    );
+    assert_eq!(
+        (a.projectile, a.weight, a.consumed_ammo),
+        (Some(GlobalFormId(0xAAA)), 0.05, None)
+    );
+    assert_eq!(a.effects, vec![GlobalFormId(0xBBB)]);
+    let ar = Armor::parse(&rec(1), p).unwrap();
+    assert_eq!(
+        (
+            ar.biped_slots,
+            ar.general_flags,
+            ar.value,
+            ar.health,
+            ar.weight
+        ),
+        (4, 1, 50, 100, 15.0)
+    );
+    assert_eq!(
+        (ar.damage_resistance, ar.flags, ar.damage_threshold),
+        (12, 1, 6.0)
+    );
+    let old = Armor::parse(&rec(2), p).unwrap();
+    assert_eq!((old.damage_resistance, old.damage_threshold), (12, 0.0));
+    let c = Ingestible::parse(&rec(3), p).unwrap();
+    assert_eq!((c.weight, c.value, c.addiction_chance), (0.5, 75, 0.25));
+    assert_eq!(c.consume_sound, Some(GlobalFormId(0xCCC)));
+    assert_eq!(c.effects.len(), 2);
+    assert_eq!(
+        (
+            c.effects[0].magnitude,
+            c.effects[0].duration,
+            c.effects[0].actor_value
+        ),
+        (5, 6, Some(16))
+    );
+    assert_eq!(c.effects[1].actor_value, None);
+
+    // Effect data before any effect is an error.
+    let orphan = sub(b"EFIT", &efit(1, 1));
+    let lo = load(&[record(b"ALCH", 0, 0x0100_0804, &orphan)]);
+    let (p, r) = first(&lo);
+    assert!(Ingestible::parse(&r, p).is_err());
 }

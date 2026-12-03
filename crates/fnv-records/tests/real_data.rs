@@ -284,3 +284,79 @@ fn every_weapon_parses() {
     let varmint = find("WeapNVVarmintRifle").unwrap();
     assert_eq!(varmint.clip_size, 5);
 }
+
+/// Every ammunition, armour and consumable in the large masters parses.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn every_item_parses() {
+    use fnv_records::{Ammo, Armor, Ingestible};
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    for name in [
+        "FalloutNV.esm",
+        "DeadMoney.esm",
+        "HonestHearts.esm",
+        "OldWorldBlues.esm",
+        "LonesomeRoad.esm",
+        "GunRunnersArsenal.esm",
+    ] {
+        if let Ok(Ok(p)) = Plugin::open(dir.join(name)) {
+            lo.add(name, p).unwrap();
+        }
+    }
+    let (mut ammo, mut armor, mut aid) = (Vec::new(), Vec::new(), Vec::new());
+    for p in lo.plugins() {
+        p.plugin
+            .for_each_record(|_, r| {
+                match r.record_type() {
+                    RecordType::Ammo => ammo.push(Ammo::parse(r, p)?),
+                    RecordType::Armo => armor.push(Armor::parse(r, p)?),
+                    RecordType::Alch => aid.push(Ingestible::parse(r, p)?),
+                    _ => {}
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    eprintln!(
+        "{} ammo, {} armour, {} consumables",
+        ammo.len(),
+        armor.len(),
+        aid.len()
+    );
+    let id = |x: &Option<String>, want: &str| x.as_deref() == Some(want);
+    let stim = aid
+        .iter()
+        .rev()
+        .find(|a| id(&a.editor_id, "Stimpak"))
+        .unwrap();
+    eprintln!(
+        "Stimpak: value {} weight {} effects {:?}",
+        stim.value, stim.weight, stim.effects
+    );
+    let mm9 = ammo
+        .iter()
+        .rev()
+        .find(|a| id(&a.editor_id, "Ammo9mm"))
+        .unwrap();
+    eprintln!(
+        "9mm: {:?} value {} weight {} proj {:?}",
+        mm9.name, mm9.value, mm9.weight, mm9.projectile
+    );
+    let leather = armor
+        .iter()
+        .rev()
+        .find(|a| id(&a.editor_id, "ArmorLeather"))
+        .unwrap();
+    eprintln!(
+        "Leather: DT {} DR {} weight {} slots {:#x}",
+        leather.damage_threshold, leather.damage_resistance, leather.weight, leather.biped_slots
+    );
+    assert!(ammo.len() > 100 && armor.len() > 300 && aid.len() > 200);
+    assert!(!stim.effects.is_empty() && stim.effects.iter().all(|e| e.base.is_some()));
+    assert_eq!(stim.value, 75);
+    assert!(leather.damage_threshold > 0.0);
+}

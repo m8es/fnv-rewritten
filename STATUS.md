@@ -24,7 +24,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
-- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP` done): `AMMO`, `ARMO`, `ALCH`, `NPC_`,
+- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH` done): `NPC_`,
       `CREA`, `RACE`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`, `FACT`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
@@ -259,3 +259,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   delays, like the game; skill outside 32..=45 -> 45, non-resistance -> none, limb mult <= 0 -> 1), CRDT 16.
   502 weapons in the 6 big masters; 9mm Pistol 16 dmg / 13 rounds / 17 AP / min spread 0.7, Varmint Rifle
   18 dmg / 5 rounds. The field at DNAM+20 is 0 on these; min spread (+16) is the one in use.
+- 2026-12-03: AMMO (DATA 13; DAT2 20, or 12 in 11 records: read what is there), ARMO (BMDT 8, DATA 12, DNAM 12
+  or 4 in 21 older records), ALCH (DATA 4, ENIT 20, EFID/EFIT 20 pairs). 145 ammo, 485 armour, 251
+  consumables in the large masters; Stimpak value 75, Leather Armor DT 6 / 15 lb.
