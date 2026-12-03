@@ -276,7 +276,10 @@ fn doors_index() -> fnv_world::CellIndex {
     ));
     let mut kids = door(0x31, 5000.0, 0x30);
     kids.extend(door(0x33, 50000.0, 0x32));
-    let mut cell = record(b"CELL", 0x21, &sub(b"DATA", &[2]));
+    // The exterior cell is at grid (1, 0), where the first door stands.
+    let mut cell_body = sub(b"DATA", &[2]);
+    cell_body.extend(sub(b"XCLC", &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    let mut cell = record(b"CELL", 0x21, &cell_body);
     cell.extend(group(0x21, 6, &group(0x21, 8, &kids)));
     let mut world = record(b"WRLD", 0x20, &[]);
     world.extend(group(0x20, 1, &cell));

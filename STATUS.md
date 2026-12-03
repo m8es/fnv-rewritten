@@ -733,3 +733,6 @@ to reach them.
   y down, in screen sizes), jitter excluded.
 - 2026-12-03: Normal and albedo targets; `--show` in the viewer.
 - 2026-12-03: Viewer and game state joined: `Travel::loaded_cells` feeds `Game::set_loaded_cells`.
+- 2026-12-03: 4641e39 was pushed with a failing `fnv-stream` test (its new assertion needed a grid
+  position the test world lacked): the local check printed the failure count but the commit was chained
+  after it regardless. Fixed in the next commit; from now on the commit command only runs if the count is 0.
