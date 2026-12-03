@@ -21,6 +21,9 @@ const SET_DESTROYED: u16 = 0x100E;
 const LOCK: u16 = 0x100F;
 const ADD_REPUTATION: u16 = 0x1010;
 const REMOVE_REPUTATION_EXACT: u16 = 0x1011;
+const ADD_ITEM: u16 = 0x1012;
+const REMOVE_ITEM: u16 = 0x1013;
+const GET_ITEM_COUNT: u16 = 0x1014;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -32,6 +35,11 @@ const PARENT_REF: u32 = 0x850;
 const CHILD_REF: u32 = 0x860;
 const CRATE_REF: u32 = 0x870;
 const REPUTATION: u32 = 0x880;
+const CHEST_BASE: u32 = 0x8A0;
+const CAPS: u32 = 0x8B0;
+const KEY: u32 = 0x8B1;
+const ITEM_LIST: u32 = 0x8C0;
+const CHEST_REF: u32 = 0x8D0;
 
 fn tables() -> ExeTables {
     let cmd = |opcode: u16, name: &str, types: &[u32]| RawCommand {
@@ -70,6 +78,9 @@ fn tables() -> ExeTables {
         (LOCK, "Lock", &[1]),
         (ADD_REPUTATION, "AddReputation", &[0, 1, 1]),
         (REMOVE_REPUTATION_EXACT, "RemoveReputationExact", &[0, 1, 1]),
+        (ADD_ITEM, "AddItem", &[0, 1]),
+        (REMOVE_ITEM, "RemoveItem", &[0, 1]),
+        (GET_ITEM_COUNT, "GetItemCount", &[0]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -144,6 +155,15 @@ fn call_on(on: u16, op: u16, ints: &[i32]) -> Vec<u8> {
     v
 }
 
+/// `Ref.Command form ints…`: called on reference-list entry `on`, with
+/// entry `form` as the first argument.
+fn call_on_with(on: u16, op: u16, form: u16, ints: &[i32]) -> Vec<u8> {
+    let mut v = 0x1Cu16.to_le_bytes().to_vec();
+    v.extend_from_slice(&on.to_le_bytes());
+    v.extend(call(op, &[form], ints));
+    v
+}
+
 fn expr(tokens: &[u8]) -> Vec<u8> {
     let mut v = (tokens.len() as u16).to_le_bytes().to_vec();
     v.extend_from_slice(tokens);
@@ -188,6 +208,8 @@ fn condition(at_least: bool, value: f32, opcode: u16, params: [u32; 2], or_next:
 ///   60 failing the quest; stage 70 changing the reputation below;
 /// * a door reference with a level-50 lock, a parent reference that starts
 ///   disabled, its "opposite" child, and a plain crate reference.
+/// * a chest reference whose base container holds 5 caps, a key item, and
+///   a form list of caps and key (stage 80 of quest B changes the chest);
 /// * a reputation with a maximum of 4, and the game setting
 ///   `fReputationBumpMinor` = 2.5.
 fn load_order() -> LoadOrder {
@@ -273,6 +295,19 @@ fn load_order() -> LoadOrder {
     b.extend(sub(b"INDX", &70i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[0]));
     b.extend(script_subs(&result70, &[REPUTATION]));
+    // Stage 80: chest.AddItem caps 3, chest.AddItem list 2,
+    // chest.RemoveItem key 5, chest.GetItemCount caps, crate.AddItem caps 1.
+    let mut result80 = call_on_with(1, ADD_ITEM, 2, &[3]);
+    result80.extend(call_on_with(1, ADD_ITEM, 4, &[2]));
+    result80.extend(call_on_with(1, REMOVE_ITEM, 3, &[5]));
+    result80.extend(call_on_with(1, GET_ITEM_COUNT, 2, &[]));
+    result80.extend(call_on_with(5, ADD_ITEM, 2, &[1]));
+    b.extend(sub(b"INDX", &80i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(
+        &result80,
+        &[CHEST_REF, CAPS, KEY, ITEM_LIST, CRATE_REF],
+    ));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -310,6 +345,19 @@ fn load_order() -> LoadOrder {
         REPUTATION,
         &sub(b"DATA", &4.0f32.to_le_bytes()),
     ));
+    let mut cnto = CAPS.to_le_bytes().to_vec();
+    cnto.extend_from_slice(&5i32.to_le_bytes());
+    file.extend(record(b"CONT", CHEST_BASE, &sub(b"CNTO", &cnto)));
+    file.extend(record(b"MISC", CAPS, &[]));
+    file.extend(record(b"KEYM", KEY, &[]));
+    let mut flst = sub(b"LNAM", &CAPS.to_le_bytes());
+    flst.extend(sub(b"LNAM", &KEY.to_le_bytes()));
+    file.extend(record(b"FLST", ITEM_LIST, &flst));
+    file.extend(record(
+        b"REFR",
+        CHEST_REF,
+        &sub(b"NAME", &CHEST_BASE.to_le_bytes()),
+    ));
     // The plugin sets the size-2 bump; the size-1 bump is the executable's.
     let mut gmst = sub(b"EDID", b"fReputationBumpMinor\0");
     gmst.extend(sub(b"DATA", &2.5f32.to_le_bytes()));
@@ -328,7 +376,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 16, "every named command the table has");
+    assert_eq!(g.command_count(), 19, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -624,4 +672,43 @@ fn reputation() {
     assert!(g.add_reputation(rep, Standing::Infamy, -1.0));
     assert_eq!(values(&g), (4.0, -1.0));
     assert!(!g.add_reputation(GlobalFormId(0xDEAD), Standing::Fame, 1.0));
+}
+
+#[test]
+fn inventories() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let (chest, caps, key) = (
+        GlobalFormId(CHEST_REF),
+        GlobalFormId(CAPS),
+        GlobalFormId(KEY),
+    );
+    assert_eq!(
+        g.item_count(chest, caps),
+        Some(5),
+        "from the base container"
+    );
+    assert_eq!(g.item_count(chest, key), Some(0));
+    assert_eq!(
+        g.item_count(GlobalFormId(CRATE_REF), caps),
+        None,
+        "a reference without a container base holds nothing"
+    );
+
+    // Caps 5 + 3 + 2 (list); key 0 + 2 (list) - 5, stopping at what is held.
+    assert!(g.set_stage(B, 80));
+    assert_eq!(g.item_count(chest, caps), Some(10));
+    assert_eq!(g.item_count(chest, key), Some(0));
+    assert!(g.missing.is_empty() && g.halts.is_empty());
+
+    assert_eq!(g.remove_item(chest, caps, 4), 4);
+    assert_eq!(g.remove_item(chest, caps, 100), 6);
+    assert_eq!(g.remove_item(chest, caps, -3), 0);
+    assert!(g.add_item(chest, key, 0) && g.add_item(chest, key, -2));
+    assert_eq!(g.item_count(chest, key), Some(0));
+    assert!(!g.add_item(GlobalFormId(CRATE_REF), caps, 1));
+    // The player's reference exists without a record; here its base NPC
+    // is not in the plugin, so it holds nothing.
+    assert_eq!(g.is_disabled(PLAYER_REF), Some(false));
+    assert_eq!(g.item_count(PLAYER_REF, caps), None);
 }

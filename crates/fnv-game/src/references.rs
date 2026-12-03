@@ -21,6 +21,9 @@
 //! * `GetLockLevel` is the level; a leveled lock's rise with its owner's
 //!   level is not applied yet.
 //!
+//! The player's reference (form 0x14, placing the NPC 0x7) has no record;
+//! it always exists.
+//!
 //! Terminals, which the original treats as lockable without lock data, are
 //! not handled yet.
 
@@ -43,6 +46,8 @@ pub struct Lock {
 /// Script-visible state of one placed reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefState {
+    /// The object the reference places.
+    pub base: Option<GlobalFormId>,
     /// Its own disabled flag; see [`Game::is_disabled`] for the effective
     /// state.
     disabled: bool,
@@ -53,8 +58,19 @@ pub struct RefState {
 }
 
 impl RefState {
+    fn player() -> Self {
+        RefState {
+            base: Some(crate::PLAYER_BASE),
+            disabled: false,
+            destroyed: false,
+            lock: None,
+            enable_parent: None,
+        }
+    }
+
     fn from_record(p: &Placed) -> Self {
         RefState {
+            base: p.base,
             disabled: p.initially_disabled,
             destroyed: p.destroyed,
             lock: p.lock.map(|l| Lock {
@@ -72,6 +88,10 @@ impl Game<'_> {
     /// State of the placed reference `id`, read from its record on first
     /// use. `None` if `id` is not a placed reference.
     pub fn reference(&mut self, id: GlobalFormId) -> Option<&mut RefState> {
+        if !self.refs.contains_key(&id) && id == crate::PLAYER_REF {
+            // The player's reference is made by the engine, not a record.
+            self.refs.insert(id, RefState::player());
+        }
         if !self.refs.contains_key(&id) {
             let (owner, rec) = self.lo.get(id).ok()??;
             if !matches!(

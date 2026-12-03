@@ -35,6 +35,7 @@
 #![forbid(unsafe_code)]
 
 pub mod commands;
+pub mod inventory;
 pub mod references;
 pub mod reputation;
 
@@ -50,6 +51,8 @@ use std::rc::Rc;
 
 /// The player's reference.
 pub const PLAYER_REF: GlobalFormId = GlobalFormId(0x14);
+/// The NPC the player's reference places.
+pub const PLAYER_BASE: GlobalFormId = GlobalFormId(0x7);
 
 /// `QUST` flag: the quest runs from the start of the game.
 const QUEST_START_ENABLED: u8 = 0x01;
@@ -206,6 +209,8 @@ pub struct Game<'a> {
     quests: HashMap<GlobalFormId, QuestState>,
     /// Placed references scripts have asked about or changed.
     refs: HashMap<GlobalFormId, references::RefState>,
+    /// Inventories of the holders scripts have asked about or changed.
+    inventories: HashMap<GlobalFormId, HashMap<GlobalFormId, i32>>,
     frames: Vec<Frame>,
     /// Commands called without an implementation, with how often.
     pub missing: BTreeMap<u16, u64>,
@@ -232,6 +237,7 @@ impl<'a> Game<'a> {
             reputations: HashMap::new(),
             quests: HashMap::new(),
             refs: HashMap::new(),
+            inventories: HashMap::new(),
             frames: Vec::new(),
             missing: BTreeMap::new(),
             missing_conditions: BTreeMap::new(),

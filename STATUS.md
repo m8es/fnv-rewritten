@@ -42,8 +42,12 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       AddReputation/RemoveReputation of sizes 2-5 change nothing and count as unimplemented (65 stage calls).
       Longer term: a way to dump every setting default once on the owner's PC.
 - [ ] RewardXP: the experience routine (multipliers, level-up) is not identified in the reference yet.
-- [ ] Commands next, by use in stage results: AddItem/RemoveItem/GetItemCount (inventories), GetScriptVariable,
-      GetReputation/SetReputation (rules to verify); `fnvtool scripts --missing`
+- [x] Inventories (`fnv_game::inventory`; `CNTO` contents and `FLST` in fnv-records): AddItem, RemoveItem,
+      GetItemCount, with form lists.
+- [ ] Inventory follow-ups: leveled items (AddItem argument and base-record entries), actors that use a
+      template's inventory, negative AddItem counts (behaviour to verify), AddItemHealthPercent, equipping.
+- [ ] Commands next, by use in stage results: GetScriptVariable, GetReputation/SetReputation (rules to
+      verify), GetDead, ShowMap (map marker state), RemoveSpell/AddSpell; `fnvtool scripts --missing`
       over the load order; quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings
       per docs/fnvse64.md.
 - [ ] Conditions with a subject (run-on reference), so GetDisabled/GetLocked/GetDestroyed/GetLockLevel work
@@ -365,3 +369,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   to 0. Sized bumps (1-5) read fReputationBumpVeryMinor/Minor/Average/Major/VeryMajor; none of these are GMST
   records in FalloutNV.esm, and only VeryMinor's executable default (1.0) is known. FalloutNV.exe's .text is
   encrypted on disk (Steam), so setting defaults cannot be extracted from code.
+- 2026-12-03: Inventories. GetItemCount is 0 for a reference without a container and sums a form list's
+  entries; AddItem with a form list adds the count of each entry, count 0 adds nothing, a leveled item is
+  rolled at the holder's level (not done yet); RemoveItem takes at most what is held, per list entry.
+  All-stages run: 77 commands / 684 calls left.

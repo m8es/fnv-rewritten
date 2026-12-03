@@ -31,10 +31,13 @@
 //! | `ref.GetLocked` / `ref.GetLockLevel` | 1 if locked / the lock's level |
 //! | `AddReputation rep type size` / `RemoveReputation …` | bumps fame (1) or infamy (0) |
 //! | `AddReputationExact rep type amount` / `RemoveReputationExact …` | the same by an amount |
+//! | `ref.AddItem item count` / `ref.RemoveItem item count` | changes an inventory |
+//! | `ref.GetItemCount item` | how many the reference holds |
 //!
-//! The reputation commands follow [`crate::reputation`]. The reference commands follow the rules in [`crate::references`]; their
+//! The inventory commands follow [`crate::inventory`]. The reputation commands follow [`crate::reputation`]. The reference commands follow the rules in [`crate::references`]; their
 //! condition forms wait for conditions to carry a subject.
 
+use crate::inventory::Items;
 use crate::reputation::Standing;
 use crate::{ConditionFn, Game};
 use fnv_esm::{FormId, GlobalFormId};
@@ -55,11 +58,14 @@ pub(crate) fn register<'a>(
     conditions: &mut HashMap<u32, ConditionFn>,
     tables: &ExeTables,
 ) {
-    let commands: [Command<'a>; 32] = [
+    let commands: [Command<'a>; 35] = [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
         ("AddReputationExact", add_reputation_exact, None),
         ("RemoveReputationExact", remove_reputation_exact, None),
+        ("AddItem", add_item, None),
+        ("RemoveItem", remove_item, None),
+        ("GetItemCount", get_item_count, None),
         ("Enable", enable, None),
         ("Disable", disable, None),
         ("GetDisabled", get_disabled, None),
@@ -409,4 +415,60 @@ fn remove_reputation_exact(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64>
     let (rep, which, amount) = reputation_args(g, call)?;
     g.remove_reputation(rep, which, amount as f32);
     Some(0.0)
+}
+
+fn add_item(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let item = g.arg_form(call.script, call.args.first())?;
+    let count = g.arg_number(call.script, call.args.get(1))? as i32;
+    let Some(holder) = g.target(call.on) else {
+        return Some(0.0);
+    };
+    match g.items(item) {
+        Items::One(item) => {
+            g.add_item(holder, item, count);
+        }
+        Items::List(items) => {
+            for item in items {
+                g.add_item(holder, item, count);
+            }
+        }
+        Items::Leveled => *g.missing.entry(call.opcode).or_default() += 1,
+    }
+    Some(0.0)
+}
+
+fn remove_item(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let item = g.arg_form(call.script, call.args.first())?;
+    let count = g.arg_number(call.script, call.args.get(1))? as i32;
+    let Some(holder) = g.target(call.on) else {
+        return Some(0.0);
+    };
+    match g.items(item) {
+        Items::One(item) => {
+            g.remove_item(holder, item, count);
+        }
+        Items::List(items) => {
+            for item in items {
+                g.remove_item(holder, item, count);
+            }
+        }
+        Items::Leveled => *g.missing.entry(call.opcode).or_default() += 1,
+    }
+    Some(0.0)
+}
+
+fn get_item_count(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let item = g.arg_form(call.script, call.args.first())?;
+    let Some(holder) = g.target(call.on) else {
+        return Some(0.0);
+    };
+    let count = match g.items(item) {
+        Items::One(item) => g.item_count(holder, item).unwrap_or(0) as f64,
+        Items::List(items) => items
+            .into_iter()
+            .map(|item| g.item_count(holder, item).unwrap_or(0) as f64)
+            .sum(),
+        Items::Leveled => 0.0,
+    };
+    Some(count)
 }

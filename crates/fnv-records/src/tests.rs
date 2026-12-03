@@ -327,6 +327,9 @@ fn fuzz_parsers_never_panic() {
     let mut repu = sub(b"EDID", b"RepTown\0");
     repu.extend(sub(b"FULL", b"Town\0"));
     repu.extend(sub(b"DATA", &15.0f32.to_le_bytes()));
+    let mut flst = sub(b"EDID", b"List\0");
+    flst.extend(sub(b"LNAM", &0x22u32.to_le_bytes()));
+    let cont = sub(b"CNTO", &[0x22, 0, 0, 0, 3, 0, 0, 0]);
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
         (b"STAT", stat),
         (b"REFR", refr),
@@ -339,6 +342,8 @@ fn fuzz_parsers_never_panic() {
         (b"WRLD", wrld),
         (b"GMST", gmst),
         (b"REPU", repu),
+        (b"FLST", flst),
+        (b"CONT", cont),
         (b"GLOB", glob),
         (b"WEAP", weap),
         (b"AMMO", items.clone()),
@@ -374,6 +379,8 @@ fn fuzz_parsers_never_panic() {
             let _ = Climate::parse(r, p);
             let _ = GameSetting::parse(r, p);
             let _ = Reputation::parse(r, p);
+            let _ = FormList::parse(r, p);
+            let _ = containers::contents(r, p);
             let _ = Global::parse(r, p);
             let _ = Weapon::parse(r, p);
             let _ = Ammo::parse(r, p);
@@ -395,6 +402,46 @@ fn fuzz_parsers_never_panic() {
             Ok(())
         });
     });
+}
+
+#[test]
+fn containers_and_form_lists() {
+    let mut cont = sub(b"CNTO", &[0x22, 0, 0, 0, 3, 0, 0, 0]);
+    cont.extend(sub(b"CNTO", &[0, 0, 0, 0, 1, 0, 0, 0]));
+    cont.extend(sub(b"CNTO", &[0x23, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]));
+    let mut flst = sub(b"EDID", b"List\0");
+    flst.extend(sub(b"LNAM", &0x22u32.to_le_bytes()));
+    flst.extend(sub(b"LNAM", &0x0100_0023u32.to_le_bytes()));
+    let lo = load(&[
+        record(b"CONT", 0, 0x0100_0800, &cont),
+        record(b"FLST", 0, 0x0100_0801, &flst),
+        record(b"CONT", 0, 0x0100_0802, &sub(b"CNTO", &[0; 6])),
+        record(b"FLST", 0, 0x0100_0803, &sub(b"LNAM", &[0; 3])),
+    ]);
+    let p = lo.plugin(1).unwrap();
+    let mut seen = 0;
+    p.plugin
+        .for_each_record(|_, r| {
+            match r.form_id.0 & 0xFFF {
+                0x800 => assert_eq!(
+                    containers::contents(r, p).unwrap(),
+                    [(GlobalFormId(0x22), 3), (GlobalFormId(0x23), -1)],
+                    "the entry without an item is left out"
+                ),
+                0x801 => {
+                    let list = FormList::parse(r, p).unwrap();
+                    assert_eq!(list.editor_id.as_deref(), Some("List"));
+                    assert_eq!(list.forms, [GlobalFormId(0x22), GlobalFormId(0x0100_0023)]);
+                }
+                0x802 => assert!(containers::contents(r, p).is_err()),
+                0x803 => assert!(FormList::parse(r, p).is_err()),
+                _ => return Ok(()),
+            }
+            seen += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, 4);
 }
 
 #[test]

@@ -12,6 +12,7 @@ use fnv_esm::{Error, FormId, GlobalFormId, Record, RecordType, Result, SubReader
 
 pub mod actors;
 pub mod condition;
+pub mod containers;
 pub mod dialogue;
 pub mod items;
 pub mod land;
@@ -24,6 +25,7 @@ pub use actors::{
     ActorCommon, AiData, Class, Creature, Faction, FactionRelation, Npc, Race, Rank, Special,
 };
 pub use condition::{Comparison, Condition, Operand};
+pub use containers::FormList;
 pub use dialogue::{
     ActorValueInfo, Perk, PerkEffect, PerkEffectKind, Response, ResponseLine, Topic,
 };
