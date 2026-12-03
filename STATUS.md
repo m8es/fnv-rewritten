@@ -25,7 +25,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
 - [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH`, `NPC_`, `CLAS`, `FACT`, `RACE` done):
-      `CREA`, `RACE`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`, `FACT`.
+      `CREA`, `QUST`, `DIAL`/`INFO`, `PERK`, `AVIF`.
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
       (versioned interface queries, `extern "C"` load/query entry points), event dispatch, co-save
