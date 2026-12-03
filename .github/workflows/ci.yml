@@ -25,3 +25,6 @@ jobs:
       - run: cargo clippy --all-targets --locked
       - run: cargo test --locked
       - run: cargo build --release --locked
+      # Report only: shared CI machines are too noisy to gate on. Gate locally with
+      # `fnvbench --save base.txt` then `fnvbench --compare base.txt` on the same PC.
+      - run: cargo run --release --locked -p fnvbench -- --iters 5

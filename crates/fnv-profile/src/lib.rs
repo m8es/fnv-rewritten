@@ -151,13 +151,14 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
-/// Compare a measured summary against a stored baseline: the gate fails if
-/// the median or 95th percentile regressed by more than `tolerance`
-/// (0.05 = 5%). Small absolute differences under `floor_ms` are ignored
-/// to avoid noise on very fast scopes.
+/// Compare a measured summary against a stored baseline. A benchmark has
+/// regressed only if its median is more than `tolerance` slower (0.05 = 5%)
+/// *and* above the baseline's 95th percentile, i.e. outside the noise the
+/// baseline itself showed. Differences under `floor_ms` are ignored, which
+/// keeps very fast benchmarks from flapping.
 pub fn regressed(baseline: &Summary, now: &Summary, tolerance: f64, floor_ms: f64) -> bool {
-    let worse = |b: f64, n: f64| n - b > floor_ms && n > b * (1.0 + tolerance);
-    worse(baseline.p50, now.p50) || worse(baseline.p95, now.p95)
+    let slower = now.p50 - baseline.p50 > floor_ms && now.p50 > baseline.p50 * (1.0 + tolerance);
+    slower && now.p50 > baseline.p95
 }
 
 #[cfg(test)]
@@ -226,7 +227,8 @@ mod tests {
             max: 15.0,
         };
         let same = base;
-        let slower = Summary { p50: 11.0, ..base };
+        let slower = Summary { p50: 13.0, ..base };
+        let within_noise = Summary { p50: 11.0, ..base }; // +10% but under the old p95
         let tiny = Summary {
             p50: 0.010,
             p95: 0.012,
@@ -239,6 +241,7 @@ mod tests {
         };
         assert!(!regressed(&base, &same, 0.05, 0.05));
         assert!(regressed(&base, &slower, 0.05, 0.05));
+        assert!(!regressed(&base, &within_noise, 0.05, 0.05));
         assert!(
             !regressed(&tiny, &tiny_slower, 0.05, 0.05),
             "noise below the floor is ignored"

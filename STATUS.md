@@ -58,9 +58,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       panic isolation).
 - [x] Engine core: `fnv-profile` frame timing (scoped timers, ring buffer, mean/p50/p95/p99/max) and the
       regression check (`regressed`, 5% with a noise floor).
-- [ ] Benchmark harness: `cargo bench`-style runner over real-data workloads (parse FalloutNV.esm,
-      decode all scripts, flatten meshes, decode textures) with stored baselines and a CI gate; Tracy
-      hooks behind a feature flag.
+- [x] Benchmark harness: `fnvbench` (synthetic + real-data workloads, `--save`/`--compare` baselines,
+      noise-aware 5% gate). CI runs it report-only.
+- [ ] Parallel plugin loading: decode compressed records on `fnv-jobs` workers (load is ~2 s on one
+      core for FalloutNV.esm); Tracy hooks behind a feature flag.
 - [ ] Cell loading: interior cells (references → meshes → transforms), then exterior LAND terrain.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
@@ -164,3 +165,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: NoLighting (123), NiTexturingProperty (43) and NiSourceTexture (41) blocks decode at
   exactly their declared sizes across the 207 real meshes. Camera framing now fits all eight box
   corners from the viewing angle (weapon meshes cover ~20-25% more of the frame).
+- 2026-12-03: `fnvbench` found the startup hotspot: 98% of FalloutNV.esm parse time was inflate
+  (bit-at-a-time Huffman). Rewrote it with 10-bit lookup tables, a 64-bit bit buffer and bulk
+  back-reference copies: 3.89 s -> 1.73 s inflate, 3.8 s -> 2.0 s whole-file parse; output is
+  byte-identical to Python zlib on all 33,179 compressed records (252,878,912 bytes). An 8-byte refill
+  showed no gain and was dropped. Benchmark gate flags only medians >5% slower and above the
+  baseline's p95; this cloud VM still shows up to ~70% run-to-run noise, so gate on stable hardware.

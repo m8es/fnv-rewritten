@@ -78,11 +78,12 @@ pub fn adler32(data: &[u8]) -> u32 {
     (b << 16) | a
 }
 
+/// LSB-first bit reader with a 64-bit buffer refilled a byte at a time.
 struct BitReader<'a> {
     data: &'a [u8],
     pos: usize,
-    bitbuf: u32,
-    bitcnt: u32,
+    buf: u64,
+    cnt: u32,
 }
 
 impl<'a> BitReader<'a> {
@@ -90,32 +91,57 @@ impl<'a> BitReader<'a> {
         Self {
             data,
             pos: 0,
-            bitbuf: 0,
-            bitcnt: 0,
+            buf: 0,
+            cnt: 0,
         }
     }
 
-    fn bits(&mut self, need: u32) -> Result<u32, InflateError> {
-        while self.bitcnt < need {
-            let byte = *self.data.get(self.pos).ok_or(InflateError::UnexpectedEof)?;
+    #[inline]
+    fn refill(&mut self) {
+        while self.cnt <= 56 {
+            let Some(&b) = self.data.get(self.pos) else {
+                break;
+            };
+            self.buf |= (b as u64) << self.cnt;
             self.pos += 1;
-            self.bitbuf |= (byte as u32) << self.bitcnt;
-            self.bitcnt += 8;
+            self.cnt += 8;
         }
-        let v = self.bitbuf & ((1u64 << need) - 1) as u32;
-        self.bitbuf >>= need;
-        self.bitcnt -= need;
+    }
+
+    #[inline]
+    fn bits(&mut self, n: u32) -> Result<u32, InflateError> {
+        if n == 0 {
+            return Ok(0);
+        }
+        if self.cnt < n {
+            self.refill();
+            if self.cnt < n {
+                return Err(InflateError::UnexpectedEof);
+            }
+        }
+        let v = (self.buf & ((1u64 << n) - 1)) as u32;
+        self.buf >>= n;
+        self.cnt -= n;
         Ok(v)
     }
 
+    /// Skip to the next byte boundary.
     fn align(&mut self) {
-        self.bitbuf = 0;
-        self.bitcnt = 0;
+        let drop = self.cnt % 8;
+        self.buf >>= drop;
+        self.cnt -= drop;
     }
 }
 
-/// Canonical Huffman table: count of codes per length, symbols sorted by code.
+/// Codes up to this many bits decode with one table lookup.
+const FAST_BITS: u32 = 10;
+
+/// Canonical Huffman decoder: a lookup table for short codes plus the
+/// canonical counts/symbols for the rare longer ones.
 struct Huffman {
+    /// Indexed by the next `FAST_BITS` input bits; entry is
+    /// `symbol | length << 9`, or 0 when the code is longer (slow path).
+    fast: Vec<u16>,
     counts: [u16; 16],
     symbols: Vec<u16>,
 }
@@ -147,10 +173,59 @@ impl Huffman {
                 offs[l as usize] += 1;
             }
         }
-        Ok(Self { counts, symbols })
+        // First canonical code of each length, then fill the fast table
+        // with bit-reversed codes (deflate sends codes MSB first).
+        let mut next = [0u32; 16];
+        let mut code = 0u32;
+        for len in 1..16 {
+            code = (code + counts[len - 1] as u32) << 1;
+            next[len] = code;
+        }
+        let mut fast = vec![0u16; 1 << FAST_BITS];
+        for (sym, &l) in lengths.iter().enumerate() {
+            let l = l as u32;
+            if l == 0 {
+                continue;
+            }
+            let c = next[l as usize];
+            next[l as usize] += 1;
+            if l <= FAST_BITS {
+                let rev = c.reverse_bits() >> (32 - l);
+                let entry = sym as u16 | (l as u16) << 9;
+                let mut i = rev as usize;
+                while i < fast.len() {
+                    fast[i] = entry;
+                    i += 1 << l;
+                }
+            }
+        }
+        Ok(Self {
+            fast,
+            counts,
+            symbols,
+        })
     }
 
+    #[inline]
     fn decode(&self, br: &mut BitReader) -> Result<u16, InflateError> {
+        if br.cnt < 15 {
+            br.refill();
+        }
+        let e = self.fast[(br.buf & ((1 << FAST_BITS) - 1)) as usize];
+        if e != 0 {
+            let len = (e >> 9) as u32;
+            if len > br.cnt {
+                return Err(InflateError::UnexpectedEof);
+            }
+            br.buf >>= len;
+            br.cnt -= len;
+            return Ok(e & 0x1FF);
+        }
+        self.decode_slow(br)
+    }
+
+    /// Bit-by-bit canonical decode for codes longer than `FAST_BITS`.
+    fn decode_slow(&self, br: &mut BitReader) -> Result<u16, InflateError> {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
             code |= br.bits(1)? as i32;
@@ -184,13 +259,19 @@ const DIST_EXTRA: [u8; 30] = [
 ];
 
 fn inflate(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), InflateError> {
+    // Fixed tables are only built if a fixed block appears.
+    let mut fixed: Option<(Huffman, Huffman)> = None;
     loop {
         let last = br.bits(1)? == 1;
         match br.bits(2)? {
             0 => stored(br, out)?,
             1 => {
-                let (lit, dist) = fixed_tables()?;
-                codes(br, out, &lit, &dist)?;
+                if fixed.is_none() {
+                    fixed = Some(fixed_tables()?);
+                }
+                if let Some((lit, dist)) = &fixed {
+                    codes(br, out, lit, dist)?;
+                }
             }
             2 => {
                 let (lit, dist) = dynamic_tables(br)?;
@@ -206,16 +287,23 @@ fn inflate(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), InflateError> {
 
 fn stored(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), InflateError> {
     br.align();
-    let p = br.pos;
-    let hdr = br.data.get(p..p + 4).ok_or(InflateError::UnexpectedEof)?;
-    let len = u16::from_le_bytes([hdr[0], hdr[1]]);
-    let nlen = u16::from_le_bytes([hdr[2], hdr[3]]);
+    let len = br.bits(16)? as u16;
+    let nlen = br.bits(16)? as u16;
     if len != !nlen {
         return Err(InflateError::StoredLengthMismatch);
     }
-    let start = p + 4;
-    let end = start + len as usize;
-    out.extend_from_slice(br.data.get(start..end).ok_or(InflateError::UnexpectedEof)?);
+    let mut remaining = len as usize;
+    // Bytes already pulled into the bit buffer come first.
+    while remaining > 0 && br.cnt >= 8 {
+        out.push(br.bits(8)? as u8);
+        remaining -= 1;
+    }
+    let end = br
+        .pos
+        .checked_add(remaining)
+        .filter(|&e| e <= br.data.len())
+        .ok_or(InflateError::UnexpectedEof)?;
+    out.extend_from_slice(&br.data[br.pos..end]);
     br.pos = end;
     Ok(())
 }
@@ -297,8 +385,13 @@ fn codes(
                     return Err(InflateError::BadDistance);
                 }
                 let start = out.len() - distance;
-                for k in 0..len {
-                    out.push(out[start + k]); // byte-wise: copies may overlap
+                if distance >= len {
+                    out.extend_from_within(start..start + len);
+                } else {
+                    // Overlapping copy (runs): must go byte by byte.
+                    for k in 0..len {
+                        out.push(out[start + k]);
+                    }
                 }
             }
             _ => return Err(InflateError::BadHuffmanCode),

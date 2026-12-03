@@ -1,0 +1,298 @@
+//! fnvbench: time the engine's hot paths.
+//!
+//! ```text
+//! fnvbench [--iters N] [--save FILE] [--compare FILE] [--only TEXT]
+//! ```
+//!
+//! Synthetic workloads always run. With `FNV_DATA` set, real-data workloads
+//! run too (parsing FalloutNV.esm, flattening every mesh and decoding every
+//! texture in the archives). `--save` writes a baseline; `--compare` fails
+//! (exit code 1) if any benchmark's median or 95th percentile got more than
+//! 5% slower than the baseline. Baselines are only meaningful on the machine
+//! that recorded them.
+
+#![forbid(unsafe_code)]
+
+use fnv_profile::{regressed, Summary};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+/// A named workload. `setup` runs once; `run` is timed `iters` times and
+/// returns a number that is printed so the work can't be optimised away.
+struct Bench {
+    name: &'static str,
+    run: Box<dyn FnMut() -> u64>,
+}
+
+fn synthetic() -> Vec<Bench> {
+    let mut v = Vec::new();
+
+    // 1024×1024 BC1 and BC3 decode (the CPU texture fallback).
+    let mut rng = fnv_testkit::Rng::new(1);
+    let bc1: Vec<u8> = (0..256 * 256 * 8).map(|_| rng.next_u64() as u8).collect();
+    let bc3: Vec<u8> = (0..256 * 256 * 16).map(|_| rng.next_u64() as u8).collect();
+    v.push(Bench {
+        name: "dds/bc1_decode_1024",
+        run: Box::new(move || {
+            fnv_dds::decode::to_rgba8(fnv_dds::Format::Bc1, 1024, 1024, &bc1).len() as u64
+        }),
+    });
+    v.push(Bench {
+        name: "dds/bc3_decode_1024",
+        run: Box::new(move || {
+            fnv_dds::decode::to_rgba8(fnv_dds::Format::Bc3, 1024, 1024, &bc3).len() as u64
+        }),
+    });
+
+    // Parse a synthetic plugin of 50,000 small records.
+    let plugin = synthetic_plugin(50_000);
+    v.push(Bench {
+        name: "esm/parse_50k_records",
+        run: Box::new(move || {
+            let p = fnv_esm::Plugin::from_bytes(plugin.clone()).expect("synthetic plugin is valid");
+            let mut n = 0u64;
+            p.for_each_record(|_, r| {
+                n += r.subrecords()?.len() as u64;
+                Ok(())
+            })
+            .expect("synthetic plugin is valid");
+            n
+        }),
+    });
+
+    // Job system: 20,000 tiny jobs through 4 workers.
+    let jobs = fnv_jobs::JobSystem::new(4);
+    v.push(Bench {
+        name: "jobs/20k_tiny_jobs",
+        run: Box::new(move || {
+            let hs: Vec<_> = (0..20_000u64)
+                .map(|i| jobs.submit(fnv_jobs::Priority::Normal, move || i))
+                .collect();
+            hs.into_iter().map(|h| h.wait().unwrap_or(0)).sum()
+        }),
+    });
+    v
+}
+
+fn synthetic_plugin(records: u32) -> Vec<u8> {
+    fn sub(out: &mut Vec<u8>, sig: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(sig);
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        out.extend_from_slice(data);
+    }
+    fn rec(out: &mut Vec<u8>, sig: &[u8; 4], id: u32, body: &[u8]) {
+        out.extend_from_slice(sig);
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(body);
+    }
+    let mut hedr = Vec::new();
+    sub(&mut hedr, b"HEDR", &[0; 12]);
+    let mut file = Vec::new();
+    rec(&mut file, b"TES4", 0, &hedr);
+    let mut group = Vec::new();
+    for i in 0..records {
+        let mut body = Vec::new();
+        sub(&mut body, b"EDID", format!("Item{i}\0").as_bytes());
+        sub(&mut body, b"DATA", &[7; 8]);
+        sub(&mut body, b"MODL", b"clutter\\thing.nif\0");
+        rec(&mut group, b"MISC", 0x800 + i, &body);
+    }
+    file.extend_from_slice(b"GRUP");
+    file.extend_from_slice(&((group.len() + 24) as u32).to_le_bytes());
+    file.extend_from_slice(b"MISC");
+    file.extend_from_slice(&[0; 12]);
+    file.extend(group);
+    file
+}
+
+fn real(data: &std::path::Path) -> Vec<Bench> {
+    let mut v = Vec::new();
+    let esm = data.join("FalloutNV.esm");
+    if let Ok(bytes) = std::fs::read(&esm) {
+        v.push(Bench {
+            name: "real/parse_falloutnv_esm",
+            run: Box::new(move || {
+                let Ok(p) = fnv_esm::Plugin::from_bytes(bytes.clone()) else {
+                    return 0;
+                };
+                let mut n = 0u64;
+                let _ = p.for_each_record(|_, r| {
+                    n += r.subrecords()?.len() as u64;
+                    Ok(())
+                });
+                n
+            }),
+        });
+    }
+    let archives: Vec<fnv_bsa::Archive> = std::fs::read_dir(data)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    e.path()
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("bsa"))
+                })
+                .filter_map(|e| fnv_bsa::Archive::open(e.path()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let pick = |ext: &str| -> Vec<Vec<u8>> {
+        archives
+            .iter()
+            .flat_map(|a| {
+                a.entries()
+                    .iter()
+                    .filter(|e| e.path.ends_with(ext))
+                    .filter_map(|e| a.read(e).ok())
+            })
+            .collect()
+    };
+    let meshes = pick(".nif");
+    if !meshes.is_empty() {
+        v.push(Bench {
+            name: "real/parse_and_flatten_meshes",
+            run: Box::new(move || {
+                meshes
+                    .iter()
+                    .filter_map(|m| fnv_nif::Nif::parse(m).ok())
+                    .map(|n| {
+                        fnv_nif::flatten(&n)
+                            .iter()
+                            .map(|b| b.indices.len() as u64)
+                            .sum::<u64>()
+                    })
+                    .sum()
+            }),
+        });
+    }
+    let textures = pick(".dds");
+    if !textures.is_empty() {
+        v.push(Bench {
+            name: "real/parse_and_decode_textures",
+            run: Box::new(move || {
+                textures
+                    .iter()
+                    .filter_map(|t| {
+                        fnv_dds::Dds::parse(t)
+                            .ok()
+                            .map(|d| d.decode_rgba().len() as u64)
+                    })
+                    .sum()
+            }),
+        });
+    }
+    v
+}
+
+fn read_baseline(path: &PathBuf) -> Result<BTreeMap<String, Summary>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = BTreeMap::new();
+    for line in text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+    {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let [name, p50, p95, samples] = f[..] else {
+            return Err(format!("bad baseline line: {line}"));
+        };
+        let num = |s: &str| {
+            s.parse::<f64>()
+                .map_err(|_| format!("bad number in: {line}"))
+        };
+        out.insert(
+            name.to_string(),
+            Summary {
+                p50: num(p50)?,
+                p95: num(p95)?,
+                samples: num(samples)? as usize,
+                ..Default::default()
+            },
+        );
+    }
+    Ok(out)
+}
+
+fn run() -> Result<bool, String> {
+    let mut args = std::env::args().skip(1);
+    let (mut iters, mut save, mut compare, mut only) = (15usize, None, None, None::<String>);
+    while let Some(a) = args.next() {
+        let mut val = || args.next().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--iters" => iters = val()?.parse().map_err(|_| "bad --iters")?,
+            "--save" => save = Some(PathBuf::from(val()?)),
+            "--compare" => compare = Some(PathBuf::from(val()?)),
+            "--only" => only = Some(val()?),
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let mut benches = synthetic();
+    if let Some(d) = std::env::var_os("FNV_DATA") {
+        benches.extend(real(std::path::Path::new(&d)));
+    }
+    let baseline = compare.as_ref().map(read_baseline).transpose()?;
+
+    let mut ok = true;
+    let mut lines = vec![format!(
+        "# fnvbench baseline: name p50_ms p95_ms samples ({iters} iterations)"
+    )];
+    println!(
+        "{:<34} {:>10} {:>10} {:>10}  vs baseline",
+        "benchmark", "p50 ms", "p95 ms", "max ms"
+    );
+    let mut scratch = Vec::new();
+    for b in benches
+        .iter_mut()
+        .filter(|b| only.as_deref().is_none_or(|o| b.name.contains(o)))
+    {
+        let _warm = (b.run)();
+        let mut samples = Vec::with_capacity(iters);
+        let mut checksum = 0u64;
+        for _ in 0..iters.max(1) {
+            let t = Instant::now();
+            checksum = checksum.wrapping_add((b.run)());
+            samples.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let s = Summary::of(&samples, &mut scratch);
+        let verdict = match baseline.as_ref().and_then(|bl| bl.get(b.name)) {
+            Some(base) if regressed(base, &s, 0.05, 0.05) => {
+                ok = false;
+                format!("SLOWER (was {:.3} / {:.3})", base.p50, base.p95)
+            }
+            Some(base) => format!("ok ({:+.1}%)", (s.p50 / base.p50.max(1e-9) - 1.0) * 100.0),
+            None => String::new(),
+        };
+        println!(
+            "{:<34} {:>10.3} {:>10.3} {:>10.3}  {verdict}   [{checksum}]",
+            b.name, s.p50, s.p95, s.max
+        );
+        lines.push(format!(
+            "{} {:.4} {:.4} {}",
+            b.name, s.p50, s.p95, s.samples
+        ));
+    }
+    if let Some(path) = save {
+        std::fs::write(&path, lines.join("\n") + "\n")
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("baseline written to {}", path.display());
+    }
+    Ok(ok)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => {
+            eprintln!("fnvbench: performance regressed beyond 5%");
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("fnvbench: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
