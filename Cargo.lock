@@ -525,9 +525,11 @@ dependencies = [
  "fnv-bsa",
  "fnv-dds",
  "fnv-esm",
+ "fnv-game",
  "fnv-jobs",
  "fnv-nif",
  "fnv-profile",
+ "fnv-script",
  "fnv-testkit",
  "fnv-world",
 ]

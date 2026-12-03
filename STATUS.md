@@ -49,8 +49,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Quest script scheduling (`fnv_game::schedule`): `Game::tick`, countdown per quest, the original's
       staggered starting countdowns, GetSecondsPassed.
 - [ ] Scheduling follow-ups: MenuMode blocks, quest list order (form ID order used now), confirm
-      `fQuestScriptDelayTime` = 5 on the owner's PC (`GetGS fQuestScriptDelayTime`), a fnvbench entry for
-      `Game::tick` with a regression gate.
+      `fQuestScriptDelayTime` = 5 on the owner's PC (`GetGS fQuestScriptDelayTime`), a synthetic
+      `Game::tick` benchmark so CI (which has no game data) can gate it.
 - [ ] Also: GetReputation/SetReputation (rules to verify), ShowMap (map marker state), RemoveSpell/AddSpell;
       NVSE `while`/arrays/strings per
       docs/fnvse64.md.
@@ -410,3 +410,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   scripts (low 8 bits select halvings of the default). fQuestScriptDelayTime is not in FalloutNV.esm (5 s
   per the GECK documentation). A simulated minute at 60 fps over FalloutNV.esm: 6,984 script runs, at most 5
   in a frame, 6.8 microseconds per frame, no halts.
+- 2026-12-03: fnvbench `real/game_new_falloutnv_esm` (33 ms here) and `real/game_tick_600_frames`
+  (6.6 ms for 600 frames, 11 microseconds a frame); both need FNV_EXE as well as FNV_DATA.

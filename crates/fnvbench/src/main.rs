@@ -6,7 +6,8 @@
 //!
 //! Synthetic workloads always run. With `FNV_DATA` set, real-data workloads
 //! run too (parsing FalloutNV.esm, flattening every mesh and decoding every
-//! texture in the archives). `--save` writes a baseline; `--compare` fails
+//! texture in the archives; with `FNV_EXE` as well, starting the game state
+//! and ticking its quest scripts). `--save` writes a baseline; `--compare` fails
 //! (exit code 1) if any benchmark's median or 95th percentile got more than
 //! 5% slower than the baseline. Baselines are only meaningful on the machine
 //! that recorded them.
@@ -110,6 +111,38 @@ fn synthetic_plugin(records: u32) -> Vec<u8> {
     file
 }
 
+/// Game-state workloads; they need the executable (`FNV_EXE`) for its
+/// command tables.
+fn game(esm: &std::path::Path) -> Vec<Bench> {
+    let mut v = Vec::new();
+    let tables = std::env::var_os("FNV_EXE")
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| fnv_script::ExeTables::from_exe(&b).ok());
+    let (Some(tables), Ok(Ok(plugin))) = (tables, fnv_esm::Plugin::open(esm)) else {
+        return v;
+    };
+    let mut lo = fnv_esm::LoadOrder::new();
+    if lo.add("FalloutNV.esm", plugin).is_err() {
+        return v;
+    }
+    // The game borrows both for as long as the benchmarks exist.
+    let lo: &'static fnv_esm::LoadOrder = Box::leak(Box::new(lo));
+    let tables: &'static fnv_script::ExeTables = Box::leak(Box::new(tables));
+    v.push(Bench {
+        name: "real/game_new_falloutnv_esm",
+        run: Box::new(move || {
+            fnv_game::Game::new(lo, tables).map_or(0, |g| g.quest_count() as u64)
+        }),
+    });
+    if let Ok(mut game) = fnv_game::Game::new(lo, tables) {
+        v.push(Bench {
+            name: "real/game_tick_600_frames",
+            run: Box::new(move || (0..600).map(|_| game.tick(1.0 / 60.0) as u64).sum()),
+        });
+    }
+    v
+}
+
 fn real(data: &std::path::Path) -> Vec<Bench> {
     let mut v = Vec::new();
     let esm = data.join("FalloutNV.esm");
@@ -140,6 +173,7 @@ fn real(data: &std::path::Path) -> Vec<Bench> {
             });
         }
     }
+    v.extend(game(&esm));
     let archives: Vec<fnv_bsa::Archive> = std::fs::read_dir(data)
         .map(|rd| {
             rd.flatten()
