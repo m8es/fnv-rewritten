@@ -54,7 +54,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       NiSourceTexture decoded (strict sizes) and used for materials; unlit effect shading.
 - [x] Normal maps and specular in the static-mesh shader (tangent space from NIF tangents/bitangents).
 - [ ] Terrain normal maps (LTEX -> TXST normal slot).
-- [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
+- [ ] 🏁 **Milestone 2 (first pixels)** (ready for owner testing 2026-12-03): mesh viewer: open any NIF from the BSAs and orbit it.
 - [x] Engine core: `fnv-jobs` prioritised job system (5 priorities, typed handles, cancel, poll,
       panic isolation).
 - [x] Engine core: `fnv-profile` frame timing (scoped timers, ring buffer, mean/p50/p95/p99/max) and the
@@ -84,7 +84,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Sky dome: horizon -> sky lower -> sky upper gradient by view elevation, sun disc and glow.
 - [x] Sky clouds: Clouds.nif geometry with the weather's four cloud textures and PNAM colours.
 - [ ] Cloud scrolling: the game's ONAM speed to UV formula (Weather::GetCloudLayerSpeed is not in the decomp yet).
-- [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
+- [ ] 🏁 **Milestone 3 (Goodsprings)** (ready for owner testing 2026-12-03; Windows build from the CI artifact
+  `fnv-rewritten-windows`): free-camera walk through Goodsprings with terrain, statics, sky.
 
 ## Verified against real data
 
@@ -250,3 +251,4 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   locations 8 = along U, 9 = along V). Maps read DirectX-style (red +U, green +V), linear (non-sRGB) upload;
   normal-map alpha masks a Blinn-Phong highlight (material specular colour, glossiness exponent) for shader
   flag bit 0. Textures cache per (path, colour space).
+- 2026-12-03: Milestones 2 and 3 sent to the owner for testing with the CI Windows artifact.
