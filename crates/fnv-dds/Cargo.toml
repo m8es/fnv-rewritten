@@ -1,0 +1,12 @@
+[package]
+name = "fnv-dds"
+description = "DDS texture reader (BC1-BC5, uncompressed) with a CPU block decoder"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+fnv-bsa = { path = "../fnv-bsa" }
+fnv-testkit = { path = "../fnv-testkit" }

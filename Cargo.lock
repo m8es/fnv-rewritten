@@ -26,6 +26,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv-dds"
+version = "0.1.0"
+dependencies = [
+ "fnv-bsa",
+ "fnv-testkit",
+]
+
+[[package]]
 name = "fnv-esm"
 version = "0.1.0"
 dependencies = [

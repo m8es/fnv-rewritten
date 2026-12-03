@@ -45,7 +45,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       paths, alpha mode and shader flags. Skip hidden nodes, collision and editor markers.
 - [ ] `fnv-nif`: BSShaderNoLightingProperty, NiTexturingProperty + NiSourceTexture, skinning blocks,
       collision (bhk*) for physics later.
-- [ ] DDS loader: header parsing, BC1/BC3/BC5 + uncompressed formats, mip chain, CPU decoder for tests.
+- [x] DDS loader (`fnv-dds`): header, BC1–BC5, uncompressed via masks, mip chains, cube maps, CPU decoder.
 - [ ] `fnv-render`: wgpu renderer skeleton, DDS textures (BC1/BC3/BC5), static mesh drawing.
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
 - [ ] Engine core: job system (work-stealing, priorities), frame timing overlay, Tracy hooks,
@@ -127,3 +127,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   `fnv-testkit` (deterministic PRNG + mutation), fuzz tests for plugins, zlib, BSA, NIF and script
   statements/expressions (~140k corrupted inputs per run, no panics), `#![forbid(unsafe_code)]`
   in every crate, quality bar written into CLAUDE.md.
+- 2026-12-03: `fnv-dds`: 233 real textures parse and decode (BC1 103, BC2 6, BC3 124; full mip chains).
+  Mutation fuzzing found a real bug on its first run: a corrupt 32-bit channel mask overflowed the
+  uncompressed channel scaling; fixed with 64-bit math. Files that declare more mips than they store
+  keep the mips that fit.
