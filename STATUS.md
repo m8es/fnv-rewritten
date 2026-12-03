@@ -61,7 +61,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Benchmark harness: `fnvbench` (synthetic + real-data workloads, `--save`/`--compare` baselines,
       noise-aware 5% gate). CI runs it report-only.
 - [x] Parallel EditorID index (scoped threads, deterministic merge): 2.74 s -> 1.61 s on 2 cores.
-- [ ] Parallel CellIndex build and plugin walk; Tracy hooks behind a feature flag.
+- [ ] Tracy hooks behind a feature flag. (Parallel CellIndex build dropped for now: measured ~100 ms for
+  FalloutNV.esm, 1.57M refs scanned, so not a startup bottleneck; `real/cell_index_falloutnv_esm` tracks it.)
 - [x] Cell loading (`fnv-world`): cell index (refs per cell with overrides, exterior grid, LAND),
       reference transforms (engine Euler convention), scene assembly with a mesh cache.
 - [x] Terrain: LAND to four quadrant batches (heights, normals or slope fallback, vertex colours, base
@@ -242,3 +243,4 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   so 8 repeats per quadrant; 0 falls back to 16 with a warning in the game), restarting at each quadrant's
   south-west corner. INI reading moved into fnv-install::Ini (first occurrence of a key wins, like the
   profile-string lookup); Install keeps the parsed settings.
+- 2026-12-03: fnvbench real/cell_index_falloutnv_esm: CellIndex over FalloutNV.esm p50 ~100 ms here.

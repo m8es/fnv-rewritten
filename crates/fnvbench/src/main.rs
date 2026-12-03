@@ -129,6 +129,17 @@ fn real(data: &std::path::Path) -> Vec<Bench> {
             }),
         });
     }
+    if let Ok(Ok(plugin)) = fnv_esm::Plugin::open(&esm) {
+        let mut lo = fnv_esm::LoadOrder::new();
+        if lo.add("FalloutNV.esm", plugin).is_ok() {
+            v.push(Bench {
+                name: "real/cell_index_falloutnv_esm",
+                run: Box::new(move || {
+                    fnv_world::CellIndex::build(&lo).map_or(0, |i| i.reference_count() as u64)
+                }),
+            });
+        }
+    }
     let archives: Vec<fnv_bsa::Archive> = std::fs::read_dir(data)
         .map(|rd| {
             rd.flatten()

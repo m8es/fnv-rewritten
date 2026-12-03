@@ -519,6 +519,7 @@ dependencies = [
  "fnv-nif",
  "fnv-profile",
  "fnv-testkit",
+ "fnv-world",
 ]
 
 [[package]]
