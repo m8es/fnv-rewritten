@@ -60,8 +60,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       regression check (`regressed`, 5% with a noise floor).
 - [x] Benchmark harness: `fnvbench` (synthetic + real-data workloads, `--save`/`--compare` baselines,
       noise-aware 5% gate). CI runs it report-only.
-- [ ] Parallel plugin loading: decode compressed records on `fnv-jobs` workers (load is ~2 s on one
-      core for FalloutNV.esm); Tracy hooks behind a feature flag.
+- [x] Parallel EditorID index (scoped threads, deterministic merge): 2.74 s -> 1.61 s on 2 cores.
+- [ ] Parallel CellIndex build and plugin walk; Tracy hooks behind a feature flag.
 - [x] Cell loading (`fnv-world`): cell index (refs per cell with overrides, exterior grid, LAND),
       reference transforms (engine Euler convention), scene assembly with a mesh cache.
 - [x] Terrain: LAND to four quadrant batches (heights, normals or slope fallback, vertex colours, base
@@ -207,3 +207,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: CI caught a real race in fnv-jobs on Windows: results were published before the worker
   counted the job, so `stats().completed` could lag behind finished handles. Workers now count, then
   publish (SeqCst counters); 60/60 stress runs clean.
+- 2026-12-03: EditorID index now parallel and deterministic (forms in ID order; on duplicate EditorIDs
+  the higher form ID wins). 6 masters: 90,270 IDs, 2.74 s -> 1.61 s on this 2-core VM.

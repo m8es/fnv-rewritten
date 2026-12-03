@@ -211,15 +211,45 @@ impl LoadOrder {
     }
 
     /// Map of lower-cased EditorID to form, using winning versions.
-    /// Reads every record's subrecords, so it takes a few seconds on the
-    /// full game; build it once and keep it.
+    ///
+    /// Every record's subrecords are read (and compressed ones inflated), so
+    /// the work is split across all CPU cores. Forms are processed in form-ID
+    /// order and the per-thread results merged in that order, so when two
+    /// forms share an EditorID the higher form ID wins, every time.
     pub fn editor_id_index(&self) -> Result<HashMap<String, GlobalFormId>> {
+        let mut ids: Vec<GlobalFormId> = self.index.keys().copied().collect();
+        ids.sort_unstable();
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .clamp(1, 16);
+        let chunk = ids.len().div_ceil(threads).max(1);
+        let parts: Vec<Result<Vec<(String, GlobalFormId)>>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = ids
+                .chunks(chunk)
+                .map(|part| {
+                    scope.spawn(move || -> Result<Vec<(String, GlobalFormId)>> {
+                        let mut out = Vec::with_capacity(part.len());
+                        for &id in part {
+                            let Some(loc) = self.versions(id).last() else {
+                                continue;
+                            };
+                            let (_, rec) = self.record_at(*loc)?;
+                            if let Some(e) = rec.editor_id()? {
+                                out.push((e.to_ascii_lowercase(), id));
+                            }
+                        }
+                        Ok(out)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                .collect()
+        });
         let mut out = HashMap::with_capacity(self.index.len());
-        for (&id, locs) in &self.index {
-            let (_, rec) = self.record_at(*locs.last().unwrap())?;
-            if let Some(e) = rec.editor_id()? {
-                out.insert(e.to_ascii_lowercase(), id);
-            }
+        for part in parts {
+            out.extend(part?);
         }
         Ok(out)
     }
