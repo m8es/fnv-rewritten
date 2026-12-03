@@ -30,10 +30,15 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       StopQuest, GetGlobalValue (+ condition forms); conditions with or-groups.
 - [x] Objectives (state + SetObjectiveDisplayed/Completed, GetObjectiveDisplayed/Completed,
       CompleteAllObjectives), GetQuestVariable condition, IsWin32/IsXBox/IsPS3.
-- [ ] Commands next, by use in stage results: reference state (Enable/Disable/GetDisabled, SetDestroyed,
-      Lock/UnLock), player state (RewardXP, AddReputation, AddItem/RemoveItem/GetItemCount), CompleteQuest/
-      FailQuest, SetQuestDelay, GetScriptVariable; `fnvtool scripts --missing` over the load order; quest
-      script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings per docs/fnvse64.md.
+- [x] Reference state (`fnv_game::references`): Enable/Disable/GetDisabled with enable parents,
+      SetDestroyed/GetDestroyed, Lock/UnLock/GetLocked/GetLockLevel; `XLOC` and the destroyed flag on `Placed`.
+- [ ] Commands next, by use in stage results: player state (RewardXP, AddReputation, AddItem/RemoveItem/
+      GetItemCount), CompleteQuest/FailQuest, SetQuestDelay, GetScriptVariable; `fnvtool scripts --missing`
+      over the load order; quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings
+      per docs/fnvse64.md.
+- [ ] Conditions with a subject (run-on reference), so GetDisabled/GetLocked/GetDestroyed/GetLockLevel work
+      as condition functions; variables of reference scripts (`Ref.variable`: 7 stage results halt on them);
+      terminals as lockable; leveled lock levels (fLeveledLockMult); broken locks (GetLocked 2).
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
       comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
@@ -334,3 +339,11 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   1 keeps the displayed bit; either command with 0 makes the objective dormant; CompleteAllObjectives has no
   completed-quest check; Get* give 0 for a missing objective. Unimplemented calls in the all-stages run fell
   from 1,889 to 1,139 (86 commands); conditions left: GetItemCount, GetScriptVariable.
+- 2026-12-03: Reference state. Facts: Enable/Disable are ignored (warning) on a reference with an enable
+  parent; they are queued until after the frame's scripts but GetDisabled already reports the queued state;
+  Disable does nothing to an already disabled reference; destroyed is form flag 0x800000; XLOC is 20 bytes
+  (level u8, key at 4, flags at 8 with bit 2 = leveled, 8 run-time bytes), 6 references in FalloutNV.esm have
+  a 12-byte form; the locked bit is never set in files, loading an XLOC locks; Lock creates lock data, sets
+  the level only if non-zero; UnLock needs existing lock data; both fail without a reference; GetLocked is 2
+  for a broken lock. FalloutNV.esm: 662 locked references, 161 keyed, 26 leveled. All-stages run: 188
+  references touched, unimplemented calls 1,139 -> 762 (81 commands).

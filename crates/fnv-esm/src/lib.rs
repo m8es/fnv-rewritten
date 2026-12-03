@@ -96,6 +96,8 @@ pub mod flags {
     pub const INITIALLY_DISABLED: u32 = 0x0000_0800;
     pub const IGNORED: u32 = 0x0000_1000;
     pub const COMPRESSED: u32 = 0x0004_0000;
+    /// On a placed reference: its destructible object is destroyed.
+    pub const DESTROYED: u32 = 0x0080_0000;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

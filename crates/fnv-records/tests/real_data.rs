@@ -36,6 +36,7 @@ fn parses_all_render_records() {
     let (mut land_with_heights, mut min_h, mut max_h) = (0usize, f32::MAX, f32::MIN);
     let mut exterior_cells = 0usize;
     let mut base_without_model = 0usize;
+    let (mut locks, mut leveled_locks, mut keyed_locks) = (0usize, 0usize, 0usize);
     for owner in lo.plugins() {
         owner
             .plugin
@@ -63,6 +64,9 @@ fn parses_all_render_records() {
                     Refr | Achr | Acre | Pgre => {
                         let p = ok!(Placed::parse(r, owner));
                         assert!(p.deleted || p.position.iter().all(|v| v.is_finite()));
+                        locks += p.lock.is_some() as usize;
+                        leveled_locks += p.lock.is_some_and(|l| l.leveled) as usize;
+                        keyed_locks += p.lock.is_some_and(|l| l.key.is_some()) as usize;
                     }
                     Cell => {
                         exterior_cells +=
@@ -98,6 +102,8 @@ fn parses_all_render_records() {
         eprintln!("{k} {v}");
     }
     eprintln!("{exterior_cells} exterior cells, {land_with_heights} with terrain heights {min_h}..{max_h}; {base_without_model} STAT/MSTT/DOOR without a model");
+    eprintln!("{locks} locked references, {keyed_locks} with a key, {leveled_locks} leveled");
+    assert!(locks > 600 && leveled_locks > 20 && keyed_locks > 100 && keyed_locks < locks);
     assert!(land_with_heights > 20_000);
     assert!(min_h > -100_000.0 && max_h < 100_000.0);
     let _ = (Cell::default(), Land::default());

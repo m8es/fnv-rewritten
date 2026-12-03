@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        17,
+        26,
         "every implemented command is in the table"
     );
 
@@ -103,6 +103,12 @@ fn every_stage_of_every_quest_can_be_set() {
             .collect::<Vec<_>>()
     );
     assert!(set > 1000);
+    eprintln!(
+        "{} references touched; halted scripts: {:?}",
+        game.reference_count(),
+        game.halts
+    );
+    assert!(game.reference_count() > 100);
     // The stage scripts moved objectives: many quests end with some shown
     // or completed.
     let touched = ids

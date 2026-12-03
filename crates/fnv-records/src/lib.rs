@@ -130,8 +130,23 @@ pub struct Placed {
     pub enable_parent: Option<(GlobalFormId, bool)>,
     pub persistent: bool,
     pub initially_disabled: bool,
+    pub destroyed: bool,
     pub deleted: bool,
+    pub lock: Option<PlacedLock>,
     pub editor_id: Option<String>,
+}
+
+/// A reference's lock (`XLOC`, 20 bytes: level, key, flags, 8 bytes of
+/// run-time state; or just the first 12). A reference that has one starts
+/// locked: the "locked" flag bit is never set in files, the game sets it
+/// on load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlacedLock {
+    pub level: u8,
+    pub key: Option<GlobalFormId>,
+    /// The level rises with the level of the reference's owner
+    /// (flag bit 2).
+    pub leveled: bool,
 }
 
 impl Placed {
@@ -144,6 +159,8 @@ impl Placed {
             enable_parent: None,
             persistent: rec.flags & fnv_esm::flags::PERSISTENT != 0,
             initially_disabled: rec.flags & fnv_esm::flags::INITIALLY_DISABLED != 0,
+            destroyed: rec.flags & fnv_esm::flags::DESTROYED != 0,
+            lock: None,
             deleted: rec.is_deleted(),
             editor_id: None,
         };
@@ -157,6 +174,21 @@ impl Placed {
                     p.rotation = r.vec3()?;
                 }
                 b"XSCL" => p.scale = sized(&s, "XSCL", 4)?.f32()?,
+                b"XLOC" => {
+                    // A few shipped references have the older form
+                    // without the run-time state.
+                    let len = if s.data.len() == 12 { 12 } else { 20 };
+                    let mut r = sized(&s, "XLOC", len)?;
+                    let level = r.u8()?;
+                    r.skip(3)?;
+                    let key = resolve(owner, r.u32()?);
+                    let leveled = r.u8()? & 4 != 0;
+                    p.lock = Some(PlacedLock {
+                        level,
+                        key,
+                        leveled,
+                    });
+                }
                 b"XESP" => {
                     let mut r = sized(&s, "XESP", 8)?;
                     let parent = r.u32()?;

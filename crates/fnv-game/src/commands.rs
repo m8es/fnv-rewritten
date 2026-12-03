@@ -22,6 +22,14 @@
 //! | `CompleteAllObjectives quest` | completes every objective |
 //! | `GetQuestVariable quest variable` | condition only: a quest script variable |
 //! | `IsWin32`, `IsXBox`, `IsPS3` | 1, 0, 0 |
+//! | `ref.Enable` / `ref.Disable` | enables / disables a reference |
+//! | `ref.GetDisabled` | 1 if disabled |
+//! | `ref.SetDestroyed flag` / `ref.GetDestroyed` | the destroyed flag |
+//! | `ref.Lock [level]` / `ref.UnLock` | locks / unlocks |
+//! | `ref.GetLocked` / `ref.GetLockLevel` | 1 if locked / the lock's level |
+//!
+//! The reference commands follow the rules in [`crate::references`]; their
+//! condition forms wait for conditions to carry a subject.
 
 use crate::{ConditionFn, Game};
 use fnv_esm::{FormId, GlobalFormId};
@@ -42,7 +50,16 @@ pub(crate) fn register<'a>(
     conditions: &mut HashMap<u32, ConditionFn>,
     tables: &ExeTables,
 ) {
-    let commands: [Command<'a>; 17] = [
+    let commands: [Command<'a>; 26] = [
+        ("Enable", enable, None),
+        ("Disable", disable, None),
+        ("GetDisabled", get_disabled, None),
+        ("SetDestroyed", set_destroyed, None),
+        ("GetDestroyed", get_destroyed, None),
+        ("Lock", lock, None),
+        ("UnLock", unlock, None),
+        ("GetLocked", get_locked, None),
+        ("GetLockLevel", get_lock_level, None),
         ("SetObjectiveDisplayed", set_objective_displayed, None),
         ("SetObjectiveCompleted", set_objective_completed, None),
         (
@@ -257,4 +274,67 @@ fn is_win32(_: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
 
 fn not_this_platform(_: &mut Game<'_>, _: &CallSite<'_>) -> Option<f64> {
     Some(0.0)
+}
+
+fn enable(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    if let Some(id) = g.target(call.on) {
+        g.set_enabled(id, true);
+    }
+    Some(0.0)
+}
+
+fn disable(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    if let Some(id) = g.target(call.on) {
+        g.set_enabled(id, false);
+    }
+    Some(0.0)
+}
+
+fn get_disabled(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let disabled = g.target(call.on).and_then(|id| g.is_disabled(id));
+    Some(flag(disabled.unwrap_or(false)))
+}
+
+fn set_destroyed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let on = g.arg_number(call.script, call.args.first())? != 0.0;
+    if let Some(id) = g.target(call.on) {
+        g.set_destroyed(id, on);
+    }
+    Some(0.0)
+}
+
+fn get_destroyed(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    let destroyed = id
+        .and_then(|id| g.reference(id))
+        .is_some_and(|r| r.destroyed);
+    Some(flag(destroyed))
+}
+
+/// `Lock` and `UnLock` fail (stopping the script) without a reference.
+fn lock(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on)?;
+    // The level is optional; left out, the lock keeps its level.
+    let level = match call.args.first() {
+        Some(arg) => g.arg_number(call.script, Some(arg))? as i32,
+        None => 0,
+    };
+    g.lock(id, level).then_some(0.0)
+}
+
+fn unlock(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on)?;
+    g.unlock(id).then_some(0.0)
+}
+
+fn get_locked(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    let lock = id.and_then(|id| g.reference(id)).and_then(|r| r.lock);
+    Some(flag(lock.is_some_and(|l| l.locked)))
+}
+
+fn get_lock_level(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    let lock = id.and_then(|id| g.reference(id)).and_then(|r| r.lock);
+    Some(lock.map_or(0.0, |l| l.level as f64))
 }

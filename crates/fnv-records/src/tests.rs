@@ -84,10 +84,15 @@ fn parses_reference_placement_and_enable_parent() {
     let mut xesp = 0x0100_0900u32.to_le_bytes().to_vec(); // parent in Mod.esp
     xesp.extend_from_slice(&[1, 0, 0, 0]);
     body.extend(sub(b"XESP", &xesp));
+    // Lock level 75 with a key from Mod.esp, leveled.
+    let mut xloc = vec![75, 0, 0, 0];
+    xloc.extend_from_slice(&0x0100_0A00u32.to_le_bytes());
+    xloc.extend_from_slice(&[4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    body.extend(sub(b"XLOC", &xloc));
     body.extend(sub(b"DATA", &data));
     let lo = load(&[record(
         b"REFR",
-        fnv_esm::flags::INITIALLY_DISABLED,
+        fnv_esm::flags::INITIALLY_DISABLED | fnv_esm::flags::DESTROYED,
         0x0100_0801,
         &body,
     )]);
@@ -98,7 +103,28 @@ fn parses_reference_placement_and_enable_parent() {
     assert_eq!(pl.rotation[2], 1.5);
     assert_eq!(pl.scale, 2.0);
     assert_eq!(pl.enable_parent, Some((GlobalFormId(0x0100_0900), true)));
-    assert!(pl.initially_disabled && !pl.persistent);
+    assert!(pl.initially_disabled && pl.destroyed && !pl.persistent);
+    assert_eq!(
+        pl.lock,
+        Some(PlacedLock {
+            level: 75,
+            key: Some(GlobalFormId(0x0100_0A00)),
+            leveled: true,
+        })
+    );
+}
+
+#[test]
+fn reads_the_short_lock_form() {
+    let body = sub(b"XLOC", &[30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let lo = load(&[record(b"REFR", 0, 0x0100_0801, &body)]);
+    let (p, r) = first(&lo);
+    let lock = Placed::parse(&r, p).unwrap().lock.unwrap();
+    assert_eq!((lock.level, lock.key, lock.leveled), (30, None, false));
+    let body = sub(b"XLOC", &[0; 16]);
+    let lo = load(&[record(b"REFR", 0, 0x0100_0801, &body)]);
+    let (p, r) = first(&lo);
+    assert!(Placed::parse(&r, p).is_err());
 }
 
 #[test]

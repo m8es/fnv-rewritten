@@ -1,0 +1,163 @@
+//! The state of placed references that scripts change: enabled or
+//! disabled, destroyed, and locks.
+//!
+//! A reference's state starts from its record and is read the first time
+//! something asks for it, so a game with hundreds of thousands of placed
+//! references only tracks the ones scripts touch.
+//!
+//! Rules kept from the original:
+//!
+//! * A reference with an enable parent follows the parent (inverted if it
+//!   is marked "opposite"); `Enable` and `Disable` on it are ignored.
+//! * The original queues `Enable`/`Disable` and applies them after the
+//!   scripts of the frame, but `GetDisabled` already answers with the
+//!   queued state, so here the change is immediate.
+//! * A lock from the record starts locked. `Lock` creates one if needed,
+//!   changes the level only when given a non-zero level (one byte), and
+//!   locks. `Unlock` only does something to a reference that has a lock;
+//!   the level stays.
+//! * `GetLocked` is 1 for a locked reference. (The original answers 2 for
+//!   a lock broken by a failed force attempt; locks cannot break yet.)
+//! * `GetLockLevel` is the level; a leveled lock's rise with its owner's
+//!   level is not applied yet.
+//!
+//! Terminals, which the original treats as lockable without lock data, are
+//! not handled yet.
+
+use crate::Game;
+use fnv_esm::{GlobalFormId, RecordType};
+use fnv_records::Placed;
+
+/// Longest chain of enable parents followed (guards against a cycle).
+const MAX_PARENT_CHAIN: usize = 32;
+
+/// A reference's lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lock {
+    pub level: u8,
+    pub locked: bool,
+    pub key: Option<GlobalFormId>,
+    pub leveled: bool,
+}
+
+/// Script-visible state of one placed reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefState {
+    /// Its own disabled flag; see [`Game::is_disabled`] for the effective
+    /// state.
+    disabled: bool,
+    pub destroyed: bool,
+    pub lock: Option<Lock>,
+    /// Enable parent and whether this reference is the opposite of it.
+    pub enable_parent: Option<(GlobalFormId, bool)>,
+}
+
+impl RefState {
+    fn from_record(p: &Placed) -> Self {
+        RefState {
+            disabled: p.initially_disabled,
+            destroyed: p.destroyed,
+            lock: p.lock.map(|l| Lock {
+                level: l.level,
+                locked: true,
+                key: l.key,
+                leveled: l.leveled,
+            }),
+            enable_parent: p.enable_parent,
+        }
+    }
+}
+
+impl Game<'_> {
+    /// State of the placed reference `id`, read from its record on first
+    /// use. `None` if `id` is not a placed reference.
+    pub fn reference(&mut self, id: GlobalFormId) -> Option<&mut RefState> {
+        if !self.refs.contains_key(&id) {
+            let (owner, rec) = self.lo.get(id).ok()??;
+            if !matches!(
+                rec.record_type(),
+                RecordType::Refr | RecordType::Achr | RecordType::Acre
+            ) {
+                return None;
+            }
+            // A record that does not parse is not a usable reference.
+            let placed = Placed::parse(&rec, owner).ok()?;
+            self.refs.insert(id, RefState::from_record(&placed));
+        }
+        self.refs.get_mut(&id)
+    }
+
+    /// Number of references whose state has been read or changed.
+    pub fn reference_count(&self) -> usize {
+        self.refs.len()
+    }
+
+    /// Whether the reference is disabled, following enable parents.
+    /// `None` if it is not a placed reference.
+    pub fn is_disabled(&mut self, id: GlobalFormId) -> Option<bool> {
+        let mut state = self.reference(id)?.clone();
+        let mut inverted = false;
+        for _ in 0..MAX_PARENT_CHAIN {
+            let Some((parent, opposite)) = state.enable_parent else {
+                break;
+            };
+            let Some(next) = self.reference(parent) else {
+                break;
+            };
+            inverted ^= opposite;
+            state = next.clone();
+        }
+        Some(state.disabled ^ inverted)
+    }
+
+    /// `Enable` / `Disable`. False if `id` is not a placed reference or
+    /// has an enable parent (which the original ignores with a warning).
+    pub fn set_enabled(&mut self, id: GlobalFormId, enabled: bool) -> bool {
+        match self.reference(id) {
+            Some(r) if r.enable_parent.is_none() => {
+                r.disabled = !enabled;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `SetDestroyed`. False if `id` is not a placed reference.
+    pub fn set_destroyed(&mut self, id: GlobalFormId, destroyed: bool) -> bool {
+        self.reference(id)
+            .map(|r| r.destroyed = destroyed)
+            .is_some()
+    }
+
+    /// `Lock`: lock the reference, giving it a lock if it has none; a
+    /// non-zero `level` (its low byte) becomes the lock's level. False if
+    /// `id` is not a placed reference.
+    pub fn lock(&mut self, id: GlobalFormId, level: i32) -> bool {
+        let Some(r) = self.reference(id) else {
+            return false;
+        };
+        let lock = r.lock.get_or_insert(Lock {
+            level: 0,
+            locked: true,
+            key: None,
+            leveled: false,
+        });
+        if level != 0 {
+            lock.level = level as u8;
+        }
+        lock.locked = true;
+        true
+    }
+
+    /// `Unlock`: unlock the reference's lock, if it has one. False if
+    /// `id` is not a placed reference.
+    pub fn unlock(&mut self, id: GlobalFormId) -> bool {
+        let Some(r) = self.reference(id) else {
+            return false;
+        };
+        if let Some(lock) = &mut r.lock {
+            lock.locked = false;
+        }
+        true
+    }
+}

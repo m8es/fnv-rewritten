@@ -35,7 +35,7 @@ pub const MAX_IF_DEPTH: usize = 10;
 pub const MAX_OPERANDS: usize = 32;
 
 /// Why a script run stopped early.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RunError {
     DivideByZero,
     /// An operator had too few operands.

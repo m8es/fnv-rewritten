@@ -33,6 +33,7 @@
 #![forbid(unsafe_code)]
 
 pub mod commands;
+pub mod references;
 
 use fnv_esm::script::{EmbeddedScript, ScriptRef};
 use fnv_esm::{FormId, GlobalFormId, LoadOrder, RecordType};
@@ -185,12 +186,16 @@ pub struct Game<'a> {
     conditions: HashMap<u32, ConditionFn>,
     globals: HashMap<GlobalFormId, f32>,
     quests: HashMap<GlobalFormId, QuestState>,
+    /// Placed references scripts have asked about or changed.
+    refs: HashMap<GlobalFormId, references::RefState>,
     frames: Vec<Frame>,
     /// Commands called without an implementation, with how often.
     pub missing: BTreeMap<u16, u64>,
     /// Condition functions (by function index) evaluated without an
     /// implementation, with how often.
     pub missing_conditions: BTreeMap<u32, u64>,
+    /// Errors that stopped a script, with how often.
+    pub halts: BTreeMap<RunError, u64>,
 }
 
 impl<'a> Game<'a> {
@@ -206,9 +211,11 @@ impl<'a> Game<'a> {
             conditions,
             globals: HashMap::new(),
             quests: HashMap::new(),
+            refs: HashMap::new(),
             frames: Vec::new(),
             missing: BTreeMap::new(),
             missing_conditions: BTreeMap::new(),
+            halts: BTreeMap::new(),
         };
         // In load order, so a later plugin's version replaces an earlier one.
         for owner in lo.plugins() {
@@ -461,6 +468,9 @@ impl<'a> Game<'a> {
         }
         self.missing = missing;
         self.frames.pop();
+        if let Outcome::Halted { error, .. } = &outcome {
+            *self.halts.entry(error.clone()).or_default() += 1;
+        }
         outcome
     }
 
@@ -497,6 +507,15 @@ impl<'a> Game<'a> {
         Some(self.run_frame(frame, &qs.script, None, &|m| {
             qs.program.run_blocks(kind, m, &mut |_| true)
         }))
+    }
+
+    /// The placed reference a command is called on: the explicit one
+    /// (`Ref.Command`) or the script's own.
+    fn target(&mut self, on: Option<ScriptRef>) -> Option<GlobalFormId> {
+        match on? {
+            ScriptRef::Form(f) => Some(self.resolve(self.scope(), f)),
+            ScriptRef::Local(l) => Some(GlobalFormId(self.local(l)? as u32)),
+        }
     }
 
     /// The form a command argument names.

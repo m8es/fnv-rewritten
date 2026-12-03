@@ -14,12 +14,21 @@ const UNKNOWN: u16 = 0x1007;
 const SET_OBJECTIVE_DISPLAYED: u16 = 0x1008;
 const SET_OBJECTIVE_COMPLETED: u16 = 0x1009;
 const GET_QUEST_VARIABLE: u16 = 0x100A;
+const ENABLE: u16 = 0x100B;
+const DISABLE: u16 = 0x100C;
+const UNLOCK: u16 = 0x100D;
+const SET_DESTROYED: u16 = 0x100E;
+const LOCK: u16 = 0x100F;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
 const SCRIPT: u32 = 0x810;
 const QUEST_A: u32 = 0x820;
 const QUEST_B: u32 = 0x830;
+const DOOR_REF: u32 = 0x840;
+const PARENT_REF: u32 = 0x850;
+const CHILD_REF: u32 = 0x860;
+const CRATE_REF: u32 = 0x870;
 
 fn tables() -> ExeTables {
     let cmd = |opcode: u16, name: &str, types: &[u32]| RawCommand {
@@ -51,6 +60,11 @@ fn tables() -> ExeTables {
         (SET_OBJECTIVE_DISPLAYED, "SetObjectiveDisplayed", &[0, 1, 1]),
         (SET_OBJECTIVE_COMPLETED, "SetObjectiveCompleted", &[0, 1, 1]),
         (GET_QUEST_VARIABLE, "GetQuestVariable", &[0, 1]),
+        (ENABLE, "Enable", &[]),
+        (DISABLE, "Disable", &[]),
+        (UNLOCK, "UnLock", &[]),
+        (SET_DESTROYED, "SetDestroyed", &[1]),
+        (LOCK, "Lock", &[1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -83,9 +97,13 @@ fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 fn record(sig: &[u8; 4], id: u32, body: &[u8]) -> Vec<u8> {
+    flagged(sig, 0, id, body)
+}
+
+fn flagged(sig: &[u8; 4], flags: u32, id: u32, body: &[u8]) -> Vec<u8> {
     let mut v = sig.to_vec();
     v.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    v.extend_from_slice(&0u32.to_le_bytes());
+    v.extend_from_slice(&flags.to_le_bytes());
     v.extend_from_slice(&id.to_le_bytes());
     v.extend_from_slice(&[0; 8]);
     v.extend_from_slice(body);
@@ -111,6 +129,14 @@ fn call(op: u16, refs: &[u16], ints: &[i32]) -> Vec<u8> {
         d.extend_from_slice(&i.to_le_bytes());
     }
     stmt(op, &d)
+}
+
+/// The same, called on entry `on` of the reference list (`Ref.Command`).
+fn call_on(on: u16, op: u16, ints: &[i32]) -> Vec<u8> {
+    let mut v = 0x1Cu16.to_le_bytes().to_vec();
+    v.extend_from_slice(&on.to_le_bytes());
+    v.extend(call(op, &[], ints));
+    v
 }
 
 fn expr(tokens: &[u8]) -> Vec<u8> {
@@ -152,7 +178,10 @@ fn condition(at_least: bool, value: f32, opcode: u16, params: [u32; 2], or_next:
 ///     `StopQuest A`; entry 2 needs `GetGlobalValue == 99`, result
 ///     `SetStage B 30`;
 /// * quest B (not started): stage 20 with an entry whose result is
-///   `SetStage A 20`; stage 30 without entries.
+///   `SetStage A 20`; stage 30 without entries; stage 40 moving
+///   objectives 10 and 20; stage 50 changing the references below;
+/// * a door reference with a level-50 lock, a parent reference that starts
+///   disabled, its "opposite" child, and a plain crate reference.
 fn load_order() -> LoadOrder {
     let mut slsd = 1u32.to_le_bytes().to_vec();
     slsd.extend_from_slice(&[0; 20]);
@@ -212,6 +241,20 @@ fn load_order() -> LoadOrder {
     b.extend(sub(b"INDX", &40i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[0]));
     b.extend(script_subs(&result40, &[QUEST_B]));
+    // Stage 50: door.UnLock, parent.Enable, child.Disable (ignored),
+    // crate.SetDestroyed 1, crate.Lock 25, crate.Disable.
+    let mut result50 = call_on(1, UNLOCK, &[]);
+    result50.extend(call_on(2, ENABLE, &[]));
+    result50.extend(call_on(3, DISABLE, &[]));
+    result50.extend(call_on(4, SET_DESTROYED, &[1]));
+    result50.extend(call_on(4, LOCK, &[25]));
+    result50.extend(call_on(4, DISABLE, &[]));
+    b.extend(sub(b"INDX", &50i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(
+        &result50,
+        &[DOOR_REF, PARENT_REF, CHILD_REF, CRATE_REF],
+    ));
     for objective in [10i32, 20] {
         b.extend(sub(b"QOBJ", &objective.to_le_bytes()));
         b.extend(sub(b"NNAM", b"Do the thing.\0"));
@@ -228,6 +271,19 @@ fn load_order() -> LoadOrder {
     file.extend(record(b"SCPT", SCRIPT, &scpt));
     file.extend(record(b"QUST", QUEST_A, &a));
     file.extend(record(b"QUST", QUEST_B, &b));
+    let mut xloc = vec![50, 0, 0, 0];
+    xloc.extend_from_slice(&[0; 16]);
+    file.extend(record(b"REFR", DOOR_REF, &sub(b"XLOC", &xloc)));
+    file.extend(flagged(
+        b"REFR",
+        fnv_esm::flags::INITIALLY_DISABLED,
+        PARENT_REF,
+        &[],
+    ));
+    let mut xesp = PARENT_REF.to_le_bytes().to_vec();
+    xesp.extend_from_slice(&[1, 0, 0, 0]);
+    file.extend(record(b"ACHR", CHILD_REF, &sub(b"XESP", &xesp)));
+    file.extend(record(b"REFR", CRATE_REF, &[]));
     let mut lo = LoadOrder::new();
     lo.add("Game.esm", Plugin::from_bytes(file).unwrap())
         .unwrap();
@@ -242,7 +298,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 9, "every named command the table has");
+    assert_eq!(g.command_count(), 14, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -430,4 +486,60 @@ fn objectives() {
         .unwrap();
     assert!(g.conditions_hold(0, &conditions));
     assert!(g.missing_conditions.is_empty());
+}
+
+#[test]
+fn references() {
+    use crate::references::Lock;
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let (door, parent, child, crate_) = (
+        GlobalFormId(DOOR_REF),
+        GlobalFormId(PARENT_REF),
+        GlobalFormId(CHILD_REF),
+        GlobalFormId(CRATE_REF),
+    );
+    let lock = |g: &mut Game<'_>, id| g.reference(id).unwrap().lock;
+    let locked = |level| Lock {
+        level,
+        locked: true,
+        key: None,
+        leveled: false,
+    };
+
+    // From the records: a lock starts locked; the opposite child of a
+    // disabled parent is enabled.
+    assert_eq!(lock(&mut g, door), Some(locked(50)));
+    assert_eq!(g.is_disabled(parent), Some(true));
+    assert_eq!(g.is_disabled(child), Some(false));
+    assert_eq!(
+        (g.is_disabled(crate_), lock(&mut g, crate_)),
+        (Some(false), None)
+    );
+    assert!(g.reference(A).is_none(), "a quest is not a reference");
+    assert_eq!(g.is_disabled(GlobalFormId(0xDEAD)), None);
+
+    assert!(g.set_stage(B, 50));
+    assert_eq!(
+        lock(&mut g, door),
+        Some(Lock {
+            locked: false,
+            ..locked(50)
+        }),
+        "unlocked, level kept"
+    );
+    // The child follows its parent; Disable on the child itself was ignored.
+    assert_eq!(g.is_disabled(parent), Some(false));
+    assert_eq!(g.is_disabled(child), Some(true));
+    assert!(!g.set_enabled(child, true));
+    // Lock creates a lock; level 0 keeps the level and locks again.
+    assert_eq!(lock(&mut g, crate_), Some(locked(25)));
+    assert!(g.unlock(crate_) && g.lock(crate_, 0));
+    assert_eq!(lock(&mut g, crate_), Some(locked(25)));
+    assert!(g.reference(crate_).unwrap().destroyed);
+    assert_eq!(g.is_disabled(crate_), Some(true));
+    // Unlock does not give a lock to a reference without one.
+    assert!(g.unlock(parent));
+    assert_eq!(lock(&mut g, parent), None);
+    assert!(g.missing.is_empty());
 }
