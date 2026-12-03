@@ -12,7 +12,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       a global index; overrides resolve last-loaded-wins).
 - [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
       `ARMO`, `MISC`, `ALCH`, `NPC_`, `CREA`, `RACE`, `CELL`, `REFR`, `ACHR`, `WRLD`, `LAND`, `STAT`.
-- [ ] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
+- [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
       (versioned interface queries, `extern "C"` load/query entry points), event dispatch, co-save
       format. Study the xNVSE sources (github.com/xNVSE/NVSE) and the decomp's script runner
@@ -46,3 +46,6 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: `SubReader` (LE cursor: ints, floats, form IDs, cp1252 zstrings, vec3) and
   `RecordType` (all 107 vanilla types). Real-data test `tests/real_data.rs` (`FNV_DATA`, `--ignored`):
   all 10 masters parse with zero unknown types (629,788 records).
+- 2026-12-03: `docs/fnvse64.md`: extender design (opcode space, registry, value model, C plugin ABI with
+  typed hook points instead of memory patches, built-in command sets, co-save import). xNVSE has no
+  license file, so it is used only to learn interfaces and behaviour; no code from it.
