@@ -1,7 +1,7 @@
 //! The static-mesh renderer: one pipeline per alpha mode, meshes with
 //! their materials, and a draw call per batch.
 
-use crate::camera::OrbitCamera;
+use crate::camera::Camera;
 use crate::gpu::Gpu;
 use crate::mesh;
 use crate::texture::{self, GpuTexture};
@@ -372,7 +372,7 @@ impl Renderer {
         }
     }
 
-    fn write_frame(&self, camera: &OrbitCamera, aspect: f32, light: &Lighting) {
+    fn write_frame(&self, camera: &dyn Camera, aspect: f32, light: &Lighting) {
         let mut bytes = Vec::with_capacity(FRAME_BYTES as usize);
         for v in camera.view_projection(aspect).to_cols_array() {
             bytes.extend_from_slice(&v.to_le_bytes());
@@ -395,7 +395,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         target: &Target<'_>,
         model: &Model,
-        camera: &OrbitCamera,
+        camera: &dyn Camera,
         light: &Lighting,
     ) {
         let (aspect, clear) = (target.aspect, target.clear);
@@ -462,7 +462,7 @@ impl Renderer {
     pub fn render_to_rgba(
         &self,
         model: &Model,
-        camera: &OrbitCamera,
+        camera: &dyn Camera,
         width: u32,
         height: u32,
         light: &Lighting,

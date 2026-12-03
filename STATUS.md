@@ -71,7 +71,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       terrain (Goodsprings is `--exterior -18 0`).
 - [x] GPU instancing: each unique mesh uploaded once with a per-instance matrix buffer; textures
       uploaded once per path; `assemble_instanced` groups references by mesh.
-- [ ] Free-fly camera (WASD + mouse look) for cells.
+- [x] Free-fly camera: `Camera` trait, `FlyCamera`; meshview F toggles fly mode (WASD, Q/E, Shift,
+      drag to look, wheel sets speed).
 - [ ] Sky and weather: WTHR/CLMT colours by time of day as the clear colour and light, then a sky dome.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
@@ -192,3 +193,4 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   in 3.2 s on this VM and render as one continuous heightfield with baked vertex colours.
 - 2026-12-03: GPU instancing in fnv-render (instance matrices at vertex locations 4-7) and per-load
   texture cache; fnv-world groups references by mesh; meshview cell modes use it.
+- 2026-12-03: Fly camera; renderer draws with any `Camera`.

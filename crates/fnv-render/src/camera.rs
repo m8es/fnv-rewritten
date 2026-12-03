@@ -29,6 +29,69 @@ pub fn perspective_rh(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     )
 }
 
+/// Anything that can produce a view-projection matrix for the renderer.
+pub trait Camera {
+    fn view_projection(&self, aspect: f32) -> Mat4;
+}
+
+impl Camera for OrbitCamera {
+    fn view_projection(&self, aspect: f32) -> Mat4 {
+        OrbitCamera::view_projection(self, aspect)
+    }
+}
+
+/// Free-flying camera for exploring cells.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlyCamera {
+    pub position: Vec3,
+    /// Heading around Z, radians (0 looks along +X).
+    pub yaw: f32,
+    /// Up/down, radians, kept off the poles.
+    pub pitch: f32,
+    pub fov_y: f32,
+}
+
+impl FlyCamera {
+    /// Start where an orbit camera is, looking the same way.
+    pub fn from_orbit(o: &OrbitCamera) -> Self {
+        Self {
+            position: o.eye(),
+            yaw: o.yaw + std::f32::consts::PI,
+            pitch: -o.pitch,
+            fov_y: o.fov_y,
+        }
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        Vec3::new(cy * cp, sy * cp, sp)
+    }
+
+    pub fn right(&self) -> Vec3 {
+        self.forward().cross(Vec3::Z).normalize_or_zero()
+    }
+
+    /// Mouse look by angle deltas (radians).
+    pub fn look(&mut self, dyaw: f32, dpitch: f32) {
+        self.yaw += dyaw;
+        self.pitch = (self.pitch + dpitch).clamp(-1.5, 1.5);
+    }
+
+    /// Move by `(forward, right, up)` in units.
+    pub fn translate(&mut self, forward: f32, right: f32, up: f32) {
+        self.position += self.forward() * forward + self.right() * right + Vec3::Z * up;
+    }
+}
+
+impl Camera for FlyCamera {
+    fn view_projection(&self, aspect: f32) -> Mat4 {
+        // Near/far suited to walking through cells (units ~1.4 cm).
+        perspective_rh(self.fov_y, aspect.max(1e-3), 5.0, 200_000.0)
+            * look_at_rh(self.position, self.position + self.forward(), Vec3::Z)
+    }
+}
+
 /// Orbits a target point: the model viewer's camera.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OrbitCamera {
@@ -142,6 +205,25 @@ mod tests {
         let v = look_at_rh(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, Vec3::Z);
         let o = v.transform_point3(Vec3::ZERO);
         assert!(o.x.abs() < 1e-5 && o.y.abs() < 1e-5 && (o.z + 10.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn fly_camera_starts_where_the_orbit_camera_looks() {
+        let o = OrbitCamera::framing(Vec3::new(-50.0, -50.0, 0.0), Vec3::new(50.0, 50.0, 100.0));
+        let f = FlyCamera::from_orbit(&o);
+        assert!((f.position - o.eye()).length() < 1e-3);
+        let to_target = (o.target - o.eye()).normalize();
+        assert!(
+            (f.forward() - to_target).length() < 1e-4,
+            "{:?} vs {to_target:?}",
+            f.forward()
+        );
+        // The target projects to the centre of the screen.
+        let c = f.view_projection(1.5).project_point3(o.target);
+        assert!(c.x.abs() < 1e-3 && c.y.abs() < 1e-3);
+        let mut g = f;
+        g.translate(10.0, 0.0, 0.0);
+        assert!(((g.position - f.position).length() - 10.0).abs() < 1e-3);
     }
 
     #[test]

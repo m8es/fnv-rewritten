@@ -12,7 +12,7 @@ pub mod png;
 pub mod renderer;
 pub mod texture;
 
-pub use camera::OrbitCamera;
+pub use camera::{Camera, FlyCamera, OrbitCamera};
 pub use gpu::{Gpu, GpuError};
 pub use renderer::{Lighting, MeshInstances, Model, Renderer, Target};
 

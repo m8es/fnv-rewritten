@@ -13,7 +13,9 @@
 //!       meshes\architecture\goodsprings\gsprospectorsaloon.nif
 //!       or a .nif file on disk.
 //!
-//! Mouse: left-drag orbits, wheel zooms. R resets the view. Esc quits.
+//! Orbit mode (default): left-drag orbits, wheel zooms, R resets.
+//! F toggles fly mode: W/A/S/D move, Q/E down/up, Shift is faster,
+//! left-drag looks around, wheel changes speed. Esc quits.
 //! ```
 
 #![forbid(unsafe_code)]
@@ -21,7 +23,10 @@
 use fnv_install::{Install, InstallPaths};
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
-use fnv_render::{png, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer, Target};
+use fnv_render::{
+    png, Camera, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer, Target,
+};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -29,7 +34,7 @@ use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 enum View {
@@ -299,6 +304,12 @@ struct App {
     live: Option<Live>,
     camera: OrbitCamera,
     home: OrbitCamera,
+    /// Fly mode when set.
+    fly: Option<FlyCamera>,
+    /// Units per second in fly mode.
+    fly_speed: f32,
+    held: HashSet<KeyCode>,
+    last_frame: Instant,
     dragging: bool,
     last_cursor: Option<(f64, f64)>,
     profiler: Profiler,
@@ -350,7 +361,28 @@ impl App {
         }
     }
 
+    /// Apply held movement keys in fly mode, scaled by frame time.
+    fn update_fly(&mut self) {
+        let dt = self.last_frame.elapsed().as_secs_f32().min(0.1);
+        self.last_frame = Instant::now();
+        let Some(fly) = &mut self.fly else { return };
+        let held = |k| self.held.contains(&k);
+        let axis = |pos: KeyCode, neg: KeyCode| (held(pos) as i32 - held(neg) as i32) as f32;
+        let boost = if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) {
+            4.0
+        } else {
+            1.0
+        };
+        let step = self.fly_speed * boost * dt;
+        fly.translate(
+            axis(KeyCode::KeyW, KeyCode::KeyS) * step,
+            axis(KeyCode::KeyD, KeyCode::KeyA) * step,
+            axis(KeyCode::KeyE, KeyCode::KeyQ) * step,
+        );
+    }
+
     fn redraw(&mut self) {
+        self.update_fly();
         let Some(l) = &self.live else { return };
         self.profiler.begin_frame();
         let frame = match l.surface.get_current_texture() {
@@ -380,13 +412,16 @@ impl App {
                 a: 1.0,
             },
         };
-        let camera = self.camera;
+        let camera: &dyn Camera = match &self.fly {
+            Some(f) => f,
+            None => &self.camera,
+        };
         self.profiler.scope("draw", || {
             l.renderer.draw(
                 &mut encoder,
                 &target,
                 &l.model,
-                &camera,
+                camera,
                 &Lighting::default(),
             );
             l.renderer.gpu.queue.submit([encoder.finish()]);
@@ -422,11 +457,29 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                match event.logical_key {
-                    Key::Named(NamedKey::Escape) => el.exit(),
-                    Key::Character(c) if c.eq_ignore_ascii_case("r") => self.camera = self.home,
-                    _ => {}
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if event.state == ElementState::Pressed {
+                        self.held.insert(code);
+                    } else {
+                        self.held.remove(&code);
+                    }
+                }
+                if event.state == ElementState::Pressed && !event.repeat {
+                    match event.logical_key {
+                        Key::Named(NamedKey::Escape) => el.exit(),
+                        Key::Character(c) if c.eq_ignore_ascii_case("r") => {
+                            self.camera = self.home;
+                            self.fly = None;
+                        }
+                        Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                            self.fly = match self.fly {
+                                Some(_) => None,
+                                None => Some(FlyCamera::from_orbit(&self.camera)),
+                            };
+                        }
+                        _ => {}
+                    }
                 }
             }
             WindowEvent::Resized(s) => self.resize(s.width, s.height),
@@ -452,7 +505,12 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                self.camera.zoom(0.9f32.powf(lines));
+                match self.fly {
+                    Some(_) => {
+                        self.fly_speed = (self.fly_speed * 1.2f32.powf(lines)).clamp(50.0, 50_000.0)
+                    }
+                    None => self.camera.zoom(0.9f32.powf(lines)),
+                }
             }
             WindowEvent::RedrawRequested => self.redraw(),
             _ => {}
@@ -490,6 +548,10 @@ fn run() -> Result<(), String> {
         live: None,
         camera: home,
         home,
+        fly: None,
+        fly_speed: 600.0,
+        held: HashSet::new(),
+        last_frame: Instant::now(),
         dragging: false,
         last_cursor: None,
         profiler: Profiler::new(240),
