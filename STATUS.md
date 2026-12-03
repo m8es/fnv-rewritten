@@ -64,6 +64,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       RemoveImageSpaceModifier are recorded for the interface/audio/render layers to drain. Coverage: 49.9%.
 - [ ] More presentation requests as events: PlayGroup, PlaySound3D, Say/SayTo (they return a duration scripts
       wait on: needs the voice file length), ShowMap, AddAchievement; then layers that consume them.
+- [x] Reference locations (`fnv_game::location`): cell, worldspace and position per reference; GetDistance,
+      GetInSameCell, GetInWorldspace, GetInCell. Coverage: 51.3%.
+- [ ] Moving references: MoveTo, MoveToMarker, SetPos/GetPos, the player's cell; PlaceAtMe (run-time
+      references).
 - [ ] Next by use across all scripts: actor life state (GetDead/KillActor/ResurrectActor: essential actors,
       "starts dead"), actor values, SetFactionRank/ModFactionRank (rules to verify), GetSecondsPassed + script scheduling, form lists (AddFormToFormList),
       GetLinkedRef, MarkForDelete, GetSelf/GetActionRef/IsActionRef (needs activation events), messages
@@ -426,3 +430,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: Presentation commands become events. PlaySound's second argument above 0 selects the
   interface-sound flag; ApplyImageSpaceModifier's strength defaults to 1; RemoveImageSpaceModifier ignores
   its strength argument. The all-stages run leaves 22 messages among 41 events.
+- 2026-12-03: Locations. GetDistance answers the largest float when the references are not in the same
+  interior cell or the same worldspace (and for a deleted target), measures disabled targets, and leaves the
+  result untouched without a target. GetInCell compares EditorIDs: true when the reference's cell EditorID
+  starts with the given cell's, ignoring case. Noting every reference's cell while loading takes
+  Game::new on FalloutNV.esm from 33 ms to 61 ms.

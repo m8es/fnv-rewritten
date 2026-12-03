@@ -38,12 +38,13 @@ pub mod actors;
 pub mod commands;
 pub mod events;
 pub mod inventory;
+pub mod location;
 pub mod references;
 pub mod reputation;
 pub mod schedule;
 
 use fnv_esm::script::{EmbeddedScript, ScriptHeader, ScriptRef, ScriptType};
-use fnv_esm::{FormId, GlobalFormId, LoadOrder, RecordType};
+use fnv_esm::{FormId, GlobalFormId, GroupKind, LoadOrder, RecordType};
 use fnv_records::{Condition, GameSetting, Global, Operand, Quest, Reputation};
 use fnv_script::program::Program;
 use fnv_script::registry::{Dispatcher, Registry, Variables};
@@ -233,6 +234,10 @@ pub struct Game<'a> {
     /// Script variables of the references scripts have asked about
     /// (`None` for a reference without a script).
     ref_locals: HashMap<GlobalFormId, Option<Locals>>,
+    /// The cell each placed reference is authored in.
+    ref_cells: HashMap<GlobalFormId, GlobalFormId>,
+    /// The worldspace of each exterior cell.
+    cell_worlds: HashMap<GlobalFormId, GlobalFormId>,
     /// Requests for the presentation layers, until they are taken.
     events: Vec<events::Event>,
     dropped_events: u64,
@@ -277,6 +282,8 @@ impl<'a> Game<'a> {
             quests: HashMap::new(),
             refs: HashMap::new(),
             ref_locals: HashMap::new(),
+            ref_cells: HashMap::new(),
+            cell_worlds: HashMap::new(),
             events: Vec::new(),
             dropped_events: 0,
             form_lists: HashMap::new(),
@@ -295,8 +302,26 @@ impl<'a> Game<'a> {
         // In load order, so a later plugin's version replaces an earlier one.
         for owner in lo.plugins() {
             let plugin = owner.global_index();
-            owner.plugin.for_each_record(|_, r| {
+            owner.plugin.for_each_record(|stack, r| {
                 match r.record_type() {
+                    RecordType::Refr | RecordType::Achr | RecordType::Acre => {
+                        let cell = stack.iter().rev().find_map(|g| match g {
+                            GroupKind::CellChildren(c) => Some(owner.resolve(*c)),
+                            _ => None,
+                        });
+                        if let Some(cell) = cell {
+                            game.ref_cells.insert(owner.resolve(r.form_id), cell);
+                        }
+                    }
+                    RecordType::Cell => {
+                        let world = stack.iter().rev().find_map(|g| match g {
+                            GroupKind::WorldChildren(w) => Some(owner.resolve(*w)),
+                            _ => None,
+                        });
+                        if let Some(world) = world {
+                            game.cell_worlds.insert(owner.resolve(r.form_id), world);
+                        }
+                    }
                     RecordType::Glob => {
                         let g = Global::parse(r, owner)?;
                         game.globals.insert(owner.resolve(r.form_id), g.value);

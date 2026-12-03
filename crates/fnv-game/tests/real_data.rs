@@ -31,7 +31,7 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(game.quest_count() > 400);
     assert_eq!(
         game.command_count(),
-        50,
+        54,
         "every implemented command is in the table"
     );
 
@@ -48,6 +48,15 @@ fn every_stage_of_every_quest_can_be_set() {
         q.locals
     );
     assert!(!game.quest(vcg00).unwrap().running, "StopQuest VCG00 ran");
+
+    // Locations: Doc Mitchell stands in his house, an interior, which is
+    // not where Sunny Smiles (in the Goodsprings saloon) is.
+    let (doc, sunny) = (ids["docmitchellref"], ids["sunnyref"]);
+    let doc_cell = game.cell_of(doc).expect("Doc Mitchell is placed in a cell");
+    assert_eq!(game.worldspace_of(doc_cell), None);
+    assert!(game.in_cell(doc, doc_cell) && !game.in_same_cell(doc, sunny));
+    assert_eq!(game.distance(doc, sunny), Some(f32::MAX));
+    assert_eq!(game.distance(doc, doc), Some(0.0));
 
     // A minute of 60 fps frames in a fresh game: quest scripts take their
     // turns, spread over frames by their starting countdowns.

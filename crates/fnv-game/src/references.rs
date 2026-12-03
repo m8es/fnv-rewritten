@@ -57,7 +57,7 @@ pub struct Lock {
 }
 
 /// Script-visible state of one placed reference.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RefState {
     /// The object the reference places.
     pub base: Option<GlobalFormId>,
@@ -71,6 +71,12 @@ pub struct RefState {
     /// The reference this one is linked to.
     pub linked: Option<GlobalFormId>,
     pub persistent: bool,
+    /// The cell it is in (see [`crate::location`]).
+    pub cell: Option<GlobalFormId>,
+    /// World position in game units.
+    pub position: [f32; 3],
+    /// Its winning record is a deletion.
+    pub deleted: bool,
 }
 
 impl RefState {
@@ -83,10 +89,13 @@ impl RefState {
             enable_parent: None,
             linked: None,
             persistent: true,
+            cell: None,
+            position: [0.0; 3],
+            deleted: false,
         }
     }
 
-    fn from_record(p: &Placed) -> Self {
+    fn from_record(p: &Placed, cell: Option<GlobalFormId>) -> Self {
         RefState {
             base: p.base,
             disabled: p.initially_disabled,
@@ -100,6 +109,9 @@ impl RefState {
             enable_parent: p.enable_parent,
             linked: p.linked,
             persistent: p.persistent,
+            cell,
+            position: p.position,
+            deleted: p.deleted,
         }
     }
 }
@@ -122,7 +134,8 @@ impl Game<'_> {
             }
             // A record that does not parse is not a usable reference.
             let placed = Placed::parse(&rec, owner).ok()?;
-            self.refs.insert(id, RefState::from_record(&placed));
+            let cell = self.ref_cells.get(&id).copied();
+            self.refs.insert(id, RefState::from_record(&placed, cell));
         }
         self.refs.get_mut(&id)
     }

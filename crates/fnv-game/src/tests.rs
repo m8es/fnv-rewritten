@@ -50,6 +50,17 @@ const ITEM_LIST: u32 = 0x8C0;
 const CHEST_REF: u32 = 0x8D0;
 const LOOSE_CAPS_REF: u32 = 0x8D8;
 const SOUND: u32 = 0x910;
+const VAULT_A: u32 = 0xA00;
+const IN_A1: u32 = 0xA01;
+const IN_A2: u32 = 0xA02;
+const VAULT_B: u32 = 0xA10;
+const IN_B: u32 = 0xA11;
+const VAULT: u32 = 0xA20;
+const WORLD: u32 = 0xA30;
+const FIELD_1: u32 = 0xA31;
+const OUT_1: u32 = 0xA32;
+const FIELD_2: u32 = 0xA33;
+const OUT_2: u32 = 0xA34;
 const BLUR: u32 = 0x911;
 const GUARD_BASE: u32 = 0x8E0;
 const GUARD_REF: u32 = 0x8E8;
@@ -146,6 +157,32 @@ fn flagged(sig: &[u8; 4], flags: u32, id: u32, body: &[u8]) -> Vec<u8> {
     v.extend_from_slice(&id.to_le_bytes());
     v.extend_from_slice(&[0; 8]);
     v.extend_from_slice(body);
+    v
+}
+
+fn group(label: u32, kind: i32, children: &[u8]) -> Vec<u8> {
+    let mut v = b"GRUP".to_vec();
+    v.extend_from_slice(&((children.len() + 24) as u32).to_le_bytes());
+    v.extend_from_slice(&label.to_le_bytes());
+    v.extend_from_slice(&kind.to_le_bytes());
+    v.extend_from_slice(&[0; 8]);
+    v.extend_from_slice(children);
+    v
+}
+
+/// A placed reference at `position`.
+fn placed(id: u32, position: [f32; 3]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for v in position.into_iter().chain([0.0; 3]) {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    record(b"REFR", id, &sub(b"DATA", &data))
+}
+
+/// A cell record followed by its children group holding `refs`.
+fn cell(id: u32, editor_id: &[u8], refs: &[u8]) -> Vec<u8> {
+    let mut v = record(b"CELL", id, &sub(b"EDID", editor_id));
+    v.extend(group(id, 6, &group(id, 9, refs)));
     v
 }
 
@@ -250,6 +287,9 @@ fn condition_on(on: u32, value: f32, opcode: u16, param: u32) -> Vec<u8> {
 /// * the chest is linked to the crate; loose caps lie in the world as a
 ///   non-persistent reference; stage 110 of quest B adds the chest's base
 ///   to the form list;
+/// * interior cells `Vault21a` (two references 5 units apart) and
+///   `Vault21b` (one), an empty cell `vault21`, and a worldspace with two
+///   exterior cells holding one reference each, 500 units apart;
 /// * a reputation with a maximum of 4, and the game setting
 ///   `fReputationBumpMinor` = 2.5.
 fn load_order() -> LoadOrder {
@@ -459,6 +499,27 @@ fn load_order() -> LoadOrder {
     let mut gmst = sub(b"EDID", b"fReputationBumpMinor\0");
     gmst.extend(sub(b"DATA", &2.5f32.to_le_bytes()));
     file.extend(record(b"GMST", 0x890, &gmst));
+    // Two vault interiors, an empty cell named with their common prefix,
+    // and a worldspace with two exterior cells.
+    let mut a_refs = placed(IN_A1, [0.0; 3]);
+    a_refs.extend(placed(IN_A2, [3.0, 4.0, 0.0]));
+    let mut interiors = cell(VAULT_A, b"Vault21a\0", &a_refs);
+    interiors.extend(cell(VAULT_B, b"Vault21b\0", &placed(IN_B, [0.0; 3])));
+    interiors.extend(cell(VAULT, b"vault21\0", &[]));
+    file.extend(group(
+        u32::from_le_bytes(*b"CELL"),
+        0,
+        &group(0, 2, &group(0, 3, &interiors)),
+    ));
+    let mut fields = cell(FIELD_1, b"Field1\0", &placed(OUT_1, [0.0; 3]));
+    fields.extend(cell(
+        FIELD_2,
+        b"Field2\0",
+        &placed(OUT_2, [0.0, 300.0, 400.0]),
+    ));
+    let mut world = record(b"WRLD", WORLD, &sub(b"EDID", b"Wasteland\0"));
+    world.extend(group(WORLD, 1, &fields));
+    file.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
     let mut lo = LoadOrder::new();
     lo.add("Game.esm", Plugin::from_bytes(file).unwrap())
         .unwrap();
@@ -1108,4 +1169,38 @@ fn presentation_requests_become_events() {
         (g.pending_events().len(), g.dropped_events()),
         (MAX_PENDING_EVENTS, 3)
     );
+}
+
+#[test]
+fn locations() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    assert_eq!(g.cell_of(id(IN_A1)), Some(id(VAULT_A)));
+    assert_eq!(g.cell_of(id(CHEST_REF)), None, "not in any cell group");
+    assert_eq!(g.worldspace_of(id(FIELD_2)), Some(id(WORLD)));
+    assert_eq!(g.worldspace_of(id(VAULT_A)), None);
+
+    // Same interior; different interiors; across exterior cells of one
+    // worldspace; interior to exterior; no cell at all.
+    assert_eq!(g.distance(id(IN_A1), id(IN_A2)), Some(5.0));
+    assert_eq!(g.distance(id(IN_A1), id(IN_B)), Some(f32::MAX));
+    assert_eq!(g.distance(id(OUT_1), id(OUT_2)), Some(500.0));
+    assert_eq!(g.distance(id(OUT_1), id(IN_A1)), Some(f32::MAX));
+    assert_eq!(g.distance(id(CHEST_REF), id(CRATE_REF)), Some(f32::MAX));
+    assert_eq!(g.distance(id(IN_A1), id(QUEST_A)), None, "not a reference");
+    // A disabled target is still measured.
+    assert!(g.set_enabled(id(IN_A2), false));
+    assert_eq!(g.distance(id(IN_A1), id(IN_A2)), Some(5.0));
+
+    assert!(g.in_same_cell(id(IN_A1), id(IN_A2)));
+    assert!(!g.in_same_cell(id(IN_A1), id(IN_B)));
+    assert!(!g.in_same_cell(id(CHEST_REF), id(CRATE_REF)), "no cells");
+    assert!(g.in_worldspace(id(OUT_2), id(WORLD)));
+    assert!(!g.in_worldspace(id(IN_A1), id(WORLD)));
+
+    // GetInCell compares EditorID prefixes, ignoring case.
+    assert!(g.in_cell(id(IN_A1), id(VAULT)) && g.in_cell(id(IN_B), id(VAULT)));
+    assert!(g.in_cell(id(IN_A1), id(VAULT_A)) && !g.in_cell(id(IN_A1), id(VAULT_B)));
+    assert!(!g.in_cell(id(OUT_1), id(VAULT)) && !g.in_cell(id(CHEST_REF), id(VAULT)));
 }

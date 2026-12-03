@@ -37,6 +37,8 @@
 //! | `ref.GetItemCount item` | how many the reference holds |
 //! | `ref.AddToFaction faction rank` / `ref.RemoveFromFaction faction` | changes membership |
 //! | `ref.GetInFaction faction` / `ref.GetFactionRank faction` | 1 for a member / the rank or -1 |
+//! | `ref.GetDistance target` | distance, or the largest float across spaces |
+//! | `ref.GetInSameCell ref`, `ref.GetInWorldspace world`, `ref.GetInCell cell` | see [`crate::location`] |
 //! | `GetRandomPercent` | a whole number from 0 to 99 |
 //! | `ref.GetSelf` / `ref.GetLinkedRef` | the reference itself / the one it is linked to (0 for none) |
 //! | `AddFormToFormList list form` | adds to a form list (no duplicates) |
@@ -66,7 +68,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 50] {
+fn table<'a>() -> [Command<'a>; 54] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -86,6 +88,14 @@ fn table<'a>() -> [Command<'a>; 50] {
             get_random_percent,
             Some(|g, _, _| g.random_below(100) as f64),
         ),
+        ("GetDistance", get_distance, Some(c_get_distance)),
+        ("GetInSameCell", get_in_same_cell, Some(c_get_in_same_cell)),
+        (
+            "GetInWorldspace",
+            get_in_worldspace,
+            Some(c_get_in_worldspace),
+        ),
+        ("GetInCell", get_in_cell, Some(c_get_in_cell)),
         ("GetSelf", get_self, None),
         ("GetLinkedRef", get_linked_ref, None),
         ("AddFormToFormList", add_form_to_form_list, None),
@@ -705,4 +715,67 @@ fn remove_image_space_modifier(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<
     let modifier = g.arg_form(call.script, call.args.first())?;
     g.emit(Event::ImageSpaceModifierRemoved { modifier });
     Some(0.0)
+}
+
+/// `GetDistance` leaves its result untouched (0 here) without both
+/// references.
+fn distance(g: &mut Game<'_>, from: Option<GlobalFormId>, to: GlobalFormId) -> f64 {
+    from.and_then(|from| g.distance(from, to))
+        .map_or(0.0, f64::from)
+}
+
+fn get_distance(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let to = g.arg_form(call.script, call.args.first())?;
+    let from = g.target(call.on);
+    Some(distance(g, from, to))
+}
+
+fn c_get_distance(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let to = param_form(g, on.plugin, p[0]);
+    distance(g, on.reference, to)
+}
+
+fn get_in_same_cell(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let other = g.arg_form(call.script, call.args.first())?;
+    let id = g.target(call.on);
+    Some(flag(id.is_some_and(|id| g.in_same_cell(id, other))))
+}
+
+fn c_get_in_same_cell(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let other = param_form(g, on.plugin, p[0]);
+    flag(on.reference.is_some_and(|id| g.in_same_cell(id, other)))
+}
+
+fn get_in_worldspace(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let world = g.arg_form(call.script, call.args.first())?;
+    let id = g.target(call.on);
+    Some(flag(id.is_some_and(|id| g.in_worldspace(id, world))))
+}
+
+/// The optional second parameter of the cell and worldspace conditions
+/// names another reference to ask about.
+fn asked_about(g: &Game<'_>, on: Subject, raw: u32) -> Option<GlobalFormId> {
+    if raw != 0 {
+        Some(param_form(g, on.plugin, raw))
+    } else {
+        on.reference
+    }
+}
+
+fn c_get_in_worldspace(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let world = param_form(g, on.plugin, p[0]);
+    let id = asked_about(g, on, p[1]);
+    flag(id.is_some_and(|id| g.in_worldspace(id, world)))
+}
+
+fn get_in_cell(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let cell = g.arg_form(call.script, call.args.first())?;
+    let id = g.target(call.on);
+    Some(flag(id.is_some_and(|id| g.in_cell(id, cell))))
+}
+
+fn c_get_in_cell(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let cell = param_form(g, on.plugin, p[0]);
+    let id = asked_about(g, on, p[1]);
+    flag(id.is_some_and(|id| g.in_cell(id, cell)))
 }
