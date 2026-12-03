@@ -117,3 +117,88 @@ fn indexes_cells_grid_land_and_overrides() {
     assert_eq!(ids(0x21), vec![0x12, 0x22]);
     assert_eq!(idx.reference_count(), 3);
 }
+
+/// A door reference at `position` leading to door `to`, arriving at
+/// (1, 2, 3).
+fn door(id: u32, position: [f32; 3], to: u32) -> Vec<u8> {
+    let mut data = Vec::new();
+    for v in position.into_iter().chain([0.0; 3]) {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut xtel = to.to_le_bytes().to_vec();
+    for v in [1.0f32, 2.0, 3.0, 0.0, 0.0, 0.0] {
+        xtel.extend_from_slice(&v.to_le_bytes());
+    }
+    xtel.extend_from_slice(&0u32.to_le_bytes());
+    let mut body = sub(b"NAME", &0x100u32.to_le_bytes());
+    body.extend(sub(b"XTEL", &xtel));
+    body.extend(sub(b"DATA", &data));
+    record(b"REFR", id, &body)
+}
+
+/// Doors.esp: door 0x30 in the interior 0x10 and door 0x31 in the
+/// exterior cell 0x21 lead to each other; door 0x32 in the exterior
+/// leads to a reference that does not exist.
+fn doors_mod() -> Plugin {
+    let mut f = header(&["Base.esm"]);
+    let mut interior = record(b"CELL", 0x10, &sub(b"DATA", &[1]));
+    interior.extend(group(
+        0x10,
+        6,
+        &group(0x10, 8, &door(0x30, [10.0, 0.0, 0.0], 0x31)),
+    ));
+    f.extend(group(
+        u32::from_le_bytes(*b"CELL"),
+        0,
+        &group(0, 2, &group(0, 3, &interior)),
+    ));
+    let mut kids = door(0x31, [5000.0, 0.0, 0.0], 0x30);
+    kids.extend(door(0x32, [5100.0, 0.0, 0.0], 0x99));
+    let mut cell = record(b"CELL", 0x21, &sub(b"DATA", &[2]));
+    cell.extend(group(0x21, 6, &group(0x21, 8, &kids)));
+    let mut world = record(b"WRLD", 0x20, &[]);
+    world.extend(group(0x20, 1, &cell));
+    f.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
+    Plugin::from_bytes(f).unwrap()
+}
+
+#[test]
+fn doors_lead_between_spaces() {
+    let mut lo = LoadOrder::new();
+    lo.add("Base.esm", base()).unwrap();
+    lo.add("Doors.esp", doors_mod()).unwrap();
+    let idx = CellIndex::build(&lo).unwrap();
+    let (world, interior) = (
+        Space::World(GlobalFormId(0x20)),
+        Space::Interior(GlobalFormId(0x10)),
+    );
+    assert_eq!(idx.space_of(GlobalFormId(0x21)), Some(world));
+    assert_eq!(idx.space_of(GlobalFormId(0x10)), Some(interior));
+    assert_eq!(idx.space_of(GlobalFormId(0x77)), None);
+    assert_eq!(idx.cell_of(GlobalFormId(0x30)), Some(GlobalFormId(0x10)));
+    assert_eq!(idx.door_count(), 3);
+
+    // Outside, both doors are listed; only one leads somewhere.
+    assert_eq!(idx.doors(world).len(), 2);
+    let near: Vec<_> = idx
+        .destinations_near(world, [5050.0, 0.0, 0.0], 100.0)
+        .collect();
+    assert_eq!(near.len(), 1);
+    assert_eq!(near[0].door.reference, GlobalFormId(0x31));
+    assert_eq!(
+        (near[0].cell, near[0].space),
+        (GlobalFormId(0x10), interior)
+    );
+    assert_eq!(near[0].door.teleport.position, [1.0, 2.0, 3.0]);
+    // Too far from any door: nothing to prepare.
+    assert_eq!(
+        idx.destinations_near(world, [0.0, 0.0, 0.0], 100.0).count(),
+        0
+    );
+    // From inside, the door leads back out to the exterior cell.
+    let out: Vec<_> = idx
+        .destinations_near(interior, [0.0, 0.0, 0.0], 100.0)
+        .collect();
+    assert_eq!(out.len(), 1);
+    assert_eq!((out[0].cell, out[0].space), (GlobalFormId(0x21), world));
+}

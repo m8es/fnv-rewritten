@@ -49,6 +49,27 @@ fn indexes_the_game_and_assembles_cells() {
     assert!(idx.exterior_count() > 10_000);
     assert!(idx.reference_count() > 400_000);
 
+    // Teleport doors: the base game and its DLC have 1,378 (1,379 records,
+    // one of them an override), and every one in the Mojave leads to a
+    // door that exists. Standing in the middle of
+    // Goodsprings, the saloon and the general store are among the places
+    // that can be entered nearby.
+    if names.len() == MASTERS.len() {
+        assert_eq!(idx.door_count(), 1378);
+    }
+    let wasteland = fnv_world::Space::World(lo.editor_id_index().unwrap()["wastelandnv"]);
+    let doors = idx.doors(wasteland);
+    assert!(doors.len() > 300, "{} doors in the Mojave", doors.len());
+    assert!(doors.iter().all(|d| idx.destination(d).is_some()));
+    let saloon = lo.editor_id_index().unwrap()["gsprospectorsalooninterior"];
+    let near: Vec<_> = idx
+        .destinations_near(wasteland, [-71000.0, 1000.0, 8500.0], 4096.0)
+        .collect();
+    eprintln!("{} doors within a cell of Goodsprings' centre", near.len());
+    assert!(near
+        .iter()
+        .any(|d| d.space == fnv_world::Space::Interior(saloon)));
+
     // Goodsprings' exterior cell must have terrain and references.
     let edids = lo.editor_id_index().unwrap();
     let gs = edids["goodsprings"];

@@ -139,7 +139,23 @@ pub struct Placed {
     pub lock: Option<PlacedLock>,
     /// The reference this one is linked to (`XLKR`).
     pub linked: Option<GlobalFormId>,
+    /// Where this door leads (`XTEL`).
+    pub teleport: Option<Teleport>,
     pub editor_id: Option<String>,
+}
+
+/// A door's destination (`XTEL`, 32 bytes: the door on the other side,
+/// then where and facing which way the traveller arrives, then flags).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Teleport {
+    /// The door reference on the other side; its cell is the destination.
+    pub door: GlobalFormId,
+    /// Arrival position in the destination's space.
+    pub position: [f32; 3],
+    /// Arrival rotation in radians around X, Y, Z.
+    pub rotation: [f32; 3],
+    /// Using the door raises no alarm (flag bit 0).
+    pub no_alarm: bool,
 }
 
 /// A reference's lock (`XLOC`, 20 bytes: level, key, flags, 8 bytes of
@@ -168,6 +184,7 @@ impl Placed {
             destroyed: rec.flags & fnv_esm::flags::DESTROYED != 0,
             lock: None,
             linked: None,
+            teleport: None,
             deleted: rec.is_deleted(),
             editor_id: None,
         };
@@ -182,6 +199,19 @@ impl Placed {
                 }
                 b"XSCL" => p.scale = sized(&s, "XSCL", 4)?.f32()?,
                 b"XLKR" => p.linked = form(owner, &s, "XLKR")?,
+                b"XTEL" => {
+                    let mut r = sized(&s, "XTEL", 32)?;
+                    let door = resolve(owner, r.u32()?);
+                    let (position, rotation) = (r.vec3()?, r.vec3()?);
+                    let no_alarm = r.u32()? & 1 != 0;
+                    // A destination of zero is a door that leads nowhere.
+                    p.teleport = door.map(|door| Teleport {
+                        door,
+                        position,
+                        rotation,
+                        no_alarm,
+                    });
+                }
                 b"XLOC" => {
                     // A few shipped references have the older form
                     // without the run-time state.
