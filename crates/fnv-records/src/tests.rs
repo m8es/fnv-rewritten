@@ -285,6 +285,14 @@ fn fuzz_parsers_never_panic() {
     qust.extend(sub(b"QOBJ", &[3; 4]));
     qust.extend(sub(b"NNAM", b"goal\0"));
     qust.extend(sub(b"QSTA", &[4; 8]));
+    let mut talk = sub(b"DATA", &[1; 4]);
+    talk.extend(sub(b"CTDA", &[0x24; 28]));
+    talk.extend(sub(b"TRDT", &[2; 24]));
+    talk.extend(sub(b"NAM1", b"line\0"));
+    talk.extend(sub(b"NEXT", &[]));
+    talk.extend(sub(b"PRKE", &[2, 0, 0]));
+    talk.extend(sub(b"DATA", &[3; 3]));
+    talk.extend(sub(b"PRKF", &[]));
     let mut wrld = sub(b"EDID", b"World\0");
     wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
@@ -304,6 +312,9 @@ fn fuzz_parsers_never_panic() {
         (b"ARMO", items.clone()),
         (b"ALCH", items),
         (b"QUST", qust),
+        (b"DIAL", talk.clone()),
+        (b"INFO", talk.clone()),
+        (b"PERK", talk),
         (b"NPC_", actor.clone()),
         (b"CREA", actor.clone()),
         (b"FACT", actor.clone()),
@@ -337,6 +348,13 @@ fn fuzz_parsers_never_panic() {
             let _ = Npc::parse(r, p);
             let _ = Creature::parse(r, p);
             let _ = Quest::parse(r, p);
+            let _ = Topic::parse(r, p);
+            let _ = Response::parse(r, p);
+            let _ = Perk::parse(r, p);
+            let _ = ActorValueInfo::parse(r, p);
+            for s in r.subrecords().unwrap_or_default() {
+                let _ = Condition::parse(p, &s);
+            }
             let _ = Class::parse(r, p);
             let _ = Faction::parse(r, p);
             let _ = Race::parse(r, p);
@@ -756,7 +774,7 @@ fn quests_group_stages_entries_and_objectives() {
     let (p, r) = first(&lo);
     let q = Quest::parse(&r, p).unwrap();
     assert_eq!(
-        (q.flags, q.priority, q.delay, q.condition_count),
+        (q.flags, q.priority, q.delay, q.conditions.len()),
         (1, 60, Some(5.0), 1)
     );
     assert_eq!(
@@ -795,4 +813,169 @@ fn quests_group_stages_entries_and_objectives() {
     assert!(out[0].is_err());
     let old = out[1].as_ref().unwrap();
     assert_eq!((old.flags, old.priority, old.delay), (4, 9, None));
+}
+
+#[test]
+fn conditions_decode_type_operand_and_reference() {
+    // "Greater or equal", or-next, against a value.
+    let mut c = vec![0x61u8, 0, 0, 0];
+    c.extend_from_slice(&50.0f32.to_le_bytes());
+    c.extend_from_slice(&14u32.to_le_bytes()); // GetActorValue
+    c.extend_from_slice(&41u32.to_le_bytes());
+    c.extend_from_slice(&0u32.to_le_bytes());
+    c.extend_from_slice(&2u32.to_le_bytes());
+    c.extend_from_slice(&0x0100_0900u32.to_le_bytes());
+    // "Equal" against a global, in the old 20-byte form.
+    let mut g = vec![0x04u8, 0, 0, 0];
+    g.extend_from_slice(&0x0000_0AAAu32.to_le_bytes());
+    g.extend_from_slice(&[0; 12]);
+    let mut body = sub(b"CTDA", &c);
+    body.extend(sub(b"CTDA", &g));
+    body.extend(sub(b"CTDA", &[0xC0; 28])); // comparison 6: invalid
+    let lo = load(&[record(b"QUST", 0, 0x0100_0800, &body)]);
+    let (p, r) = first(&lo);
+    let subs = r.subrecords().unwrap();
+    let a = Condition::parse(p, &subs[0]).unwrap();
+    assert_eq!(
+        (a.comparison, a.or_next, a.operand),
+        (Comparison::GreaterOrEqual, true, Operand::Value(50.0))
+    );
+    assert_eq!((a.function, a.params, a.run_on), (14, [41, 0], 2));
+    assert_eq!(a.reference, Some(GlobalFormId(0x0100_0900)));
+    assert!(a.compare(50.0, 50.0) && !a.compare(49.0, 50.0));
+    let b = Condition::parse(p, &subs[1]).unwrap();
+    assert_eq!(
+        (b.operand, b.reference),
+        (Operand::Global(Some(GlobalFormId(0xAAA))), None)
+    );
+    assert!(Condition::parse(p, &subs[2]).is_err());
+}
+
+#[test]
+fn topics_responses_perks_and_actor_values() {
+    let mut dial = sub(b"QSTI", &0x10u32.to_le_bytes());
+    dial.extend(sub(b"QSTI", &0x11u32.to_le_bytes()));
+    dial.extend(sub(b"FULL", b"What happened?\0"));
+    dial.extend(sub(b"PNAM", &50.0f32.to_le_bytes()));
+    dial.extend(sub(b"DATA", &[0, 1]));
+    let trdt = |n: u8| {
+        let mut v = 3u32.to_le_bytes().to_vec();
+        v.extend_from_slice(&50i32.to_le_bytes());
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&[n, 0, 0, 0]);
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&[1, 0, 0, 0]);
+        v
+    };
+    let mut info = sub(b"DATA", &[0, 0, 1, 2]);
+    info.extend(sub(b"QSTI", &0x10u32.to_le_bytes()));
+    info.extend(sub(b"TRDT", &trdt(1)));
+    info.extend(sub(b"NAM1", b"You got shot.\0"));
+    info.extend(sub(b"TRDT", &trdt(2)));
+    info.extend(sub(b"NAM1", b"In the head.\0"));
+    info.extend(sub(b"TCLT", &0x20u32.to_le_bytes()));
+    info.extend(sub(b"SCDA", &[1, 2]));
+    info.extend(sub(b"SCTX", b"begin"));
+    info.extend(sub(b"NEXT", &[]));
+    info.extend(sub(b"SCDA", &[3, 4, 5]));
+    info.extend(sub(b"SCRO", &0x30u32.to_le_bytes()));
+    let mut perk = sub(b"FULL", b"Rapid Reload\0");
+    perk.extend(sub(b"DATA", &[0, 2, 1, 1, 0]));
+    perk.extend(sub(b"CTDA", &[0; 28]));
+    perk.extend(sub(b"PRKE", &[2, 1, 0]));
+    perk.extend(sub(b"DATA", &[30, 2, 3]));
+    perk.extend(sub(b"CTDA", &[0; 28])); // effect condition: not a requirement
+    perk.extend(sub(b"PRKF", &[]));
+    perk.extend(sub(b"PRKE", &[1, 1, 0]));
+    perk.extend(sub(b"DATA", &0x40u32.to_le_bytes()));
+    perk.extend(sub(b"PRKF", &[]));
+    perk.extend(sub(b"PRKE", &[0, 1, 0]));
+    perk.extend(sub(b"DATA", &[0x50, 0, 0, 0, 20, 0, 0, 0]));
+    perk.extend(sub(b"PRKF", &[]));
+    let mut avif = sub(b"FULL", b"Guns\0");
+    avif.extend(sub(b"ANAM", b"Guns\0"));
+    let lo = load(&[
+        record(b"DIAL", 0, 0x0100_0800, &dial),
+        record(b"INFO", 0, 0x0100_0801, &info),
+        record(b"PERK", 0, 0x0100_0802, &perk),
+        record(b"AVIF", 0, 0x0100_0803, &avif),
+    ]);
+    let p = lo.plugin(1).unwrap();
+    let mut recs = Vec::new();
+    p.plugin
+        .for_each_record(|_, r| {
+            recs.push(r.offset);
+            Ok(())
+        })
+        .unwrap();
+    let rec = |i: usize| p.plugin.record_at(recs[i]).unwrap();
+    let t = Topic::parse(&rec(0), p).unwrap();
+    assert_eq!(
+        (t.quests.len(), t.text.as_deref(), t.priority, t.flags),
+        (2, Some("What happened?"), 50.0, 1)
+    );
+    let i = Response::parse(&rec(1), p).unwrap();
+    assert_eq!((i.flags, i.quest), ([1, 2], Some(GlobalFormId(0x10))));
+    assert_eq!(
+        i.lines
+            .iter()
+            .map(|l| (l.number, l.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(1, "You got shot."), (2, "In the head.")]
+    );
+    assert_eq!(
+        (
+            i.lines[0].emotion,
+            i.lines[0].emotion_value,
+            i.lines[0].flags
+        ),
+        (3, 50, 1)
+    );
+    assert_eq!(i.choices, vec![GlobalFormId(0x20)]);
+    assert_eq!(
+        (i.begin.compiled.as_slice(), i.begin.source.as_str()),
+        (&[1u8, 2][..], "begin")
+    );
+    assert_eq!((i.end.compiled.len(), i.end.references.len()), (3, 1));
+    let k = Perk::parse(&rec(2), p).unwrap();
+    assert_eq!(
+        (
+            k.min_level,
+            k.ranks,
+            k.playable,
+            k.hidden,
+            k.conditions.len()
+        ),
+        (2, 1, true, false, 1)
+    );
+    assert_eq!(
+        k.effects
+            .iter()
+            .map(|e| e.kind.unwrap())
+            .collect::<Vec<_>>(),
+        vec![
+            PerkEffectKind::EntryPoint {
+                entry_point: 30,
+                function: 2,
+                condition_tabs: 3
+            },
+            PerkEffectKind::Ability(Some(GlobalFormId(0x40))),
+            PerkEffectKind::Quest {
+                quest: Some(GlobalFormId(0x50)),
+                stage: 20
+            },
+        ]
+    );
+    assert_eq!(
+        ActorValueInfo::parse(&rec(3), p)
+            .unwrap()
+            .short_name
+            .as_deref(),
+        Some("Guns")
+    );
+
+    // Response text before any response line is an error.
+    let lo = load(&[record(b"INFO", 0, 0x0100_0804, &sub(b"NAM1", b"x\0"))]);
+    let (p, r) = first(&lo);
+    assert!(Response::parse(&r, p).is_err());
 }

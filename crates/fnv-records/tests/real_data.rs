@@ -570,3 +570,82 @@ fn every_quest_parses() {
         assert_eq!(s.len(), q.stages.len(), "{:?}", q.editor_id);
     }
 }
+
+/// Every topic, response, perk and actor value text in the large masters parses.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn every_dialogue_and_perk_parses() {
+    use fnv_records::{ActorValueInfo, Perk, PerkEffectKind, Response, Topic};
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    for name in [
+        "FalloutNV.esm",
+        "DeadMoney.esm",
+        "HonestHearts.esm",
+        "OldWorldBlues.esm",
+        "LonesomeRoad.esm",
+        "GunRunnersArsenal.esm",
+    ] {
+        if let Ok(Ok(p)) = Plugin::open(dir.join(name)) {
+            lo.add(name, p).unwrap();
+        }
+    }
+    let (mut topics, mut infos, mut lines, mut conditions, mut scripts) = (0, 0, 0, 0, 0);
+    let (mut perks, mut avs) = (Vec::new(), 0);
+    for p in lo.plugins() {
+        p.plugin
+            .for_each_record(|_, r| {
+                match r.record_type() {
+                    RecordType::Dial => {
+                        Topic::parse(r, p)?;
+                        topics += 1;
+                    }
+                    RecordType::Info => {
+                        let i = Response::parse(r, p)?;
+                        infos += 1;
+                        lines += i.lines.len();
+                        conditions += i.conditions.len();
+                        scripts += !i.begin.compiled.is_empty() as usize
+                            + !i.end.compiled.is_empty() as usize;
+                        assert!(i.quest.is_some());
+                    }
+                    RecordType::Perk => perks.push(Perk::parse(r, p)?),
+                    RecordType::Avif => {
+                        ActorValueInfo::parse(r, p)?;
+                        avs += 1;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let effects: usize = perks.iter().map(|p| p.effects.len()).sum();
+    eprintln!("{topics} topics, {infos} responses with {lines} lines, {conditions} conditions, {scripts} result scripts; {} perks with {effects} effects; {avs} actor values", perks.len());
+    assert!(topics > 20_000 && infos > 25_000 && lines > 35_000 && perks.len() > 200);
+    // Nearly every effect has its data; a few ability effects were left
+    // empty in the editor (PRKE directly followed by PRKF).
+    let empty = perks
+        .iter()
+        .flat_map(|p| &p.effects)
+        .filter(|e| e.kind.is_none())
+        .count();
+    eprintln!("{empty} empty effects");
+    assert!(empty * 20 < effects);
+    let rapid = perks
+        .iter()
+        .find(|p| p.editor_id.as_deref() == Some("RapidReload"))
+        .unwrap();
+    eprintln!(
+        "Rapid Reload: level {} ranks {} effects {:?}",
+        rapid.min_level, rapid.ranks, rapid.effects
+    );
+    assert_eq!((rapid.min_level, rapid.ranks, rapid.playable), (2, 1, true));
+    assert!(matches!(
+        rapid.effects[0].kind,
+        Some(PerkEffectKind::EntryPoint { .. })
+    ));
+}

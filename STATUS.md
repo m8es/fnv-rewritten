@@ -24,8 +24,9 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
-- [ ] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH`, `NPC_`, `CREA`, `CLAS`, `FACT`, `RACE`, `QUST` done):
-      `DIAL`/`INFO`, `PERK`, `AVIF`.
+- [x] `fnv-records` (gameplay set; `GMST`, `GLOB`, `WEAP`, `AMMO`, `ARMO`, `ALCH`, `NPC_`, `CREA`, `CLAS`, `FACT`, `RACE`, `QUST`, `DIAL`, `INFO`, `PERK`, `AVIF` done).
+- [ ] `fnv-records`: remaining gameplay forms as systems need them (`SPEL`, `ENCH`, `MGEF`, `PACK`, `LVLI`/`LVLC`/`LVLN`,
+      `CONT`, `DOOR`, `LIGH`, `FLST`, `PROJ`, `EXPL`, `IMOD`, `NOTE`, `TERM`, `MESG`, `CSTY`).
 - [x] Design doc `docs/fnvse64.md`: FNVSE64 architecture: opcode table (vanilla 0x1000+, NVSE
       0x1400+, plugin ranges), command-info/param-type model mirroring NVSE, the C ABI for plugins
       (versioned interface queries, `extern "C"` load/query entry points), event dispatch, co-save
@@ -272,3 +273,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: QUST: order-dependent subrecords (INDX stage > QSDT log entry > CNAM/SCDA/SCTX/SCRO; QOBJ
   objective > NNAM/QSTA). 637 quests, 1423 stages, 1359 log entries (1058 with result scripts), 1479
   objectives; stage indices unique per quest. DATA is 8 bytes (2 in two old records).
+- 2026-12-03: CTDA as a shared Condition type (28 bytes; 20 in one old record: no run-on/reference; type byte
+  bit 0 or-next, bit 2 global operand, top 3 bits comparison). DIAL, INFO (response lines TRDT+NAM1, begin/end
+  result scripts split by NEXT), PERK (header DATA 5 or 4; effects PRKE..PRKF with DATA by type 0 quest / 1
+  ability / 2 entry point), AVIF. 21,560 topics, 28,933 responses, 37,447 lines, 69,332 conditions, 8,651
+  result scripts, 259 perks. Quirk: a few perks have an empty ability effect (PRKE then PRKF).

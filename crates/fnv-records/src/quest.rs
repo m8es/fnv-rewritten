@@ -14,9 +14,10 @@
 //! A result script keeps its compiled bytecode, source text and the forms
 //! its `SCRO` entries name, for the script crate to decode.
 
+use super::condition::Condition;
 use super::{resolve, sized};
 use fnv_esm::load_order::LoadedPlugin;
-use fnv_esm::{Error, GlobalFormId, Record, Result};
+use fnv_esm::{Error, GlobalFormId, Record, Result, Subrecord};
 
 /// A compiled script embedded in a record (stage results, dialogue).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -28,6 +29,23 @@ pub struct EmbeddedScript {
     /// Referenced forms in `SCRO` order (index + 1 is the bytecode's
     /// reference number); `None` for a null entry.
     pub references: Vec<Option<GlobalFormId>>,
+}
+
+impl EmbeddedScript {
+    /// Read one subrecord if it is part of the script (`SCDA`, `SCTX`,
+    /// `SCRO`); `Ok(false)` otherwise.
+    pub(crate) fn read(&mut self, owner: &LoadedPlugin, s: &Subrecord<'_>) -> Result<bool> {
+        match &s.sig.0 {
+            b"SCDA" => self.compiled = s.data.to_vec(),
+            b"SCTX" => self.source = String::from_utf8_lossy(&s.data).into_owned(),
+            b"SCRO" => {
+                let raw = sized(s, "SCRO", 4)?.u32()?;
+                self.references.push(resolve(owner, raw));
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -60,8 +78,8 @@ pub struct Quest {
     pub priority: u8,
     /// Seconds between runs of the quest script; `None` uses the default.
     pub delay: Option<f32>,
-    /// Number of `CTDA` conditions on the quest itself.
-    pub condition_count: usize,
+    /// Conditions on the quest itself.
+    pub conditions: Vec<Condition>,
     pub stages: Vec<Stage>,
     pub objectives: Vec<Objective>,
 }
@@ -96,7 +114,7 @@ impl Quest {
                 },
                 b"CTDA" => {
                     if matches!(at, Context::Quest) {
-                        q.condition_count += 1;
+                        q.conditions.push(Condition::parse(owner, &s)?);
                     }
                 }
                 b"INDX" => {
@@ -122,16 +140,8 @@ impl Quest {
                         .last_mut()
                         .and_then(|st| st.entries.last_mut())
                         .ok_or(orphan("QUST log entry data without QSDT"))?;
-                    match &s.sig.0 {
-                        b"CNAM" => entry.text = Some(s.as_zstring()),
-                        b"SCDA" => entry.result.compiled = s.data.to_vec(),
-                        b"SCTX" => {
-                            entry.result.source = String::from_utf8_lossy(&s.data).into_owned()
-                        }
-                        _ => {
-                            let raw = sized(&s, "QUST/SCRO", 4)?.u32()?;
-                            entry.result.references.push(resolve(owner, raw));
-                        }
+                    if !entry.result.read(owner, &s)? {
+                        entry.text = Some(s.as_zstring());
                     }
                 }
                 b"QOBJ" => {
