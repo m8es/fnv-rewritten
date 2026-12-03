@@ -57,6 +57,10 @@ pub enum Event {
         /// Who activated it.
         by: GlobalFormId,
     },
+    /// The player's experience changed by `amount` (`RewardXP`).
+    ExperienceGained {
+        amount: i32,
+    },
     /// An actor died (see [`crate::actors`]).
     Died {
         actor: GlobalFormId,

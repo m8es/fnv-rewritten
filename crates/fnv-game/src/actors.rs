@@ -26,7 +26,17 @@
 //!   is called on; `ResurrectActor` brings it back (the death stays
 //!   counted). `GetDead` is 1 for a dead actor, 0 for anything else.
 //!
-//! Not handled yet: actors placed dead (how the data marks a corpse is
+//! * Script packages: `AddScriptPackage package` makes the package the
+//!   actor's current one, over whatever its own package list says, until
+//!   `RemoveScriptPackage`. The actor's script hears `PackageChange`
+//!   about the scripted package it replaces and `PackageStart` about the
+//!   new one. Running the package is the AI's job (not built yet).
+//! * Experience: `RewardXP amount` adds to the player's experience
+//!   points and is reported as [`Event::ExperienceGained`].
+//!
+//! Not handled yet: perks that change experience gains, levelling up,
+//! the package an actor's own list picks (so `PackageChange` is only
+//! sent for scripted packages), actors placed dead (how the data marks a corpse is
 //! not established: no placed actor of the game uses a record flag for
 //! it), experience for a kill credited to the player, limb
 //! damage arguments of `KillActor`, unconsciousness, leveled actors'
@@ -50,6 +60,8 @@ pub struct ActorState {
     /// alternate list.
     pub perks: [Vec<(GlobalFormId, u8)>; 2],
     pub dead: bool,
+    /// The package a script gave it (`AddScriptPackage`).
+    pub script_package: Option<GlobalFormId>,
     /// Its base is flagged essential: it cannot be killed.
     pub essential: bool,
 }
@@ -112,6 +124,35 @@ impl Game<'_> {
         self.signal(id, ScriptEvent::Death, killer);
         self.emit(Event::Died { actor: id, killer });
         true
+    }
+
+    /// `AddScriptPackage`. False if `id` is not an actor.
+    pub fn add_script_package(&mut self, id: GlobalFormId, package: GlobalFormId) -> bool {
+        let Some(actor) = self.actor(id) else {
+            return false;
+        };
+        let old = actor.script_package.replace(package);
+        if let Some(old) = old {
+            self.signal(id, ScriptEvent::PackageChange, Some(old));
+        }
+        self.signal(id, ScriptEvent::PackageStart, Some(package));
+        true
+    }
+
+    /// `RemoveScriptPackage`. False if `id` is not an actor.
+    pub fn remove_script_package(&mut self, id: GlobalFormId) -> bool {
+        self.actor(id).map(|a| a.script_package = None).is_some()
+    }
+
+    /// `RewardXP`: the player gains (or, below zero, loses) experience.
+    pub fn reward_xp(&mut self, amount: i32) {
+        self.player_xp = self.player_xp.saturating_add(amount);
+        self.emit(Event::ExperienceGained { amount });
+    }
+
+    /// The player's experience points.
+    pub fn player_xp(&self) -> i32 {
+        self.player_xp
     }
 
     /// `ResurrectActor`. False if `id` is not a dead actor.

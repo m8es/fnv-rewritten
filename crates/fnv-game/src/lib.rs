@@ -246,6 +246,8 @@ pub struct Game<'a> {
     event_blocks: Vec<script_events::EventBlock>,
     /// Reused each run: which blocks of a script run now.
     selected_blocks: Vec<bool>,
+    /// The player's experience points.
+    player_xp: i32,
     /// How many actors of each base have died.
     dead_counts: HashMap<GlobalFormId, i16>,
     /// The scripts of the references that have run one, decoded once
@@ -311,6 +313,7 @@ impl<'a> Game<'a> {
             ref_events: HashMap::new(),
             event_blocks: script_events::event_blocks(tables),
             selected_blocks: Vec::new(),
+            player_xp: 0,
             dead_counts: HashMap::new(),
             ref_scripts: HashMap::new(),
             activating: Default::default(),

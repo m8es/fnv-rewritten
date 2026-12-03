@@ -1722,3 +1722,43 @@ fn actors_die_once_and_their_scripts_hear_of_it() {
     assert_eq!(g.dead_count(id(MORTAL_BASE)), 3);
     assert!(g.halts.is_empty() && g.missing.is_empty());
 }
+
+#[test]
+fn packages_experience_and_marking_for_deletion() {
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    let (first, second) = (id(0xB50), id(0xB51));
+    use script_events::ScriptEvent::{PackageChange, PackageStart};
+
+    // A scripted package replaces the one before it; the actor's script
+    // hears of both. A box is not an actor.
+    assert!(g.add_script_package(id(VICTIM), first));
+    assert!(g.event_pending(id(VICTIM), PackageStart, Some(first)));
+    assert!(!g.event_pending(id(VICTIM), PackageChange, None));
+    assert!(g.add_script_package(id(VICTIM), second));
+    assert!(g.event_pending(id(VICTIM), PackageChange, Some(first)));
+    assert!(g.event_pending(id(VICTIM), PackageStart, Some(second)));
+    assert_eq!(g.actor(id(VICTIM)).unwrap().script_package, Some(second));
+    assert!(g.remove_script_package(id(VICTIM)));
+    assert_eq!(g.actor(id(VICTIM)).unwrap().script_package, None);
+    assert!(!g.add_script_package(id(BOX), first));
+
+    // Experience adds up and is reported.
+    g.reward_xp(50);
+    g.reward_xp(25);
+    assert_eq!(g.player_xp(), 75);
+    assert_eq!(
+        g.drain_events().collect::<Vec<_>>(),
+        [
+            events::Event::ExperienceGained { amount: 50 },
+            events::Event::ExperienceGained { amount: 25 }
+        ]
+    );
+
+    // Anything but the player can be marked for deletion.
+    assert!(g.mark_for_delete(id(BOX)) && !g.mark_for_delete(PLAYER_REF));
+    assert!(g.reference(id(BOX)).unwrap().marked_for_delete);
+    assert!(!g.reference(PLAYER_REF).unwrap().marked_for_delete);
+    assert!(!g.mark_for_delete(id(0xBFF)));
+}

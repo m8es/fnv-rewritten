@@ -208,6 +208,10 @@ to reach them.
 - [x] Actor life: GetDead, GetDeadCount, KillActor, ResurrectActor; essential actors do not die; deaths
       counted per base; `Event::Died`. Real data: of 6,385 placed actors the player's kills take 6,311
       (74 essential), and the OnDeath scripts run without a halt. Coverage: 61.5%.
+- [x] MarkForDelete (a flag for the world layer), AddScriptPackage/RemoveScriptPackage (the actor's
+      scripted package, with PackageStart/PackageChange events), RewardXP (the player's experience and
+      `Event::ExperienceGained`). Coverage: 66.4%.
+- [ ] Follow-ups: perks that change XP gains and levelling up; the package an actor's own list picks.
 - [ ] Life follow-ups: how a corpse is placed dead (no placed actor in FalloutNV.esm carries a record
       flag for it, so nobody starts dead yet); unconsciousness of essentials; XP for the player's kills;
       KillActor's limb arguments; OnMurder; whether resurrection changes the death count.
@@ -668,3 +672,5 @@ to reach them.
   under "anything", and every bit is cleared once the script has run; event blocks therefore run on the
   script's next turn, not at once. A guess that placed actors use record flag 0x200 for "starts dead"
   was wrong: the real-data test found no such flag on any of the 6,385 placed actors, and it was removed.
+- 2026-12-03: MarkForDelete, script packages, RewardXP. A scripted package tells the actor's script
+  PackageChange about the package it replaces and PackageStart about itself.

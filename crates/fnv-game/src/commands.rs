@@ -72,7 +72,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 67] {
+fn table<'a>() -> [Command<'a>; 71] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -125,6 +125,10 @@ fn table<'a>() -> [Command<'a>; 67] {
         ("GetDead", get_dead, Some(c_get_dead)),
         ("GetDeadCount", get_dead_count, Some(c_get_dead_count)),
         ("KillActor", kill_actor, None),
+        ("MarkForDelete", mark_for_delete, None),
+        ("AddScriptPackage", add_script_package, None),
+        ("RemoveScriptPackage", remove_script_package, None),
+        ("RewardXP", reward_xp, None),
         ("ResurrectActor", resurrect_actor, None),
         ("Activate", activate, None),
         ("IsActionRef", is_action_ref, None),
@@ -442,6 +446,31 @@ fn get_dead_count(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
 fn c_get_dead_count(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
     let base = param_form(g, on.plugin, p[0]);
     g.dead_count(base) as f64
+}
+
+fn mark_for_delete(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on)?;
+    g.mark_for_delete(id);
+    Some(0.0)
+}
+
+fn add_script_package(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let package = g.arg_form(call.script, call.args.first())?;
+    let id = g.target(call.on)?;
+    g.add_script_package(id, package);
+    Some(0.0)
+}
+
+fn remove_script_package(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on)?;
+    g.remove_script_package(id);
+    Some(0.0)
+}
+
+fn reward_xp(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let amount = g.arg_number(call.script, call.args.first())?;
+    g.reward_xp(amount as i32);
+    Some(0.0)
 }
 
 fn kill_actor(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {

@@ -79,6 +79,9 @@ pub struct RefState {
     pub rotation: [f32; 3],
     /// Its winning record is a deletion.
     pub deleted: bool,
+    /// A script asked for it to be removed for good (`MarkForDelete`);
+    /// the world layer removes it when nothing uses it any more.
+    pub marked_for_delete: bool,
     /// Who activated it last (see [`crate::activation`]).
     pub action_ref: Option<GlobalFormId>,
     /// An activation is waiting for its `OnActivate` block.
@@ -101,6 +104,7 @@ impl RefState {
             position: [0.0; 3],
             rotation: [0.0; 3],
             deleted: false,
+            marked_for_delete: false,
             action_ref: None,
             activate_pending: false,
             use_default: false,
@@ -125,6 +129,7 @@ impl RefState {
             position: p.position,
             rotation: p.rotation,
             deleted: p.deleted,
+            marked_for_delete: false,
             action_ref: None,
             activate_pending: false,
             use_default: false,
@@ -211,6 +216,17 @@ impl Game<'_> {
     pub fn set_destroyed(&mut self, id: GlobalFormId, destroyed: bool) -> bool {
         self.reference(id)
             .map(|r| r.destroyed = destroyed)
+            .is_some()
+    }
+
+    /// `MarkForDelete`. The player cannot be marked. False if `id` is
+    /// the player or not a placed reference.
+    pub fn mark_for_delete(&mut self, id: GlobalFormId) -> bool {
+        if id == crate::PLAYER_REF {
+            return false;
+        }
+        self.reference(id)
+            .map(|r| r.marked_for_delete = true)
             .is_some()
     }
 
