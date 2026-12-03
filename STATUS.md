@@ -212,6 +212,16 @@ to reach them.
       scripted package, with PackageStart/PackageChange events), RewardXP (the player's experience and
       `Event::ExperienceGained`). Coverage: 66.4%.
 - [ ] Follow-ups: perks that change XP gains and levelling up; the package an actor's own list picks.
+- [ ] **Actor values (next on the script track; SetActorValue 710 calls, GetActorValue 513).** Split:
+      (1) the value table: index, script name and flags per value from the executable's data (flag
+      0x4000 = scripts and console may not change it; flag 0x200 = Damage/Restore take the amount as
+      given instead of forcing its sign), checked against the `AVIF` records;
+      (2) storage per actor: base from the NPC/creature record (S.P.E.C.I.A.L., skills, health...),
+      plus the modifier layers the original keeps (to establish: which layer each command writes);
+      (3) commands, rules read so far: all refuse a 0x4000 value; ForceActorValue changes by
+      (new - current); DamageActorValue applies -|amount| (health goes through a separate path while
+      the actor is in combat); RestoreActorValue applies +|amount|; SetActorValue writes the value
+      itself; (4) derived values and their game-setting formulas.
 - [ ] Life follow-ups: how a corpse is placed dead (no placed actor in FalloutNV.esm carries a record
       flag for it, so nobody starts dead yet); unconsciousness of essentials; XP for the player's kills;
       KillActor's limb arguments; OnMurder; whether resurrection changes the death count.
