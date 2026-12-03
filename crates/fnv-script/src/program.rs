@@ -250,7 +250,7 @@ mod tests {
         // A statement call, then `if Command6 ... ` with the call nested
         // in the condition.
         let mut code = stmt(0x1005, &[0, 0]);
-        let expr = b" X\x06\x10\x02\x00\x00\x00";
+        let expr = b" X\x06\x10\x00\x00";
         let mut cond = vec![1, 0, expr.len() as u8, 0];
         cond.extend_from_slice(expr);
         code.extend(stmt(0x16, &cond));
