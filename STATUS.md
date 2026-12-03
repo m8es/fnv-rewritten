@@ -97,8 +97,9 @@ to reach them.
       shifted by fractions of a pixel, motion vectors leave the shift out.
 - [x] Lights, step 1: `fnv_records::Light` (`LIGH`: radius, colour, flags, falloff exponent, FOV, fade).
       Real data: 731 light records in the game and DLC, none of them a spot light.
-- [ ] Lights, next: collect the light references of a cell in `fnv-world` (position, the record's
-      values, enabled state), pass the lights near the camera to the shaders (a light list per frame
+- [x] Lights, step 2: `fnv_world::scene::cell_lights` (the lights of a cell that are on, in linear
+      colour). Real data: 24 in the Prospector Saloon, 10,014 over all interiors.
+- [ ] Lights, next: pass the lights near the camera to the shaders (a light list per frame
       first, clustered later) and add them to lit surfaces; the original's attenuation curve and
       flicker/pulse from the reference source (facts only); then shadows.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
@@ -752,3 +753,4 @@ to reach them.
 - 2026-12-03: `LIGH` parser. `DATA` is always 32 bytes; flags in use: dynamic, flicker, flicker slow,
   pulse, pulse slow. Windows CI gives 6e-8 where a still background's motion is 0: tests compare with a
   tolerance now.
+- 2026-12-03: Cell light lists.

@@ -91,6 +91,21 @@ fn indexes_the_game_and_assembles_cells() {
         .unwrap()
         .is_none());
 
+    // Lights: the Prospector Saloon is lit by placed lights, every one
+    // with a reach and a colour; over all interiors there are thousands.
+    let saloon_lights = scene::cell_lights(&lo, &idx, saloon).unwrap();
+    eprintln!("{} lights in the Prospector Saloon", saloon_lights.len());
+    assert!(saloon_lights.len() >= 5);
+    let mut all_lights = 0;
+    for cell in idx.interiors() {
+        for light in scene::cell_lights(&lo, &idx, *cell).unwrap() {
+            assert!(light.radius > 0.0 && light.color.iter().all(|c| c.is_finite() && *c >= 0.0));
+            all_lights += 1;
+        }
+    }
+    eprintln!("{all_lights} lights in all interiors");
+    assert!(all_lights > 3_000);
+
     // Goodsprings' exterior cell must have terrain and references.
     let edids = lo.editor_id_index().unwrap();
     let gs = edids["goodsprings"];

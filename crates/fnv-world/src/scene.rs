@@ -170,6 +170,59 @@ fn resolve(
     )))
 }
 
+/// A light placed in a cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellLight {
+    pub position: [f32; 3],
+    /// How far it reaches, in game units.
+    pub radius: f32,
+    /// Linear colour, already scaled by the light's fade value.
+    pub color: [f32; 3],
+    /// The light record's flags (`fnv_records::light_flags`).
+    pub flags: u32,
+}
+
+/// The lights placed in `cell` that are on: references to light records
+/// (lamps and bare light sources alike), without those that are deleted,
+/// start disabled, are marked "off by default", or have no reach. In
+/// reference order.
+pub fn cell_lights(
+    lo: &LoadOrder,
+    index: &CellIndex,
+    cell: GlobalFormId,
+) -> fnv_esm::Result<Vec<CellLight>> {
+    let mut lights = Vec::new();
+    for &(_, loc) in index.refs(cell) {
+        let (owner, rec) = lo.record_at(loc)?;
+        if rec.record_type() != RecordType::Refr {
+            continue;
+        }
+        let placed = Placed::parse(&rec, owner)?;
+        if placed.deleted || placed.initially_disabled {
+            continue;
+        }
+        let Some((_, base)) = placed.base.map(|b| lo.get(b)).transpose()?.flatten() else {
+            continue;
+        };
+        if base.record_type() != RecordType::Ligh {
+            continue;
+        }
+        let light = fnv_records::Light::parse(&base)?;
+        if light.radius == 0 || light.flags & fnv_records::light_flags::OFF_BY_DEFAULT != 0 {
+            continue;
+        }
+        // Stored colours are sRGB bytes, like every colour in the records.
+        let color = crate::sky::srgb_to_linear(light.color).map(|c| c * light.fade);
+        lights.push(CellLight {
+            position: placed.position,
+            radius: light.radius as f32,
+            color,
+            flags: light.flags,
+        });
+    }
+    Ok(lights)
+}
+
 /// Every visible static piece of geometry in `cell`, in world space.
 /// References that start disabled are skipped, as the game shows them only
 /// once a script enables them.

@@ -202,3 +202,71 @@ fn doors_lead_between_spaces() {
     assert_eq!(out.len(), 1);
     assert_eq!((out[0].cell, out[0].space), (GlobalFormId(0x21), world));
 }
+
+#[test]
+fn collects_the_lights_that_are_on() {
+    // Lights.esp: a light record (radius 300, colour 255/128/0, fade 2),
+    // one that is off by default and one without reach, each placed once
+    // in the interior 0x10; the good one also placed disabled.
+    let light = |id: u32, radius: u32, flags: u32| {
+        let mut data = vec![0; 4];
+        data.extend_from_slice(&radius.to_le_bytes());
+        data.extend_from_slice(&[255, 128, 0, 0]);
+        data.extend_from_slice(&flags.to_le_bytes());
+        data.extend_from_slice(&[0; 16]);
+        let mut body = sub(b"DATA", &data);
+        body.extend(sub(b"FNAM", &2.0f32.to_le_bytes()));
+        record(b"LIGH", id, &body)
+    };
+    let placed = |id: u32, base: u32, x: f32, flags: u32| {
+        let mut data = x.to_le_bytes().to_vec();
+        data.extend_from_slice(&[0; 20]);
+        let mut body = sub(b"NAME", &base.to_le_bytes());
+        body.extend(sub(b"DATA", &data));
+        let mut v = b"REFR".to_vec();
+        v.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        v.extend_from_slice(&flags.to_le_bytes());
+        v.extend_from_slice(&id.to_le_bytes());
+        v.extend_from_slice(&[0; 8]);
+        v.extend(body);
+        v
+    };
+    let mut f = header(&["Base.esm"]);
+    let mut lights = light(0x50, 300, 0);
+    lights.extend(light(0x51, 300, fnv_records::light_flags::OFF_BY_DEFAULT));
+    lights.extend(light(0x52, 0, 0));
+    f.extend(group(u32::from_le_bytes(*b"LIGH"), 0, &lights));
+    let mut kids = placed(0x60, 0x50, 7.0, 0);
+    kids.extend(placed(0x61, 0x51, 8.0, 0));
+    kids.extend(placed(0x62, 0x52, 9.0, 0));
+    kids.extend(placed(0x63, 0x50, 10.0, fnv_esm::flags::INITIALLY_DISABLED));
+    let mut interior = record(b"CELL", 0x10, &sub(b"DATA", &[1]));
+    interior.extend(group(0x10, 6, &group(0x10, 9, &kids)));
+    f.extend(group(
+        u32::from_le_bytes(*b"CELL"),
+        0,
+        &group(0, 2, &group(0, 3, &interior)),
+    ));
+    let mut lo = LoadOrder::new();
+    lo.add("Base.esm", base()).unwrap();
+    lo.add("Lights.esp", Plugin::from_bytes(f).unwrap())
+        .unwrap();
+    let idx = CellIndex::build(&lo).unwrap();
+    let found = scene::cell_lights(&lo, &idx, GlobalFormId(0x10)).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].position, found[0].radius),
+        ([7.0, 0.0, 0.0], 300.0)
+    );
+    // Full red is 1 in linear light, doubled by the fade; blue is off.
+    assert_eq!((found[0].color[0], found[0].color[2]), (2.0, 0.0));
+    // 128 of 255 is about 0.216 in linear light.
+    assert!((found[0].color[1] - 2.0 * 0.2158).abs() < 1e-3);
+    // A cell without lights, and one that does not exist.
+    assert!(scene::cell_lights(&lo, &idx, GlobalFormId(0x21))
+        .unwrap()
+        .is_empty());
+    assert!(scene::cell_lights(&lo, &idx, GlobalFormId(0x99))
+        .unwrap()
+        .is_empty());
+}

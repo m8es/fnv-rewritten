@@ -64,7 +64,7 @@ pub struct SkyState {
     pub fog_far: f32,
 }
 
-fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
+pub(crate) fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
     c.map(|v| {
         let x = v as f32 / 255.0;
         if x <= 0.04045 {
