@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: write # for the nightly pre-release below
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -42,3 +45,17 @@ jobs:
             target/release/fnvbench.exe
           if-no-files-found: error
           retention-days: 30
+      # Rolling "nightly" pre-release with the same tools at a stable URL,
+      # approved by the owner (their Mod Organizer 2 setup installs from it).
+      - if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Force -DestinationPath fnv-rewritten-windows.zip -Path target/release/meshview.exe, target/release/fnvtool.exe, target/release/esmdump.exe, target/release/bsadump.exe, target/release/fnvbench.exe
+          gh release view nightly *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create nightly --prerelease --target $env:GITHUB_SHA --title "Nightly (latest main)" --notes "Windows tools built from the latest commit on main. Not a stable release."
+          }
+          gh release upload nightly fnv-rewritten-windows.zip --clobber
+          gh release edit nightly --target $env:GITHUB_SHA --notes "Windows tools built from commit $env:GITHUB_SHA on main. Not a stable release."
