@@ -142,6 +142,8 @@ pub enum ExprError {
         left: usize,
     },
     UnknownBlock(u16),
+    /// The bytecode does not split into statements (bad length field).
+    BadFraming,
 }
 
 impl From<ArgError> for ExprError {
@@ -170,6 +172,7 @@ impl fmt::Display for ExprError {
             }
             ExprError::TrailingBytes { left } => write!(f, "{left} bytes after statement"),
             ExprError::UnknownBlock(b) => write!(f, "unknown block type {b}"),
+            ExprError::BadFraming => write!(f, "bytecode does not split into statements"),
         }
     }
 }

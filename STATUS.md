@@ -18,9 +18,10 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       command arguments in bytecode (literals, locals, globals, refs, quest vars), so the disassembler
       prints full calls like `Disable` / `SetStage VMS01 10`.
 - [x] Expression decoding for `set`/`if`/`elseif`/`while` payloads (postfix token stream).
-- [ ] Source-like disassembler: print decoded statements with names for refs (EditorIDs via the
-      load order), locals (SCVR names) and commands; round-trip check against SCTX for vanilla scripts
-      (normalised: case, whitespace, comments, short names).
+- [x] Source-like disassembler (`fnv_script::disasm`, `fnvtool script`): statements as source-like text with
+      EditorIDs, local names and other scripts' variable names; checked against SCTX line for line.
+- [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
+      comparison of whole lines (normalised), script name from the SCPT EditorID.
 - [x] `fnv-records` (render set): `BaseObject` (STAT/MSTT/ACTI/DOOR/FURN/TREE/LIGH/CONT/items), `Placed`
       (REFR/ACHR/ACRE/PGRE), `Cell` (+XCLL lighting), `Worldspace`, `Land` (heights/normals/colours/layers),
       `LandTexture`, `TextureSet`.
@@ -278,3 +279,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   result scripts split by NEXT), PERK (header DATA 5 or 4; effects PRKE..PRKF with DATA by type 0 quest / 1
   ability / 2 entry point), AVIF. 21,560 topics, 28,933 responses, 37,447 lines, 69,332 conditions, 8,651
   result scripts, 259 perks. Quirk: a few perks have an empty ability effect (PRKE then PRKF).
+- 2026-12-03: Script listings. Statement heads (keyword or command) match the shipped SCTX line for line in
+  11,207 of 11,213 FalloutNV.esm scripts (94,969 statements); the other 6 have stray junk lines (rows of = or
+  -, ``) that the original compiler tolerated. Source quirks handled: `Ref. Command` and `.Command`. Form
+  0x14 (the player reference) has no EditorID. fnv-records now reuses fnv-esm's EmbeddedScript.

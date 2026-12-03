@@ -153,9 +153,39 @@ fn cmd_record(game: &Game, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The player's reference, which has no EditorID in the game's data.
+const PLAYER_REF: GlobalFormId = GlobalFormId(0x14);
+
+/// Name of variable `index` of the script attached to `form`: the form's
+/// own script (`SCPT`), its `SCRI` script, or for a placed reference the
+/// script of its base object.
+fn variable_name(game: &Game, form: GlobalFormId, index: u32) -> Option<String> {
+    let mut id = form;
+    // Reference -> base object -> script: at most two hops.
+    for _ in 0..3 {
+        let (owner, rec) = game.lo.get(id).ok()??;
+        let subs = rec.subrecords().ok()?;
+        if &rec.sig.0 == b"SCPT" {
+            let script = EmbeddedScript::all_in(&subs).ok()?.into_iter().next()?;
+            return script
+                .locals
+                .into_iter()
+                .find(|l| l.index == index)
+                .map(|l| l.name);
+        }
+        let link = subs
+            .iter()
+            .find(|s| &s.sig.0 == b"SCRI")
+            .or_else(|| subs.iter().find(|s| &s.sig.0 == b"NAME"))?;
+        let raw = u32::from_le_bytes(link.data.get(..4)?.try_into().ok()?);
+        id = owner.resolve(fnv_esm::FormId(raw));
+    }
+    None
+}
+
 fn cmd_script(game: &Game, opts: &Opts, key: &str) -> Result<(), String> {
     let id = find_form(game, key)?.ok_or(format!("{key}: not found"))?;
-    let (_, rec) = game
+    let (owner, rec) = game
         .lo
         .get(id)
         .map_err(|e| e.to_string())?
@@ -183,8 +213,29 @@ fn cmd_script(game: &Game, opts: &Opts, key: &str) -> Result<(), String> {
             sc.locals.len(),
             sc.refs.len()
         );
-        let text = script::disassemble_with(sc, &|op| tables.command(op).map(|c| c.name.clone()))
-            .map_err(|e| e.to_string())?;
+        // With the command tables: source-like text, forms by EditorID.
+        // Without them (no executable found): opcodes and sizes only.
+        let editor_id = |f: fnv_esm::FormId| {
+            let id = owner.resolve(f);
+            if id == PLAYER_REF {
+                return Some("Player".to_string());
+            }
+            let (_, r) = game.lo.get(id).ok()??;
+            let subs = r.subrecords().ok()?;
+            let edid = subs.iter().find(|s| &s.sig.0 == b"EDID")?;
+            Some(edid.as_zstring())
+        };
+        let variable =
+            |f: fnv_esm::FormId, index: u32| variable_name(game, owner.resolve(f), index);
+        let names = fnv_script::disasm::Names {
+            form: &editor_id,
+            variable: &variable,
+        };
+        let text = if tables.script.is_empty() {
+            script::disassemble(sc).map_err(|e| e.to_string())?
+        } else {
+            fnv_script::disasm::disassemble(&tables, sc, &names).map_err(|e| e.to_string())?
+        };
         print!("{text}");
     }
     Ok(())

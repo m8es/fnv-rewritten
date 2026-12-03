@@ -103,3 +103,95 @@ fn decodes_every_statement_in_the_masters() {
     // argument in an `if`; the original halts those script runs.
     assert!(runtime_errors <= 3, "{runtime_errors}");
 }
+
+/// Listings line up with the shipped source text: for every script with
+/// source, the statements' first words match the source lines' first words
+/// (command short names allowed), statement for statement.
+#[test]
+#[ignore = "needs FNV_EXE and FNV_DATA"]
+fn listings_match_the_source_text_line_for_line() {
+    use fnv_esm::script::EmbeddedScript;
+    use fnv_esm::{Plugin, Sig};
+    use fnv_script::disasm::{listing, source_lines, Names};
+    let (Some(exe), Some(data)) = (std::env::var_os("FNV_EXE"), std::env::var_os("FNV_DATA"))
+    else {
+        eprintln!("FNV_EXE / FNV_DATA not set; skipping");
+        return;
+    };
+    let t = ExeTables::from_exe(&std::fs::read(exe).unwrap()).unwrap();
+    let short: std::collections::HashMap<String, String> = t
+        .script
+        .iter()
+        .chain(&t.console)
+        .chain(&t.blocks)
+        .filter(|c| !c.short_name.is_empty())
+        .map(|c| {
+            (
+                c.name.to_ascii_lowercase(),
+                c.short_name.to_ascii_lowercase(),
+            )
+        })
+        .collect();
+    let plugin = Plugin::open(std::path::Path::new(&data).join("FalloutNV.esm"))
+        .unwrap()
+        .unwrap();
+    let (mut scripts, mut exact, mut lines, mut shown) = (0usize, 0usize, 0usize, 0);
+    let mut mismatches: std::collections::BTreeMap<(String, String), usize> = Default::default();
+    plugin
+        .for_each_record(|_, r| {
+            let subs = r.subrecords()?;
+            if !subs.iter().any(|s| s.sig == Sig(*b"SCHR")) {
+                return Ok(());
+            }
+            for sc in EmbeddedScript::all_in(&subs)? {
+                let Some(src) = sc.source.as_deref().filter(|_| !sc.bytecode.is_empty()) else {
+                    continue;
+                };
+                let Ok(list) = listing(&t, &sc, &Names::NONE) else {
+                    continue; // the three scripts with a broken expression
+                };
+                let want = source_lines(src);
+                scripts += 1;
+                lines += list.len();
+                let same = |got: &str, want: &str| {
+                    got == want || short.get(got).is_some_and(|s| s == want)
+                };
+                if list.len() == want.len() && list.iter().zip(&want).all(|(l, w)| same(&l.head, w))
+                {
+                    exact += 1;
+                } else {
+                    let first = list
+                        .iter()
+                        .map(|l| l.head.as_str())
+                        .zip(want.iter().map(String::as_str))
+                        .find(|(g, w)| !same(g, w))
+                        .unwrap_or(("<end>", "<end>"));
+                    *mismatches
+                        .entry((first.0.to_string(), first.1.to_string()))
+                        .or_default() += 1;
+                    if shown < 3 {
+                        shown += 1;
+                        eprintln!(
+                            "{} {}: {} statements vs {} source lines, first difference {first:?}",
+                            r.sig,
+                            r.form_id,
+                            list.len(),
+                            want.len()
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    eprintln!("{exact} of {scripts} scripts match line for line ({lines} statements)");
+    let mut top: Vec<_> = mismatches.into_iter().collect();
+    top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    for ((got, want), n) in top.iter().take(15) {
+        eprintln!("  {n:>5}  listing {got:?} vs source {want:?}");
+    }
+    assert!(scripts > 10_000);
+    // What is left are stray junk lines the compiler tolerated (rows of
+    // `=` or `-` outside comments).
+    assert!(exact * 1000 >= scripts * 999, "{exact}/{scripts}");
+}

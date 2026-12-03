@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod args;
+pub mod disasm;
 pub mod exe;
 pub mod expr;
 
