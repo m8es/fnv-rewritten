@@ -1,0 +1,8 @@
+[package]
+name = "fnv-profile"
+description = "Frame timing: scoped CPU timers over a ring buffer of recent frames"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]

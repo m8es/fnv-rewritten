@@ -50,8 +50,11 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
 - [x] Engine core: `fnv-jobs` prioritised job system (5 priorities, typed handles, cancel, poll,
       panic isolation).
-- [ ] Engine core: frame timing (`fnv-profile`: scoped CPU timers, per-frame ring buffer, percentiles),
-      benchmark harness with a regression gate in CI, Tracy hooks behind a feature flag.
+- [x] Engine core: `fnv-profile` frame timing (scoped timers, ring buffer, mean/p50/p95/p99/max) and the
+      regression check (`regressed`, 5% with a noise floor).
+- [ ] Benchmark harness: `cargo bench`-style runner over real-data workloads (parse FalloutNV.esm,
+      decode all scripts, flatten meshes, decode textures) with stored baselines and a CI gate; Tracy
+      hooks behind a feature flag.
 - [ ] Cell loading: interior cells (references → meshes → transforms), then exterior LAND terrain.
 - [ ] 🏁 **Milestone 3 (Goodsprings)**: free-camera walk through Goodsprings with terrain, statics, sky.
 
@@ -136,3 +139,5 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: `fnv-jobs`: fixed worker pool, oldest job of highest priority first, cancellation before
   or after start, panics captured into the handle (workers survive), non-blocking polling, drop drains
   the queue. 7 tests incl. a 4×2000-job stress test; 30/30 repeated runs clean.
+- 2026-12-03: `fnv-profile`: fixed-size per-scope rings (no per-frame allocation after first use),
+  percentile summaries and a regression gate function for benchmarks.
