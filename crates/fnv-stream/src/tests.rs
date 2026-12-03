@@ -57,9 +57,37 @@ fn world_loader(loads: Arc<AtomicUsize>) -> Arc<Loader> {
     })
 }
 
-fn renderer() -> Option<Renderer> {
+/// A renderer for one test at a time. Tests run on parallel threads, and
+/// several devices at once on a CI machine's software adapter have
+/// crashed the process inside the graphics stack (an access violation on
+/// Windows); the game itself only ever has one device.
+struct OneAtATime {
+    renderer: Renderer,
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+impl std::ops::Deref for OneAtATime {
+    type Target = Renderer;
+
+    fn deref(&self) -> &Renderer {
+        &self.renderer
+    }
+}
+
+fn renderer() -> Option<OneAtATime> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // A test that failed while holding the turn must not fail the rest.
+    let turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match Gpu::headless() {
-        Ok(gpu) => Some(Renderer::new(gpu, fnv_render::renderer::COLOR_FORMAT)),
+        Ok(gpu) => {
+            eprintln!("rendering on {}", gpu.adapter_name());
+            Some(OneAtATime {
+                renderer: Renderer::new(gpu, fnv_render::renderer::COLOR_FORMAT),
+                _turn: turn,
+            })
+        }
         Err(e) => {
             eprintln!("no adapter, skipping: {e}");
             None

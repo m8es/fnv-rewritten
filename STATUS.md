@@ -676,3 +676,8 @@ to reach them.
   PackageChange about the package it replaces and PackageStart about itself.
 - 2026-12-03: The owner pointed to the Fallout 3 decompilation (momusdigital/f3_decomp, PC 1.7.0.3); noted
   in CLAUDE.md as a second, clean-room reference for TTW's Fallout 3 content and for cross-checking.
+- 2026-12-03: CI on Windows failed once (026d289, a commit that did not touch rendering) with an access
+  violation inside the `fnv-render` test process; the next run passed. No `unsafe` of ours is involved,
+  so it is in the graphics stack; the likely trigger is many devices created at once by parallel tests
+  on the runner's software adapter. GPU tests now take turns. Watch for a repeat: if it recurs with one
+  device at a time, it needs a minimal reproduction and a report upstream.
