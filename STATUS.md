@@ -38,8 +38,14 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] `fnv-vfs`: virtual file system: BSAs in load order, loose files override, archive invalidation.
 - [x] 🏁 **Milestone 1 (data layer)** (ready for owner testing 2026-12-03): `fnvtool` CLI that loads FalloutNV.esm + all DLC + BSAs and
       prints any record by EditorID or FormID with resolved overrides, and extracts any asset path.
-- [ ] `fnv-nif`: NIF 20.2.0.7 reader (header, block types used by FNV meshes: NiNode, NiTriShape,
-      NiTriStrips, BSShaderPPLightingProperty, NiTexturingProperty, NiSkinInstance…).
+- [x] `fnv-nif`: NIF 20.2.0.7 reader: header, block table, nodes (14 node types), NiTriShape/Strips +
+      data, BSShaderPPLightingProperty, BSShaderTextureSet, NiAlphaProperty, NiMaterialProperty.
+- [ ] `fnv-nif` mesh flattening: walk the scene graph from the roots, apply transforms, and emit
+      render batches (positions, normals, tangents, UVs, colours, indices) per material with texture
+      paths, alpha mode and shader flags. Skip hidden nodes, collision and editor markers.
+- [ ] `fnv-nif`: BSShaderNoLightingProperty, NiTexturingProperty + NiSourceTexture, skinning blocks,
+      collision (bhk*) for physics later.
+- [ ] DDS loader: header parsing, BC1/BC3/BC5 + uncompressed formats, mip chain, CPU decoder for tests.
 - [ ] `fnv-render`: wgpu renderer skeleton, DDS textures (BC1/BC3/BC5), static mesh drawing.
 - [ ] 🏁 **Milestone 2 (first pixels)**: mesh viewer: open any NIF from the BSAs and orbit it.
 - [ ] Engine core: job system (work-stealing, priorities), frame timing overlay, Tracy hooks,
@@ -106,3 +112,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   exterior), 42,474 LAND (41,990 with heights, range -7,224..31,024 units), 9,688 STAT, 41 WRLD, all
   parsed with strict sizes. XCLC is 8 bytes in 11 old cells. VHGT: f32 offset + 33×33 i8 deltas
   accumulated down column 0 then along rows, ×8.
+- 2026-12-03: `fnv-nif`: 207 real meshes (Update.bsa + GunRunnersArsenal - Main.bsa) parse with every
+  decoded block exactly matching its declared size; 660,211 triangles. NiAVObject flags are u32 at
+  BS version 34; NiMaterialProperty has no ambient/diffuse; BSShaderPPLighting has refraction and
+  parallax fields but no emissive colour at version 34. Most common undecoded blocks:
+  NiStringExtraData, transform animation blocks, bhk collision, BSXFlags, NoLighting shader.

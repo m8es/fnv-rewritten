@@ -1,0 +1,11 @@
+[package]
+name = "fnv-nif"
+description = "Reader for Fallout: New Vegas NIF meshes (Gamebryo 20.2.0.7)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+fnv-bsa = { path = "../fnv-bsa" }
