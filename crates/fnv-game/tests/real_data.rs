@@ -99,6 +99,49 @@ fn every_stage_of_every_quest_can_be_set() {
     assert!(default > 100_000 && scripted > 500);
     assert!(game.halts.is_empty(), "{:?}", game.halts);
 
+    // Reference scripts: with the Prospector Saloon and Doc Mitchell's
+    // house loaded, their scripted references run every frame.
+    let mut game = Game::new(&lo, &tables).unwrap();
+    let cells = [ids["gsprospectorsalooninterior"], doc_cell];
+    game.set_loaded_cells(&cells);
+    let active = game.active_reference_count();
+    let start = std::time::Instant::now();
+    let mut runs = 0;
+    for _ in 0..600 {
+        runs += game.tick(1.0 / 60.0);
+    }
+    eprintln!(
+        "two interiors loaded: {active} references run a script each frame; 600 frames took {:?} each; halts {:?}",
+        start.elapsed() / 600,
+        game.halts
+    );
+    assert!(active > 0 && runs >= active * 600);
+
+    // The same with every cell of the game loaded at once (far more than
+    // the game ever has): every reference script that has a GameMode
+    // block runs ten frames without an error stopping one.
+    let mut game = Game::new(&lo, &tables).unwrap();
+    let mut every_cell = std::collections::BTreeSet::new();
+    for reference in &placed {
+        every_cell.extend(game.cell_of(*reference));
+    }
+    let every_cell: Vec<_> = every_cell.into_iter().collect();
+    game.set_loaded_cells(&every_cell);
+    let active = game.active_reference_count();
+    let start = std::time::Instant::now();
+    for _ in 0..10 {
+        game.tick(1.0 / 60.0);
+    }
+    let unimplemented: u64 = game.missing.values().sum();
+    eprintln!(
+        "{} cells loaded: {active} scripted references, {:?} per frame, {unimplemented} calls to commands not implemented yet; halts {:?}",
+        every_cell.len(),
+        start.elapsed() / 10,
+        game.halts
+    );
+    assert!(active > 1_000);
+    assert!(game.halts.is_empty(), "{:?}", game.halts);
+
     // A minute of 60 fps frames in a fresh game: quest scripts take their
     // turns, spread over frames by their starting countdowns.
     let mut game = Game::new(&lo, &tables).unwrap();

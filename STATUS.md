@@ -198,8 +198,13 @@ to reach them.
       picking items up, dialogue); whether a key holder also unlocks; the player-situation checks; marker
       objects that forward to their linked reference; OnActivate for actors whose script comes from a
       template.
-- [ ] Running reference scripts every frame (GameMode blocks per loaded reference), other block types
-      (OnLoad, OnDeath, OnAdd, OnHit...).
+- [x] Reference scripts run every frame: `Game::set_loaded_cells` (told by the streaming layer) and
+      `tick` runs, after the quests, the `GameMode` blocks of the references in those cells (disabled
+      ones too, as in the original), then the player's script. Real data: with all 4,372 cells loaded at
+      once, 1,160 scripted references run ten frames at 2.5 ms a frame without a halt.
+- [ ] Reference script follow-ups: connect `Travel`'s loaded cells to `set_loaded_cells` in the viewer;
+      persistent references of a worldspace by position; references moved between cells; a script that
+      ends the frame's script pass (cell change); other block types (OnLoad, OnDeath, OnAdd, OnHit...).
 - [ ] Conditions on a target, combat target or linked reference (run-on 1, 3, 4); terminals as lockable;
       leveled lock levels (fLeveledLockMult); broken locks (GetLocked 2).
 - [ ] Disassembler polish: words for enumerated arguments (actor values, axes, sexes...), a stricter SCTX
@@ -648,3 +653,5 @@ to reach them.
   action reference stays until the next activation; nesting stops after 5 levels; the block takes no
   argument. Scripts now know what they run on through the frame, not a plugin-local form ID, so a script
   from one plugin can run on a reference from any other.
+- 2026-12-03: Per-frame order learned: quests, then the interior or each loaded exterior cell's
+  references, then the player; a disabled reference's script still runs.

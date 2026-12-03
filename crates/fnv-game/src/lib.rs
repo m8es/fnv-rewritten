@@ -248,6 +248,11 @@ pub struct Game<'a> {
     on_activate: Option<u16>,
     /// The cell each placed reference is authored in.
     ref_cells: HashMap<GlobalFormId, GlobalFormId>,
+    /// The references authored in each cell, by form ID.
+    cell_refs: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    /// References in the loaded cells whose script has a `GameMode`
+    /// block, in the order they get their turn (see [`schedule`]).
+    active_refs: Vec<GlobalFormId>,
     /// The worldspace of each exterior cell.
     cell_worlds: HashMap<GlobalFormId, GlobalFormId>,
     /// Requests for the presentation layers, until they are taken.
@@ -298,6 +303,8 @@ impl<'a> Game<'a> {
             activating: Default::default(),
             on_activate: fnv_script::program::block_type(tables, "OnActivate"),
             ref_cells: HashMap::new(),
+            cell_refs: HashMap::new(),
+            active_refs: Vec::new(),
             cell_worlds: HashMap::new(),
             events: Vec::new(),
             dropped_events: 0,
@@ -430,6 +437,12 @@ impl<'a> Game<'a> {
                     plugin: owner.global_index(),
                 }));
             }
+        }
+        for (reference, cell) in &game.ref_cells {
+            game.cell_refs.entry(*cell).or_default().push(*reference);
+        }
+        for refs in game.cell_refs.values_mut() {
+            refs.sort_unstable();
         }
         game.quest_order = game.quests.keys().copied().collect();
         game.quest_order.sort_unstable();

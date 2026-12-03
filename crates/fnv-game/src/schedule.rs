@@ -1,7 +1,25 @@
-//! When quest scripts run.
+//! When scripts run.
 //!
-//! Every frame the original offers each running quest's script a run, in
-//! quest order. A quest script holds a countdown:
+//! Every frame, in this order:
+//!
+//! 1. each running quest's script is offered a run, in quest order;
+//! 2. the scripts of the references in the loaded cells run: the one
+//!    interior the player is in, or every loaded exterior cell, cell by
+//!    cell. A reference's script runs every frame, with no delay, and it
+//!    runs whether the reference is enabled or disabled;
+//! 3. the player's own script, if the player's base object has one.
+//!
+//! The game does not know by itself which cells are loaded: the layer
+//! that streams the world tells it ([`Game::set_loaded_cells`]). Here a
+//! cell's references are those authored in it, visited by form ID; a
+//! reference that a script moved out of the loaded cells is skipped, and
+//! one moved in from elsewhere, or a persistent reference kept in its
+//! worldspace's persistent cell, is not picked up yet.
+//!
+//! Only `GameMode` blocks run here; the other block types wait for the
+//! events they belong to.
+//!
+//! A quest script holds a countdown:
 //!
 //! * While the countdown is above zero, the frame's time is taken off it
 //!   and added to the script's "seconds passed"; if it is still above
@@ -54,8 +72,39 @@ impl Game<'_> {
             .unwrap_or(DEFAULT_QUEST_SCRIPT_DELAY)
     }
 
+    /// Tell the game which cells are loaded, in the order their scripts
+    /// run. The scripted references in them get their turn every frame
+    /// from the next [`Game::tick`] on.
+    pub fn set_loaded_cells(&mut self, cells: &[GlobalFormId]) {
+        self.active_refs.clear();
+        let Some(game_mode) = self.game_mode else {
+            return;
+        };
+        for cell in cells {
+            let count = self.cell_refs.get(cell).map_or(0, Vec::len);
+            for i in 0..count {
+                let Some(reference) = self.cell_refs.get(cell).and_then(|refs| refs.get(i)) else {
+                    break;
+                };
+                let reference = *reference;
+                let runs = self
+                    .reference_program(reference)
+                    .is_some_and(|s| s.program.has_block(game_mode));
+                if runs {
+                    self.active_refs.push(reference);
+                }
+            }
+        }
+    }
+
+    /// Number of references whose script runs every frame now.
+    pub fn active_reference_count(&self) -> usize {
+        self.active_refs.len()
+    }
+
     /// Advance the game by one frame of `seconds`: every running quest's
-    /// script gets its turn. Returns how many scripts ran.
+    /// script gets its turn, then the scripts of the references in the
+    /// loaded cells, then the player's. Returns how many scripts ran.
     pub fn tick(&mut self, seconds: f32) -> usize {
         self.frame_seconds = seconds;
         let Some(game_mode) = self.game_mode else {
@@ -80,6 +129,27 @@ impl Game<'_> {
                     q.seconds_passed = 0.0;
                 }
             }
+        }
+        for i in 0..self.active_refs.len() {
+            let reference = self.active_refs[i];
+            // Still where it was loaded? A script may have moved it away.
+            let here = self.ref_cells.get(&reference).copied();
+            if self.reference(reference).is_none_or(|r| r.cell != here) {
+                continue;
+            }
+            if self.run_reference_blocks(reference, game_mode).is_some() {
+                ran += 1;
+            }
+        }
+        let player_runs = self
+            .reference_program(crate::PLAYER_REF)
+            .is_some_and(|s| s.program.has_block(game_mode));
+        if player_runs
+            && self
+                .run_reference_blocks(crate::PLAYER_REF, game_mode)
+                .is_some()
+        {
+            ran += 1;
         }
         ran
     }

@@ -1348,6 +1348,8 @@ const BOX: u32 = 0xB14;
 const GATE: u32 = 0xB15;
 const GATE_KEY: u32 = 0xB16;
 const OFF_SWITCH: u32 = 0xB17;
+const TICKER: u32 = 0xB18;
+const OFF_TICKER: u32 = 0xB19;
 
 /// A world for activation: scripted activators whose scripts have the
 /// variables `count`, `byPlayer` and `who`, each with one `OnActivate`
@@ -1360,8 +1362,9 @@ const OFF_SWITCH: u32 = 0xB17;
 ///   polite one);
 /// * the looper: `Activate player 1` on itself, forever if allowed.
 ///
-/// Also a box without a script, a gate locked with a key, and a switch
-/// that starts disabled.
+/// Also a box without a script, a gate locked with a key, a switch that
+/// starts disabled, and two tickers (one disabled) whose script counts in
+/// a `GameMode` block. All are in the cell `Lab`.
 fn activation_world() -> LoadOrder {
     let hedr = {
         let mut h = 1.34f32.to_le_bytes().to_vec();
@@ -1374,13 +1377,14 @@ fn activation_world() -> LoadOrder {
         set.extend(expr(b" f\x01\x00 1 +"));
         stmt(0x15, &set)
     };
-    let block = |body: &[u8]| {
-        let mut code = stmt(0x10, &[1, 0, 0, 0, 0, 0]);
+    let block_of = |kind: u8, body: &[u8]| {
+        let mut code = stmt(0x10, &[kind, 0, 0, 0, 0, 0]);
         code.extend(&count);
         code.extend_from_slice(body);
         code.extend(stmt(0x11, &[]));
         code
     };
+    let block = |body: &[u8]| block_of(1, body);
     let switch = {
         let mut by_player = b"f\x02\x00".to_vec();
         let mut call = b" X".to_vec();
@@ -1398,7 +1402,9 @@ fn activation_world() -> LoadOrder {
         body.extend(stmt(0x15, &who));
         block(&body)
     };
-    let scripts: [(u32, Vec<u8>, Vec<u32>); 4] = [
+    let scripts: [(u32, Vec<u8>, Vec<u32>); 5] = [
+        // The ticker: a GameMode block that only counts.
+        (0xB04, block_of(0, &[]), vec![]),
         (0xB00, switch, vec![PLAYER_REF.0]),
         (0xB01, block(&call(ACTIVATE, &[], &[])), vec![]),
         (
@@ -1445,6 +1451,15 @@ fn activation_world() -> LoadOrder {
     refs.extend(place(RELAY, 0xB0A, &[]));
     refs.extend(place(LOOPER, 0xB0B, &[]));
     refs.extend(place(BOX, 0xB0F, &[]));
+    refs.extend(place(TICKER, 0xB0C, &[]));
+    let mut off_ticker = sub(b"NAME", &0xB0Cu32.to_le_bytes());
+    off_ticker.extend(sub(b"DATA", &[0; 24]));
+    refs.extend(flagged(
+        b"REFR",
+        fnv_esm::flags::INITIALLY_DISABLED,
+        OFF_TICKER,
+        &off_ticker,
+    ));
     refs.extend(place(GATE, 0xB0F, &sub(b"XLOC", &xloc)));
     let mut off = sub(b"NAME", &0xB08u32.to_le_bytes());
     off.extend(sub(b"DATA", &[0; 24]));
@@ -1555,4 +1570,35 @@ fn locked_disabled_and_the_player_are_not_activated() {
     assert!(!g.activate(PLAYER_REF, id(BOX)));
     assert!(!g.activate(id(0xBFF), PLAYER_REF));
     assert!(g.pending_events().is_empty());
+}
+
+#[test]
+fn reference_scripts_run_every_frame_in_loaded_cells() {
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    let count = |g: &mut Game<'_>, r: u32| g.script_locals(id(r)).unwrap().get(1).unwrap();
+
+    // Nothing is loaded: no reference script runs.
+    assert_eq!(g.tick(0.016), 0);
+    assert_eq!(count(&mut g, TICKER), 0.0);
+
+    // With the cell loaded, the scripts with a GameMode block run each
+    // frame, the disabled reference's too; OnActivate-only scripts do not.
+    g.set_loaded_cells(&[id(0xB20)]);
+    assert_eq!(g.active_reference_count(), 2);
+    for _ in 0..3 {
+        assert_eq!(g.tick(0.016), 2);
+    }
+    assert_eq!(
+        (count(&mut g, TICKER), count(&mut g, OFF_TICKER)),
+        (3.0, 3.0)
+    );
+    assert_eq!(count(&mut g, SWITCH), 0.0);
+
+    // Unloaded again, they stop where they were.
+    g.set_loaded_cells(&[]);
+    assert_eq!(g.tick(0.016), 0);
+    assert_eq!(count(&mut g, TICKER), 3.0);
+    assert!(g.halts.is_empty());
 }
