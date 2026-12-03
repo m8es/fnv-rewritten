@@ -798,3 +798,46 @@ fn surface_layers_are_drawn_before_other_blended_surfaces() {
     assert!(centre[0].abs_diff(188) <= 3, "{centre:?}");
     assert!(centre[1].abs_diff(188) <= 3, "{centre:?}");
 }
+
+#[test]
+fn models_share_textures_and_free_them_with_the_last_user() {
+    let Some(r) = renderer() else { return };
+    let textured = |name: &str| {
+        let mut b = wall(1.0, 0);
+        b.material.alpha = None;
+        b.material.textures[0] = Some(name.into());
+        b
+    };
+    let red = dds_1x1([255, 0, 0, 255]);
+    let green = dds_1x1([0, 255, 0, 255]);
+    let mut files = |path: &str| {
+        if path.contains("red") {
+            Some(red.clone())
+        } else if path.contains("green") {
+            Some(green.clone())
+        } else {
+            None
+        }
+    };
+    let before = r.texture_count();
+    let a = r.load_model(&[textured("red.dds")], &mut files);
+    let b = r.load_model(&[textured("red.dds")], &mut files);
+    assert_eq!(r.texture_count(), before + 1, "one copy for two models");
+    let light = Lighting::default();
+    assert!(centre_red(&r, &a, &light) > 200);
+    drop(a);
+    assert_eq!(r.texture_count(), before + 1, "still used by the other");
+    assert!(centre_red(&r, &b, &light) > 200);
+    drop(b);
+    assert_eq!(r.texture_count(), before);
+
+    // A new texture takes the freed place, and the picture follows.
+    let c = r.load_model(&[textured("green.dds")], &mut files);
+    assert_eq!(r.texture_count(), before + 1);
+    assert!(centre_red(&r, &c, &light) < 30);
+    // A missing file is not pooled.
+    let d = r.load_model(&[textured("missing.dds")], &mut files);
+    assert_eq!(r.texture_count(), before + 1);
+    drop((c, d));
+    assert_eq!(r.texture_count(), before);
+}

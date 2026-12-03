@@ -42,11 +42,13 @@ to reach them.
       camera; `--bench --streaming` loads cells during the flight and reports cells, MB and the busiest
       frame. Draw order is now opaque -> terrain layers -> other blended over all models, so a cell's
       terrain layers never cover a neighbour's see-through objects.
-- [ ] **Shared textures (next):** each cell model uploads its own copy of every texture and binds its own
-      4096-entry array. Measured on the Goodsprings flight (49 cell models, lavapipe): CPU per frame
-      30.8 ms GPU-driven vs 6.5 ms per-draw, where one model was 0.87 ms. Fix: one renderer-wide texture
-      pool (by path, reference-counted, one slot each in a single scene texture array bound once), cell
-      models keeping only their material buffer; loaders skip reading files already in the pool.
+- [x] Shared textures: a renderer-wide pool keeps each texture file on the GPU once (by path,
+      reference-counted, freed with its last model) with a fixed place in one scene texture array bound
+      once per frame; a cell model binds only its material buffer. Goodsprings flight, 49 cell models,
+      lavapipe: CPU per frame 30.8 ms -> 1.9 ms (per-draw path 6.5 ms); picture unchanged.
+- [ ] Texture loading, next: workers still read every texture file a cell names even when it is already
+      pooled, and the streamer's byte budget counts those bytes; let loaders skip pooled files and budget
+      by what is really uploaded. Then mip streaming for 4K sets.
 - [ ] Streaming, later: a memory budget (drop least-recently-seen first); interiors behind nearby
       teleport doors pre-loaded (the no-loading-screens goal); split uploads of one large cell across
       frames; reuse per-frame lists in the streamer; blended objects sorted back to front across cells
@@ -593,3 +595,6 @@ to reach them.
   `surface_layer` (set for terrain texture layers) and the renderer a middle draw phase for it. Learned:
   with one model per cell the GPU-driven path gets slower than per-draw, because every model binds a full
   texture array; textures must be scene-wide before this goes to the owner's PC.
+- 2026-12-03: `fnv_render::pool`: scene-wide texture pool and array (shader groups: 0 frame, 1 scene
+  textures, 2 model materials). Learned: binding a 4096-texture array per model costs ~0.6 ms of CPU each
+  in wgpu's tracking, so the array must be per scene, not per model.

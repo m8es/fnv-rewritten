@@ -5,6 +5,7 @@ use crate::camera::Camera;
 use crate::driven::{self, DrivenBatch, DrivenModel, DrivenPath, Run};
 use crate::gpu::Gpu;
 use crate::mesh;
+use crate::pool::{self, Pooled, TexturePool};
 use crate::texture::{self, GpuTexture};
 use fnv_nif::Batch;
 use fnv_nif::BlendFactor;
@@ -153,6 +154,8 @@ pub struct Model {
     items: Vec<DrawItem>,
     /// GPU-driven path: the model's shared buffers and batches.
     driven: Option<DrivenModel>,
+    /// The pooled textures this model uses, kept loaded while it lives.
+    _textures: Vec<Rc<Pooled>>,
     sets: Vec<InstanceSet>,
     /// What the last frame drew after culling.
     drawn: Cell<ModelStats>,
@@ -206,20 +209,6 @@ impl Model {
     }
 }
 
-/// The place of `view` in `views`, adding it if it is new. Views are told
-/// apart by where they live, so one texture used by many batches takes
-/// one place.
-fn view_slot<'a>(
-    view: &'a wgpu::TextureView,
-    views: &mut Vec<&'a wgpu::TextureView>,
-    slots: &mut HashMap<*const wgpu::TextureView, u32>,
-) -> u32 {
-    *slots.entry(view as *const _).or_insert_with(|| {
-        views.push(view);
-        views.len() as u32 - 1
-    })
-}
-
 /// The six planes of a view-projection matrix's frustum, normalised,
 /// pointing inwards (depth range 0 to 1).
 fn frustum_planes(view_projection: &glam::Mat4) -> [glam::Vec4; 6] {
@@ -271,6 +260,11 @@ pub struct Renderer {
     cull_indices: RefCell<Vec<u32>>,
     /// The GPU-driven path, where the device supports it.
     driven: Option<DrivenPath>,
+    /// Every texture file on the GPU, shared by the models using it.
+    textures: TexturePool,
+    /// The scene's texture array (GPU-driven path), rebuilt when the
+    /// pool's contents change.
+    scene_group: RefCell<Option<wgpu::BindGroup>>,
     clouds: RefCell<Option<Model>>,
     /// Sky dome geometry (`meshes\\sky\\atmosphere.nif`).
     sky_dome: RefCell<Option<Model>>,
@@ -619,10 +613,15 @@ impl Renderer {
                         .into(),
                     ),
                 });
-                let group_layout = driven::group_layout(device, array_size);
+                let scene_layout = driven::scene_layout(device, array_size);
+                let model_layout = driven::model_layout(device);
                 let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("static mesh, GPU-driven"),
-                    bind_group_layouts: &[Some(&frame_layout), Some(&group_layout)],
+                    bind_group_layouts: &[
+                        Some(&frame_layout),
+                        Some(&scene_layout),
+                        Some(&model_layout),
+                    ],
                     immediate_size: 0,
                 });
                 let opaque = mesh_pipeline(
@@ -637,12 +636,14 @@ impl Renderer {
                 DrivenPath {
                     shader,
                     layout,
-                    group_layout,
+                    scene_layout,
+                    model_layout,
                     opaque,
                     blend: Default::default(),
                     array_size,
                 }
             });
+        let textures = TexturePool::new(driven.as_ref().map_or(0, |d| d.array_size));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("diffuse"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -696,6 +697,8 @@ impl Renderer {
             frame_layout,
             material_layout,
             sampler,
+            textures,
+            scene_group: RefCell::new(None),
             fallback,
             white,
             flat_normal,
@@ -776,11 +779,12 @@ impl Renderer {
 
     fn upload_on(&self, model: PreparedModel, gpu_driven: bool) -> Model {
         let device = &self.gpu.device;
-        let cache: HashMap<(String, bool), Option<GpuTexture>> = model
+        let cache: HashMap<pool::Key, Option<Rc<Pooled>>> = model
             .files
             .into_iter()
             .map(|(key, bytes)| {
-                let texture = bytes.and_then(|bytes| {
+                let texture = self.textures.get_or_insert(&key, || {
+                    let bytes = bytes?;
                     let dds = fnv_dds::Dds::parse(&bytes).ok()?;
                     Some(texture::upload(
                         device,
@@ -819,6 +823,7 @@ impl Renderer {
         Model {
             items,
             driven,
+            _textures: cache.into_values().flatten().collect(),
             sets,
             drawn: Cell::new(ModelStats::default()),
             bounds_min: model.bounds_min,
@@ -830,10 +835,10 @@ impl Renderer {
     fn diffuse_view<'a>(
         &'a self,
         key: &Option<(String, bool)>,
-        cache: &'a HashMap<(String, bool), Option<GpuTexture>>,
+        cache: &'a HashMap<pool::Key, Option<Rc<Pooled>>>,
     ) -> &'a wgpu::TextureView {
         match (key, key.as_ref().and_then(|k| cache.get(k)?.as_ref())) {
-            (_, Some(t)) => &t.view,
+            (_, Some(t)) => &t.texture.view,
             (Some(_), None) => &self.fallback.view,
             // No texture at all (untextured effects, vertex-coloured
             // shapes): plain white, so vertex colours show as authored.
@@ -845,11 +850,11 @@ impl Renderer {
     fn normal_view<'a>(
         &'a self,
         key: &Option<(String, bool)>,
-        cache: &'a HashMap<(String, bool), Option<GpuTexture>>,
+        cache: &'a HashMap<pool::Key, Option<Rc<Pooled>>>,
     ) -> &'a wgpu::TextureView {
         key.as_ref()
             .and_then(|k| cache.get(k)?.as_ref())
-            .map_or(&self.flat_normal.view, |t| &t.view)
+            .map_or(&self.flat_normal.view, |t| &t.texture.view)
     }
 
     /// Per-draw path: buffers and a bind group for every batch, and an
@@ -858,7 +863,7 @@ impl Renderer {
         &self,
         sets: &mut [InstanceSet],
         prepared: &[Prepared],
-        cache: &HashMap<(String, bool), Option<GpuTexture>>,
+        cache: &HashMap<pool::Key, Option<Rc<Pooled>>>,
     ) -> Vec<DrawItem> {
         let device = &self.gpu.device;
         for set in sets.iter_mut() {
@@ -937,19 +942,18 @@ impl Renderer {
     }
 
     /// GPU-driven path: one vertex, index, material, instance and command
-    /// buffer for the whole model. `None` (use the per-draw path) if the
-    /// model has more textures than the device's array holds.
+    /// buffer for the whole model. `None` (use the per-draw path) if one
+    /// of its textures has no place in the scene's array (the array is
+    /// full).
     fn finish_driven(
         &self,
         path: &DrivenPath,
         sets: &[InstanceSet],
         prepared: &[Prepared],
-        cache: &HashMap<(String, bool), Option<GpuTexture>>,
+        cache: &HashMap<pool::Key, Option<Rc<Pooled>>>,
     ) -> Option<DrivenModel> {
         let device = &self.gpu.device;
-        // Every distinct view once, by the address it lives at.
-        let mut views: Vec<&wgpu::TextureView> = Vec::new();
-        let mut slots: HashMap<*const wgpu::TextureView, u32> = HashMap::new();
+        let pooled = |key: &Option<pool::Key>| key.as_ref().and_then(|k| cache.get(k)?.as_ref());
         // Phase by phase, each in model order: the order the per-draw path
         // draws in.
         let order = PHASES
@@ -964,8 +968,15 @@ impl Renderer {
         for i in order {
             let p = &prepared[i];
             let textures = [
-                view_slot(self.diffuse_view(&p.diffuse, cache), &mut views, &mut slots),
-                view_slot(self.normal_view(&p.normal, cache), &mut views, &mut slots),
+                match (&p.diffuse, pooled(&p.diffuse)) {
+                    (_, Some(t)) => t.slot?,
+                    (Some(_), None) => pool::SLOT_FALLBACK,
+                    (None, None) => pool::SLOT_WHITE,
+                },
+                match pooled(&p.normal) {
+                    Some(t) => t.slot?,
+                    None => pool::SLOT_FLAT_NORMAL,
+                },
             ];
             materials.extend_from_slice(&floats_to_bytes(&p.params));
             for index in [textures[0], textures[1], 0, 0] {
@@ -994,11 +1005,9 @@ impl Renderer {
             }
             last_run = Some((p.phase, p.blend));
         }
-        if batches.is_empty() || views.len() > path.array_size as usize {
+        if batches.is_empty() {
             return None;
         }
-        // The array must be full: unused places hold the white texture.
-        views.resize(path.array_size as usize, &self.white.view);
         let material_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("materials"),
             contents: &materials,
@@ -1006,21 +1015,11 @@ impl Renderer {
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("materials"),
-            layout: &path.group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureViewArray(&views),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: material_buffer.as_entire_binding(),
-                },
-            ],
+            layout: &path.model_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: material_buffer.as_entire_binding(),
+            }],
         });
         Some(DrivenModel {
             vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1333,6 +1332,8 @@ impl Renderer {
         for model in models {
             self.cull(model, &view_projection);
         }
+        self.refresh_scene_group();
+        let scene_group = self.scene_group.borrow();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("model"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1380,6 +1381,9 @@ impl Renderer {
                 });
             }
         }
+        if let Some(group) = scene_group.as_ref() {
+            pass.set_bind_group(1, group, &[]);
+        }
         for phase in PHASES {
             for model in models {
                 self.draw_phase(&mut pass, model, phase);
@@ -1387,16 +1391,57 @@ impl Renderer {
         }
     }
 
+    /// Bring the scene's texture array up to date with the pool, if a
+    /// texture arrived or left since the last frame.
+    fn refresh_scene_group(&self) {
+        let Some(path) = &self.driven else { return };
+        let group = self.textures.rebuild(
+            [
+                &self.white.view,
+                &self.fallback.view,
+                &self.flat_normal.view,
+            ],
+            |views| {
+                self.gpu
+                    .device
+                    .create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("scene textures"),
+                        layout: &path.scene_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureViewArray(views),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                        ],
+                    })
+            },
+        );
+        if let Some(group) = group {
+            *self.scene_group.borrow_mut() = Some(group);
+        }
+    }
+
+    /// Number of texture files on the GPU now, each counted once however
+    /// many models use it.
+    pub fn texture_count(&self) -> usize {
+        self.textures.len()
+    }
+
     /// Draw a model's batches of one phase (in model order) into an open
     /// pass.
     fn draw_phase(&self, pass: &mut wgpu::RenderPass<'_>, model: &Model, phase: Phase) {
         if let (Some(d), Some(path)) = (&model.driven, &self.driven) {
-            // Everything is bound once; each run of batches that share a
-            // pipeline is one multi-draw.
+            // The model's buffers are bound once (the scene's textures
+            // already are); each run of batches that share a pipeline is
+            // one multi-draw.
             let mut bound = false;
             for run in d.runs.iter().filter(|r| r.phase == phase) {
                 if !bound {
-                    pass.set_bind_group(1, &d.group, &[]);
+                    pass.set_bind_group(2, &d.group, &[]);
                     pass.set_vertex_buffer(0, d.vertices.slice(..));
                     pass.set_vertex_buffer(1, d.instances.slice(..));
                     pass.set_index_buffer(d.indices.slice(..), wgpu::IndexFormat::Uint32);

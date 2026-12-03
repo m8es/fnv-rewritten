@@ -10,6 +10,7 @@ mod driven;
 pub mod gpu;
 pub mod mesh;
 pub mod png;
+mod pool;
 pub mod renderer;
 pub mod texture;
 

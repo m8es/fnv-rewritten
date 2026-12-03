@@ -6,8 +6,9 @@
 //!
 //! * all of a model's vertices live in one buffer and all its indices in
 //!   another; a batch is a range of them;
-//! * all its materials live in one storage buffer and all its textures in
-//!   one binding array, bound once (`material_bindless.wgsl`);
+//! * all its materials live in one storage buffer, and every texture of
+//!   the scene is in one binding array bound once per frame
+//!   ([`crate::pool`], `material_bindless.wgsl`);
 //! * each frame, the instances in view are written to one instance buffer,
 //!   batch after batch, each instance carrying its batch's material ID;
 //! * each batch becomes one 20-byte indirect draw command (index range,
@@ -38,7 +39,10 @@ pub(crate) const INDIRECT_BYTES: u64 = 20;
 pub(crate) struct DrivenPath {
     pub shader: wgpu::ShaderModule,
     pub layout: wgpu::PipelineLayout,
-    pub group_layout: wgpu::BindGroupLayout,
+    /// Layout of the scene's group: texture array and sampler.
+    pub scene_layout: wgpu::BindGroupLayout,
+    /// Layout of a model's group: its material buffer.
+    pub model_layout: wgpu::BindGroupLayout,
     pub opaque: wgpu::RenderPipeline,
     /// Alpha-blended pipelines, built on first use per blend mode.
     pub blend: RefCell<HashMap<(BlendFactor, BlendFactor), Rc<wgpu::RenderPipeline>>>,
@@ -73,15 +77,16 @@ pub(crate) struct DrivenModel {
     pub instances: wgpu::Buffer,
     /// Rewritten every frame: one command per batch.
     pub indirect: wgpu::Buffer,
+    /// The model's material buffer.
     pub group: wgpu::BindGroup,
     pub batches: Vec<DrivenBatch>,
     pub runs: Vec<Run>,
 }
 
-/// The bind group layout: texture array, sampler, material buffer.
-pub(crate) fn group_layout(device: &wgpu::Device, array_size: u32) -> wgpu::BindGroupLayout {
+/// Layout of the scene's bind group: texture array and sampler.
+pub(crate) fn scene_layout(device: &wgpu::Device, array_size: u32) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("materials"),
+        label: Some("scene textures"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -99,17 +104,24 @@ pub(crate) fn group_layout(device: &wgpu::Device, array_size: u32) -> wgpu::Bind
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                // The vertex stage reads the texture coordinate offset.
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
         ],
+    })
+}
+
+/// Layout of a model's bind group: its material buffer.
+pub(crate) fn model_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("materials"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            // The vertex stage reads the texture coordinate offset.
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
     })
 }
