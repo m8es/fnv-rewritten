@@ -276,6 +276,8 @@ struct Source {
     files: Files,
     /// For an exterior: where streaming starts and how far it reaches.
     stream: Option<(Grid, i32)>,
+    /// The lights placed in the cells that are loaded as one model.
+    lights: Vec<fnv_render::PointLight>,
     /// The game's executable, if it was found: its command tables let
     /// scripts run (see [`sim`]).
     exe: Option<PathBuf>,
@@ -328,6 +330,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             cloud_textures: Default::default(),
             files: Files::Own(vfs),
             stream: None,
+            lights: Vec::new(),
             exe: None,
         });
     }
@@ -398,6 +401,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             cloud_textures,
             files: Files::World(Arc::new(world)),
             stream: Some(((*x, *y), *radius)),
+            lights: Vec::new(),
             exe: install.exe.clone(),
         });
     }
@@ -405,9 +409,17 @@ fn load_source(args: &Args) -> Result<Source, String> {
     let mut terrain = Vec::new();
     let mut groups: std::collections::BTreeMap<String, fnv_world::scene::Instanced> =
         Default::default();
+    let mut lights = Vec::new();
     for (cell, grid) in &cells {
         let (found, stats) = fnv_world::scene::assemble_instanced(&lo, &index, &vfs, &cache, *cell)
             .map_err(|e| e.to_string())?;
+        for light in fnv_world::scene::cell_lights(&lo, &index, *cell).map_err(|e| e.to_string())? {
+            lights.push(fnv_render::PointLight {
+                position: light.position.into(),
+                radius: light.radius,
+                color: light.color.into(),
+            });
+        }
         log!(
             "cell {cell}: {} references, {} placed, {} missing meshes",
             stats.references,
@@ -463,6 +475,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         sky,
         files: Files::Own(vfs),
         stream: None,
+        lights,
         exe: None,
     })
 }
@@ -533,7 +546,7 @@ fn prepare_model(src: &Source) -> PreparedModel {
             transforms: t,
         });
     }
-    fnv_render::prepare(&meshes, &mut |tex| read_texture(src, tex))
+    fnv_render::prepare(&meshes, &mut |tex| read_texture(src, tex)).with_lights(src.lights.clone())
 }
 
 /// Bytes of loaded cells kept before cells left behind are freed.

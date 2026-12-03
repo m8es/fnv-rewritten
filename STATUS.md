@@ -767,3 +767,6 @@ to reach them.
 - 2026-12-03: Point lights. New reference picture (Goodsprings by day changes in 2,691 bytes: lamps near
   the camera).
 - 2026-12-03: Tiled point lights; `PointLight` moved to `fnv_render::lights`.
+- 2026-12-03: `meshview --cell` carries the cell's lights too. Looked at Goodsprings at 22:00 on the cloud
+  data: the saloon front and the houses are lit warmly by their lamps against the dark terrain, nothing
+  blown out. Interiors cannot be judged here (most interior meshes are not in the cloud copy).
