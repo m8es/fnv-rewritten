@@ -35,6 +35,7 @@ fn parses_all_render_records() {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let (mut land_with_heights, mut min_h, mut max_h) = (0usize, f32::MAX, f32::MIN);
     let mut exterior_cells = 0usize;
+    let mut templated_interiors = 0usize;
     let mut base_without_model = 0usize;
     let (mut locks, mut leveled_locks, mut keyed_locks) = (0usize, 0usize, 0usize);
     for owner in lo.plugins() {
@@ -69,8 +70,19 @@ fn parses_all_render_records() {
                         keyed_locks += p.lock.is_some_and(|l| l.key.is_some()) as usize;
                     }
                     Cell => {
-                        exterior_cells +=
-                            (!ok!(fnv_records::Cell::parse(r, owner)).is_interior()) as usize
+                        let c = ok!(fnv_records::Cell::parse(r, owner));
+                        exterior_cells += (!c.is_interior()) as usize;
+                        if c.is_interior() {
+                            // Every interior has lighting of its own; a
+                            // template only replaces parts of it.
+                            assert!(c.lighting.is_some(), "{} has no lighting", r.form_id);
+                            assert!(c.lighting_inherit <= 0x1FF);
+                            templated_interiors +=
+                                (c.lighting_template.is_some() && c.lighting_inherit != 0) as usize;
+                        }
+                    }
+                    Lgtm => {
+                        ok!(fnv_records::LightingTemplate::parse(r));
                     }
                     Wrld => {
                         ok!(Worldspace::parse(r, owner));
@@ -101,6 +113,8 @@ fn parses_all_render_records() {
     for (k, v) in &counts {
         eprintln!("{k} {v}");
     }
+    eprintln!("{templated_interiors} interiors take part of their lighting from a template");
+    assert!(templated_interiors > 200);
     eprintln!("{exterior_cells} exterior cells, {land_with_heights} with terrain heights {min_h}..{max_h}; {base_without_model} STAT/MSTT/DOOR without a model");
     eprintln!("{locks} locked references, {keyed_locks} with a key, {leveled_locks} leveled");
     assert!(locks > 600 && leveled_locks > 20 && keyed_locks > 100 && keyed_locks < locks);

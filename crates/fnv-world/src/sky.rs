@@ -7,7 +7,38 @@
 //! through the southern sky (-Y) and sets in the west.
 //! Interiors use the cell's own lighting record instead.
 
-use fnv_records::{CellLighting, SkyColor, TimeOfDay, Weather};
+use fnv_esm::{GlobalFormId, LoadOrder, RecordType};
+use fnv_records::{Cell, CellLighting, LightingTemplate, SkyColor, TimeOfDay, Weather};
+
+/// The lighting of an interior cell: its own values, with the parts its
+/// record marks as inherited taken from its lighting template. `None` if
+/// `cell` is not a cell with lighting.
+pub fn interior_lighting(
+    lo: &LoadOrder,
+    cell: GlobalFormId,
+) -> fnv_esm::Result<Option<CellLighting>> {
+    let Some((owner, record)) = lo.get(cell)? else {
+        return Ok(None);
+    };
+    if record.record_type() != RecordType::Cell {
+        return Ok(None);
+    }
+    let cell = Cell::parse(&record, owner)?;
+    let Some(own) = cell.lighting else {
+        return Ok(None);
+    };
+    let template = match cell.lighting_template {
+        Some(id) if cell.lighting_inherit != 0 => lo.get(id)?,
+        _ => None,
+    };
+    Ok(Some(match template {
+        Some((_, record)) if record.record_type() == RecordType::Lgtm => {
+            let template = LightingTemplate::parse(&record)?;
+            own.inheriting(&template.lighting, cell.lighting_inherit)
+        }
+        _ => own,
+    }))
+}
 
 /// Linear RGB in 0..1 unless noted.
 #[derive(Debug, Clone, Copy, PartialEq)]

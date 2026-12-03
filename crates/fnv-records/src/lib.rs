@@ -256,9 +256,63 @@ pub struct CellLighting {
     pub fog_power: f32,
 }
 
+/// Which parts of an interior's lighting come from its lighting template
+/// instead of its own values (`LNAM` bits).
+pub mod inherit {
+    pub const AMBIENT: u32 = 0x1;
+    pub const DIRECTIONAL: u32 = 0x2;
+    pub const FOG_COLOR: u32 = 0x4;
+    pub const FOG_NEAR: u32 = 0x8;
+    pub const FOG_FAR: u32 = 0x10;
+    pub const DIRECTIONAL_ROTATION: u32 = 0x20;
+    pub const DIRECTIONAL_FADE: u32 = 0x40;
+    pub const FOG_CLIP_DISTANCE: u32 = 0x80;
+    pub const FOG_POWER: u32 = 0x100;
+}
+
+/// A lighting template (`LGTM`): lighting shared by many interiors. Its
+/// `DATA` has the layout of a cell's `XCLL`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LightingTemplate {
+    pub editor_id: Option<String>,
+    pub lighting: CellLighting,
+}
+
+impl LightingTemplate {
+    pub fn parse(rec: &Record<'_>) -> Result<Self> {
+        let mut t = LightingTemplate::default();
+        for s in rec.subrecords()? {
+            match &s.sig.0 {
+                b"EDID" => t.editor_id = Some(s.as_zstring()),
+                b"DATA" => t.lighting = CellLighting::parse(&s)?,
+                _ => {}
+            }
+        }
+        Ok(t)
+    }
+}
+
 impl CellLighting {
+    /// These values with the parts named in `flags` (see [`inherit`])
+    /// taken from `template`.
+    pub fn inheriting(&self, template: &CellLighting, flags: u32) -> CellLighting {
+        let pick = |bit: u32| if flags & bit != 0 { template } else { self };
+        CellLighting {
+            ambient: pick(inherit::AMBIENT).ambient,
+            directional: pick(inherit::DIRECTIONAL).directional,
+            fog_color: pick(inherit::FOG_COLOR).fog_color,
+            fog_near: pick(inherit::FOG_NEAR).fog_near,
+            fog_far: pick(inherit::FOG_FAR).fog_far,
+            directional_rotation_xy: pick(inherit::DIRECTIONAL_ROTATION).directional_rotation_xy,
+            directional_rotation_z: pick(inherit::DIRECTIONAL_ROTATION).directional_rotation_z,
+            directional_fade: pick(inherit::DIRECTIONAL_FADE).directional_fade,
+            fog_clip_distance: pick(inherit::FOG_CLIP_DISTANCE).fog_clip_distance,
+            fog_power: pick(inherit::FOG_POWER).fog_power,
+        }
+    }
+
     fn parse(s: &Subrecord<'_>) -> Result<Self> {
-        let mut r = sized(s, "XCLL", 40)?;
+        let mut r = sized(s, "lighting data", 40)?;
         let rgb = |r: &mut SubReader| -> Result<[u8; 3]> {
             let c = r.array::<4>()?;
             Ok([c[0], c[1], c[2]])
@@ -288,6 +342,9 @@ pub struct Cell {
     pub grid: Option<(i32, i32)>,
     pub lighting: Option<CellLighting>,
     pub lighting_template: Option<GlobalFormId>,
+    /// Which parts of the lighting the template provides (`LNAM`, see
+    /// [`inherit`]).
+    pub lighting_inherit: u32,
     pub water_height: Option<f32>,
     pub image_space: Option<GlobalFormId>,
     pub climate: Option<GlobalFormId>,
@@ -322,6 +379,7 @@ impl Cell {
                 }
                 b"XCLL" => c.lighting = Some(CellLighting::parse(&s)?),
                 b"LTMP" => c.lighting_template = form(owner, &s, "LTMP")?,
+                b"LNAM" => c.lighting_inherit = sized(&s, "CELL/LNAM", 4)?.u32()?,
                 b"XCLW" => c.water_height = Some(sized(&s, "XCLW", 4)?.f32()?),
                 b"XCIM" => c.image_space = form(owner, &s, "XCIM")?,
                 b"XCCM" => c.climate = form(owner, &s, "XCCM")?,

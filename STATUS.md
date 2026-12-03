@@ -68,8 +68,10 @@ to reach them.
       through with no load (camera to the arrival point, interior lit by its `XCLL`); the log records the
       first frame after the door. `--enter-door` does the same for `--png`. On the cloud machine's partial
       data: the Goodsprings door's interior was ready before the crossing.
-- [ ] Doors, next: needs the owner's eyes on the PC (full data) for the look inside; lighting templates
-      (`LTMP`) for interiors without `XCLL`; doors within one worldspace loaded ahead; the cells of the
+- [x] Interior lighting templates: `LightingTemplate` (`LGTM`), a cell's inherit flags (`LNAM`) and
+      `fnv_world::sky::interior_lighting`, used by the viewer for interiors. Real data: every interior
+      has lighting of its own; 348 take parts of it from a template, which changes the result for 318.
+- [ ] Doors, next: needs the owner's eyes on the PC (full data) for the look inside; doors within one worldspace loaded ahead; the cells of the
       worldspace left behind are freed only by the memory budget while inside; activation by the game's
       own door logic once activation scripts run (locks, `OnActivate` blocks).
 - [ ] Streaming, later: interiors behind nearby
@@ -702,3 +704,6 @@ to reach them.
 - 2026-12-03: Actor value table. `Program::for_each_call` now passes each call's arguments.
 - 2026-12-03: Actor base values, GetActorValue, SetActorValue. Records can hold attributes above 10 and
   skills above 100; the range belongs to reading the value, not to the data.
+- 2026-12-03: Lighting templates. `LGTM` `DATA` is 40 bytes like `XCLL`; `LNAM` bits pick per part
+  (ambient 1, directional 2, fog colour 4, fog near 8, fog far 0x10, light rotation 0x20, clip distance
+  0x80, fog power 0x100; 0x40 taken as the directional fade by its place in the list, not yet seen read).

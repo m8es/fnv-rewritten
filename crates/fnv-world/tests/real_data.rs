@@ -70,6 +70,27 @@ fn indexes_the_game_and_assembles_cells() {
         .iter()
         .any(|d| d.space == fnv_world::Space::Interior(saloon)));
 
+    // Interior lighting: every interior resolves, and where a template is
+    // inherited from, the result differs from the cell's own values for
+    // most of them (otherwise the template would be pointless).
+    let (mut lit, mut changed) = (0usize, 0usize);
+    for cell in idx.interiors() {
+        let resolved = fnv_world::sky::interior_lighting(&lo, *cell)
+            .unwrap()
+            .expect("an interior has lighting");
+        let (owner, record) = lo.get(*cell).unwrap().unwrap();
+        let own = fnv_records::Cell::parse(&record, owner).unwrap().lighting;
+        lit += 1;
+        changed += (Some(resolved) != own) as usize;
+    }
+    eprintln!("{lit} interiors lit; a template changes the lighting of {changed}");
+    assert!(changed > 100 && changed < lit);
+    // A form that is not a cell has no lighting.
+    let not_a_cell = lo.editor_id_index().unwrap()["wastelandnv"];
+    assert!(fnv_world::sky::interior_lighting(&lo, not_a_cell)
+        .unwrap()
+        .is_none());
+
     // Goodsprings' exterior cell must have terrain and references.
     let edids = lo.editor_id_index().unwrap();
     let gs = edids["goodsprings"];

@@ -170,6 +170,59 @@ fn parses_cell_grid_and_lighting() {
 }
 
 #[test]
+fn lighting_templates_fill_in_the_parts_a_cell_inherits() {
+    // A template: every colour byte 200, every number 9.
+    let mut data = vec![200u8; 12];
+    for v in [9.0f32, 9.0] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    data.extend_from_slice(&9i32.to_le_bytes());
+    data.extend_from_slice(&9i32.to_le_bytes());
+    for v in [9.0f32, 9.0, 9.0] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut body = sub(b"EDID", b"DimVault\0");
+    body.extend(sub(b"DATA", &data));
+    let lo = load(&[record(b"LGTM", 0, 0x0100_0803, &body)]);
+    let (_, r) = first(&lo);
+    let template = LightingTemplate::parse(&r).unwrap();
+    assert_eq!(template.editor_id.as_deref(), Some("DimVault"));
+    assert_eq!(template.lighting.ambient, [200; 3]);
+    // A template with the wrong amount of data is an error.
+    let bad = load(&[record(b"LGTM", 0, 0x0100_0803, &sub(b"DATA", &[0; 39]))]);
+    assert!(LightingTemplate::parse(&first(&bad).1).is_err());
+
+    // A cell with its own lighting (all zero) that takes the ambient
+    // colour, the far fog distance and the light's direction from the
+    // template.
+    let mut cell = sub(b"DATA", &[0x01]);
+    cell.extend(sub(b"XCLL", &[0; 40]));
+    cell.extend(sub(b"LTMP", &0x0100_0803u32.to_le_bytes()));
+    let flags = inherit::AMBIENT | inherit::FOG_FAR | inherit::DIRECTIONAL_ROTATION;
+    cell.extend(sub(b"LNAM", &flags.to_le_bytes()));
+    let lo = load(&[record(b"CELL", 0, 0x0100_0804, &cell)]);
+    let (p, r) = first(&lo);
+    let c = Cell::parse(&r, p).unwrap();
+    assert_eq!(c.lighting_template, Some(GlobalFormId(0x0100_0803)));
+    assert_eq!(c.lighting_inherit, flags);
+    let lit = c
+        .lighting
+        .unwrap()
+        .inheriting(&template.lighting, c.lighting_inherit);
+    assert_eq!((lit.ambient, lit.directional), ([200; 3], [0; 3]));
+    assert_eq!((lit.fog_near, lit.fog_far), (0.0, 9.0));
+    assert_eq!(
+        (lit.directional_rotation_xy, lit.directional_rotation_z),
+        (9, 9)
+    );
+    assert_eq!((lit.directional_fade, lit.fog_power), (0.0, 0.0));
+    // Everything inherited is the template; nothing inherited is the cell.
+    let own = c.lighting.unwrap();
+    assert_eq!(own.inheriting(&template.lighting, 0x1FF), template.lighting);
+    assert_eq!(own.inheriting(&template.lighting, 0), own);
+}
+
+#[test]
 fn decodes_heights_row_by_row() {
     let mut v = 2.0f32.to_le_bytes().to_vec(); // base offset
     let mut deltas = vec![0u8; LAND_GRID * LAND_GRID];
@@ -373,6 +426,7 @@ fn fuzz_parsers_never_panic() {
             let _ = BaseObject::parse(r, p);
             let _ = Placed::parse(r, p);
             let _ = Cell::parse(r, p);
+            let _ = LightingTemplate::parse(r);
             let _ = Worldspace::parse(r, p);
             let _ = Land::parse(r, p);
             let _ = LandTexture::parse(r, p);

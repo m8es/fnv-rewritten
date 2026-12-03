@@ -331,7 +331,11 @@ fn load_source(args: &Args) -> Result<Source, String> {
                 .ok_or("cell not defined")?;
             let c = fnv_records::Cell::parse(&r, o).map_err(|e| e.to_string())?;
             if c.is_interior() {
-                interior_light = Some(c.lighting.unwrap_or_default());
+                interior_light = Some(
+                    fnv_world::sky::interior_lighting(&lo, id)
+                        .map_err(|e| e.to_string())?
+                        .unwrap_or_default(),
+                );
             }
             cells.push((id, c.grid.filter(|_| !c.is_interior())));
         }
@@ -657,16 +661,12 @@ fn lighting(src: &Source) -> Lighting {
     }
 }
 
-/// Lighting inside an interior cell: its own (`XCLL`), or neutral values
-/// if it has none.
+/// Lighting inside an interior cell (its own values and its lighting
+/// template's), or neutral values if it has none.
 fn interior_lighting(world: &GameWorld, cell: fnv_esm::GlobalFormId) -> Lighting {
-    let light = world
-        .load_order()
-        .get(cell)
+    let light = fnv_world::sky::interior_lighting(world.load_order(), cell)
         .ok()
         .flatten()
-        .and_then(|(owner, record)| fnv_records::Cell::parse(&record, owner).ok())
-        .and_then(|c| c.lighting)
         .unwrap_or_default();
     lighting_of(&fnv_world::sky::SkyState::from_cell(&light), false)
 }
