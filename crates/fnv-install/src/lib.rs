@@ -224,7 +224,9 @@ mod tests {
             "missing plugins are dropped"
         );
         assert_eq!(i.ini_archives, vec!["A.bsa", "B.bsa"]);
-        assert!(i.exe.is_none());
+        // No executable beside Data; one named by FNV_EXE in the tester's
+        // environment may still be found.
+        assert!(i.exe.is_none() || std::env::var_os("FNV_EXE").is_some());
         assert!(Install::locate(&InstallPaths {
             data: Some(root.join("nope")),
             ..Default::default()
