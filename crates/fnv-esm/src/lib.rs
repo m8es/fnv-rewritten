@@ -18,10 +18,12 @@
 //! compressed record bodies, which are inflated on demand.
 
 pub mod inflate;
+pub mod load_order;
 mod reader;
 mod record_type;
 pub mod script;
 
+pub use load_order::{GlobalFormId, LoadOrder, LoadOrderError};
 pub use reader::SubReader;
 pub use record_type::RecordType;
 
@@ -589,6 +591,17 @@ impl Plugin {
             buf: &self.bytes[self.body_start..],
             base: self.body_start,
             pos: 0,
+        }
+    }
+
+    /// The record whose header starts at absolute file offset `offset`.
+    pub fn record_at(&self, offset: usize) -> Result<Record<'_>> {
+        match read_entry(&self.bytes, offset, 0)?.0 {
+            Entry::Record(r) => Ok(r),
+            Entry::Group(_) => Err(Error::BadSize {
+                offset,
+                what: "record (found a group)",
+            }),
         }
     }
 

@@ -1,7 +1,7 @@
 //! Checks against the owner's game install. Run with
 //! `FNV_DATA="<FNV>/Data" cargo test -p fnv-esm --release -- --ignored`.
 
-use fnv_esm::{Plugin, RecordType};
+use fnv_esm::{GlobalFormId, LoadOrder, Plugin, RecordType};
 use std::path::PathBuf;
 
 const MASTERS: &[&str] = &[
@@ -51,4 +51,47 @@ fn every_master_parses_with_known_record_types() {
             .unwrap();
         eprintln!("{name}: {n} records ok");
     }
+}
+
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn full_load_order_resolves_overrides() {
+    let Some(dir) = data_dir() else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let mut lo = LoadOrder::new();
+    for name in MASTERS {
+        let path = dir.join(name);
+        if path.exists() {
+            lo.add(*name, Plugin::open(&path).unwrap().unwrap())
+                .unwrap();
+        }
+    }
+    eprintln!(
+        "{} plugins, {} distinct forms",
+        lo.plugins().len(),
+        lo.form_count()
+    );
+
+    // The player's base NPC is 0x07 (the player reference, 0x14, is created
+    // by the engine at runtime and isn't stored in any plugin).
+    let (owner, player) = lo.get(GlobalFormId(0x07)).unwrap().unwrap();
+    assert_eq!(owner.name, "FalloutNV.esm");
+    assert_eq!(player.record_type(), RecordType::Npc);
+    assert!(lo.get(GlobalFormId(0x14)).unwrap().is_none());
+
+    let ids = lo.editor_id_index().unwrap();
+    assert!(
+        ids.contains_key("goodsprings"),
+        "Goodsprings worldspace cell/location missing"
+    );
+    let overridden = lo
+        .form_ids()
+        .filter(|&id| lo.versions(id).len() > 1)
+        .count();
+    eprintln!(
+        "{} EditorIDs, {overridden} forms overridden by DLC",
+        ids.len()
+    );
 }

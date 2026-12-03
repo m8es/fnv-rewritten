@@ -11,7 +11,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [ ] Script command name table: map each vanilla opcode (0x1000–0x127B, console 0x0100–0x01CD) to its
       name, short name and parameter list, so the disassembler prints `Disable` instead of `0x1022`.
       Build it from public GECK documentation and the game's behaviour; don't copy the decomp's enum.
-- [ ] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
+- [x] `fnv-esm`: load order + form-ID resolution (`LoadOrder` maps each plugin's local master index to
       a global index; overrides resolve last-loaded-wins).
 - [ ] `fnv-records`: typed structs for the first gameplay records: `GMST`, `GLOB`, `WEAP`, `AMMO`,
       `ARMO`, `MISC`, `ALCH`, `NPC_`, `CREA`, `RACE`, `CELL`, `REFR`, `ACHR`, `WRLD`, `LAND`, `STAT`.
@@ -57,3 +57,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   scripts, 142,164 statements, 0 framing errors, 0 SCHR size mismatches). Found 0x127B (`SystemSave`)
   in 5 shipped scripts, one past the game's own end-of-functions marker, so vanilla ends at 0x127B.
   Statement opcodes: only 9 of 16 appear in compiled data.
+- 2026-12-03: `LoadOrder` + `GlobalFormId`: master remapping (case-insensitive names, out-of-range
+  local index = the plugin itself), last-wins overrides, `versions()`, EditorID index. Real data: 10
+  masters → 628,464 forms, 90,308 EditorIDs, 780 overridden by DLC, 5.4 s for both tests. Note: the
+  player reference 0x14 is not in any plugin (engine-created); the player base NPC is 0x07.
