@@ -27,9 +27,16 @@ to reach them.
       one binding array, one indirect command per batch, one multi-draw per run of batches sharing a
       pipeline. Picture identical to the per-draw path (kept as fallback and tested against it).
       Goodsprings flight on lavapipe: CPU time per frame 13.1 ms -> 0.87 ms.
+- [x] Loading split in two: `fnv_render::prepare` (packing meshes, reading texture files; no GPU, runs on
+      any thread) and `Renderer::upload`. The viewer prepares on its loader thread, so the window's thread
+      no longer reads texture files.
+- [ ] Streaming, next: one prepared model per cell made on the job system by distance and view direction;
+      uploads spread over frames under a byte budget; cells dropped under a memory budget; a scene made of
+      many per-cell models drawn together.
 - [ ] GPU-driven drawing, next: culling in a compute pass (frustum + Hi-Z occlusion) writing the commands
-      on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding; terrain as
-      one draw per cell with a splat shader (now 1,099 terrain batches for 49 cells).
+      on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding. (Terrain
+      batches are no longer a CPU cost on this path: a batch is a 20-byte command. A splat shader would
+      cut GPU overdraw of blended layers and waits for a measurement on the owner's GPU.)
 - [ ] Large-mods track (docs/mods.md): `fnvtool commands` over any load order including extender opcodes
       (names for NVSE/JIP LN/JohnnyGuitar/ShowOff opcodes from their public documentation), so the missing
       commands of TTW, The Frontier and New California are measured; NVSE language features (`while`,
@@ -546,3 +553,5 @@ to reach them.
   them and shipped scripts never use them. The extender's loops are separate commands with their own
   expression encoding, so loop support belongs to the FNVSE64 work, from the extender's public
   documentation.
+- 2026-12-03: Model loading split into `prepare` (CPU, any thread) and `upload` (GPU), the first piece of
+  streaming. Goodsprings renders bit-for-bit as before.

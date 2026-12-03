@@ -647,3 +647,50 @@ fn both_drawing_paths_draw_the_same_picture() {
     let distinct: std::collections::HashSet<&[u8]> = ia.chunks_exact(4).collect();
     assert!(distinct.len() > 4);
 }
+
+/// Preparing needs no GPU and can happen on another thread; uploading the
+/// result gives the same model as loading in one step.
+#[test]
+fn prepare_on_a_worker_then_upload() {
+    let Some(r) = renderer() else { return };
+    let prepared = std::thread::spawn(|| {
+        let batches = [cube()];
+        let transforms = [
+            glam::Mat4::IDENTITY,
+            glam::Mat4::from_translation(glam::Vec3::new(400.0, 0.0, 0.0)),
+        ];
+        prepare(
+            &[MeshInstances {
+                batches: &batches,
+                transforms: &transforms,
+            }],
+            &mut |_| None,
+        )
+    })
+    .join()
+    .unwrap();
+    let uploaded = r.upload(prepared);
+    let batches = [cube()];
+    let transforms = [
+        glam::Mat4::IDENTITY,
+        glam::Mat4::from_translation(glam::Vec3::new(400.0, 0.0, 0.0)),
+    ];
+    let direct = r.load_instanced(
+        &[MeshInstances {
+            batches: &batches,
+            transforms: &transforms,
+        }],
+        &mut |_| None,
+    );
+    assert_eq!(uploaded.stats(), direct.stats());
+    assert_eq!(
+        (uploaded.bounds_min, uploaded.bounds_max),
+        (direct.bounds_min, direct.bounds_max)
+    );
+    let cam = OrbitCamera::framing(direct.bounds_min, direct.bounds_max);
+    let light = Lighting::default();
+    assert!(
+        r.render_to_rgba(&uploaded, &cam, 96, 64, &light)
+            == r.render_to_rgba(&direct, &cam, 96, 64, &light)
+    );
+}

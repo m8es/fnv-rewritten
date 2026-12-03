@@ -279,6 +279,131 @@ pub struct Renderer {
     frame_group: wgpu::BindGroup,
 }
 
+/// A model read, packed and bounded on the CPU, ready to be sent to the
+/// GPU by [`Renderer::upload`]. Making one needs no GPU, so it can be done
+/// on a worker thread.
+pub struct PreparedModel {
+    sets: Vec<PreparedSet>,
+    batches: Vec<Prepared>,
+    /// Texture files by lowercase path and colour space; `None` for one
+    /// that is missing or unreadable.
+    files: HashMap<(String, bool), Option<Vec<u8>>>,
+    bounds_min: Vec3,
+    bounds_max: Vec3,
+}
+
+/// One mesh's instances: matrices and world-space bounding spheres.
+struct PreparedSet {
+    matrices: Vec<[f32; 16]>,
+    spheres: Vec<[f32; 4]>,
+}
+
+/// Read and pack meshes that are each drawn at many transforms, and
+/// fetch the texture files they name (once per path). No GPU work.
+pub fn prepare(meshes: &[MeshInstances<'_>], textures: &mut TextureSource<'_>) -> PreparedModel {
+    let mut sets: Vec<PreparedSet> = Vec::new();
+    let mut prepared: Vec<Prepared> = Vec::new();
+    let mut files: HashMap<(String, bool), Option<Vec<u8>>> = HashMap::new();
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for m in meshes {
+        if m.transforms.is_empty() {
+            continue;
+        }
+        // The mesh's bounding sphere, placed at every instance.
+        let (mut mlo, mut mhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for p in m.batches.iter().flat_map(|b| &b.positions) {
+            mlo = mlo.min(Vec3::from(*p));
+            mhi = mhi.max(Vec3::from(*p));
+        }
+        let centre = if mlo.x <= mhi.x {
+            (mlo + mhi) / 2.0
+        } else {
+            Vec3::ZERO
+        };
+        let radius = m
+            .batches
+            .iter()
+            .flat_map(|b| &b.positions)
+            .map(|p| Vec3::from(*p).distance(centre))
+            .fold(0.0f32, f32::max);
+        sets.push(PreparedSet {
+            matrices: m.transforms.iter().map(|t| t.to_cols_array()).collect(),
+            spheres: m
+                .transforms
+                .iter()
+                .map(|t| {
+                    let c = t.transform_point3(centre);
+                    let scale = t
+                        .x_axis
+                        .truncate()
+                        .length()
+                        .max(t.y_axis.truncate().length())
+                        .max(t.z_axis.truncate().length());
+                    [c.x, c.y, c.z, radius * scale]
+                })
+                .collect(),
+        });
+        for b in m.batches {
+            let indices = mesh::pack_indices(b);
+            if indices.is_empty() {
+                continue;
+            }
+            let (mut blo, mut bhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for p in &b.positions {
+                blo = blo.min(Vec3::from(*p));
+                bhi = bhi.max(Vec3::from(*p));
+            }
+            for t in m.transforms {
+                for i in 0..8 {
+                    let c = Vec3::new(
+                        if i & 1 == 0 { blo.x } else { bhi.x },
+                        if i & 2 == 0 { blo.y } else { bhi.y },
+                        if i & 4 == 0 { blo.z } else { bhi.z },
+                    );
+                    let w = t.transform_point3(c);
+                    lo = lo.min(w);
+                    hi = hi.max(w);
+                }
+            }
+            let mut load = |slot: usize, srgb: bool| -> Option<(String, bool)> {
+                let key = (
+                    b.material.textures[slot].as_deref()?.to_ascii_lowercase(),
+                    srgb,
+                );
+                files.entry(key.clone()).or_insert_with(|| {
+                    // Kept only if it reads as a texture.
+                    textures(&key.0).filter(|bytes| fnv_dds::Dds::parse(bytes).is_ok())
+                });
+                Some(key)
+            };
+            let (diffuse, normal) = (load(0, true), load(1, false));
+            prepared.push(Prepared {
+                set: sets.len() - 1,
+                vertices: mesh::pack_vertices(b),
+                indices,
+                params: material_params(b),
+                diffuse,
+                normal,
+                blend: b
+                    .material
+                    .alpha
+                    .filter(|a| a.blend())
+                    .map(|a| (a.src(), a.dst())),
+            });
+        }
+    }
+    if prepared.is_empty() {
+        (lo, hi) = (Vec3::ZERO, Vec3::ZERO);
+    }
+    PreparedModel {
+        sets,
+        batches: prepared,
+        files,
+        bounds_min: lo,
+        bounds_max: hi,
+    }
+}
+
 /// Size of `Frame` in frame.wgsl: two matrices and eleven vectors.
 const FRAME_BYTES: usize = 64 * 2 + 16 * 11;
 
@@ -604,114 +729,48 @@ impl Renderer {
         textures: &mut TextureSource<'_>,
         gpu_driven: bool,
     ) -> Model {
+        self.upload_on(prepare(meshes, textures), gpu_driven)
+    }
+
+    /// Send a prepared model to the GPU, on the best path the device
+    /// supports.
+    pub fn upload(&self, model: PreparedModel) -> Model {
+        self.upload_on(model, self.driven.is_some())
+    }
+
+    fn upload_on(&self, model: PreparedModel, gpu_driven: bool) -> Model {
         let device = &self.gpu.device;
-        let mut sets: Vec<InstanceSet> = Vec::new();
-        let mut prepared: Vec<Prepared> = Vec::new();
-        // Keyed by lowercase path and colour space.
-        let mut cache: HashMap<(String, bool), Option<GpuTexture>> = HashMap::new();
-        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for m in meshes {
-            if m.transforms.is_empty() {
-                continue;
-            }
-            // The mesh's bounding sphere, placed at every instance.
-            let (mut mlo, mut mhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            for p in m.batches.iter().flat_map(|b| &b.positions) {
-                mlo = mlo.min(Vec3::from(*p));
-                mhi = mhi.max(Vec3::from(*p));
-            }
-            let centre = if mlo.x <= mhi.x {
-                (mlo + mhi) / 2.0
-            } else {
-                Vec3::ZERO
-            };
-            let radius = m
-                .batches
-                .iter()
-                .flat_map(|b| &b.positions)
-                .map(|p| Vec3::from(*p).distance(centre))
-                .fold(0.0f32, f32::max);
-            sets.push(InstanceSet {
-                buffer: None,
-                matrices: m.transforms.iter().map(|t| t.to_cols_array()).collect(),
-                spheres: m
-                    .transforms
-                    .iter()
-                    .map(|t| {
-                        let c = t.transform_point3(centre);
-                        let scale = t
-                            .x_axis
-                            .truncate()
-                            .length()
-                            .max(t.y_axis.truncate().length())
-                            .max(t.z_axis.truncate().length());
-                        [c.x, c.y, c.z, radius * scale]
-                    })
-                    .collect(),
-                first_visible: Cell::new(0),
-                visible: Cell::new(m.transforms.len() as u32),
-                holds_all: Cell::new(true),
-            });
-            for b in m.batches {
-                let indices = mesh::pack_indices(b);
-                if indices.is_empty() {
-                    continue;
-                }
-                let (mut blo, mut bhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-                for p in &b.positions {
-                    blo = blo.min(Vec3::from(*p));
-                    bhi = bhi.max(Vec3::from(*p));
-                }
-                for t in m.transforms {
-                    for i in 0..8 {
-                        let c = Vec3::new(
-                            if i & 1 == 0 { blo.x } else { bhi.x },
-                            if i & 2 == 0 { blo.y } else { bhi.y },
-                            if i & 4 == 0 { blo.z } else { bhi.z },
-                        );
-                        let w = t.transform_point3(c);
-                        lo = lo.min(w);
-                        hi = hi.max(w);
-                    }
-                }
-                let mut load = |slot: usize, srgb: bool| -> Option<(String, bool)> {
-                    let key = (
-                        b.material.textures[slot].as_deref()?.to_ascii_lowercase(),
-                        srgb,
-                    );
-                    cache.entry(key.clone()).or_insert_with(|| {
-                        let bytes = textures(&key.0)?;
-                        let dds = fnv_dds::Dds::parse(&bytes).ok()?;
-                        Some(texture::upload(
-                            device,
-                            &self.gpu.queue,
-                            self.gpu.bc_textures,
-                            &dds,
-                            srgb,
-                            if srgb { "diffuse" } else { "normal" },
-                        ))
-                    });
-                    Some(key)
-                };
-                let (diffuse, normal) = (load(0, true), load(1, false));
-                prepared.push(Prepared {
-                    set: sets.len() - 1,
-                    vertices: mesh::pack_vertices(b),
-                    indices,
-                    params: material_params(b),
-                    diffuse,
-                    normal,
-                    blend: b
-                        .material
-                        .alpha
-                        .filter(|a| a.blend())
-                        .map(|a| (a.src(), a.dst())),
+        let cache: HashMap<(String, bool), Option<GpuTexture>> = model
+            .files
+            .into_iter()
+            .map(|(key, bytes)| {
+                let texture = bytes.and_then(|bytes| {
+                    let dds = fnv_dds::Dds::parse(&bytes).ok()?;
+                    Some(texture::upload(
+                        device,
+                        &self.gpu.queue,
+                        self.gpu.bc_textures,
+                        &dds,
+                        key.1,
+                        if key.1 { "diffuse" } else { "normal" },
+                    ))
                 });
-            }
-        }
-        if prepared.is_empty() {
-            (lo, hi) = (Vec3::ZERO, Vec3::ZERO);
-        }
+                (key, texture)
+            })
+            .collect();
+        let mut sets: Vec<InstanceSet> = model
+            .sets
+            .into_iter()
+            .map(|set| InstanceSet {
+                buffer: None,
+                first_visible: Cell::new(0),
+                visible: Cell::new(set.matrices.len() as u32),
+                holds_all: Cell::new(true),
+                matrices: set.matrices,
+                spheres: set.spheres,
+            })
+            .collect();
+        let prepared = model.batches;
         let driven = match &self.driven {
             Some(path) if gpu_driven => self.finish_driven(path, &sets, &prepared, &cache),
             _ => None,
@@ -726,8 +785,8 @@ impl Renderer {
             driven,
             sets,
             drawn: Cell::new(ModelStats::default()),
-            bounds_min: lo,
-            bounds_max: hi,
+            bounds_min: model.bounds_min,
+            bounds_max: model.bounds_max,
         }
     }
 

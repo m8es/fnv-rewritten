@@ -37,8 +37,8 @@ use fnv_install::{Install, InstallPaths};
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
 use fnv_render::{
-    png, Camera, CloudLayer, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera, Renderer,
-    Sky, Target,
+    png, Camera, CloudLayer, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera,
+    PreparedModel, Renderer, Sky, Target,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -420,7 +420,9 @@ fn exterior_sky(
     ))
 }
 
-fn build_model(r: &Renderer, src: &Source) -> Model {
+/// Pack the scene's meshes and read its texture files: all the CPU and
+/// disk work of loading, done off the window's thread.
+fn prepare_model(src: &Source) -> PreparedModel {
     let identity = [fnv_render::camera::Mat4::IDENTITY];
     let transforms: Vec<Vec<fnv_render::camera::Mat4>> = src
         .instanced
@@ -442,8 +444,12 @@ fn build_model(r: &Renderer, src: &Source) -> Model {
             transforms: t,
         });
     }
+    fnv_render::prepare(&meshes, &mut |tex| read_texture(src, tex))
+}
+
+fn build_model(r: &Renderer, src: &Source) -> Model {
     load_clouds(r, src);
-    r.load_instanced(&meshes, &mut |tex| read_texture(src, tex))
+    r.upload(prepare_model(src))
 }
 
 /// A texture by its path, with or without the `textures\\` prefix.
@@ -636,7 +642,7 @@ struct App {
     src: Option<Source>,
     /// The scene being loaded on a worker thread, so the window opens and
     /// stays responsive meanwhile.
-    loading: Option<std::sync::mpsc::Receiver<Result<Source, String>>>,
+    loading: Option<std::sync::mpsc::Receiver<Result<(Source, PreparedModel), String>>>,
     light: Lighting,
     title: String,
     live: Option<Live>,
@@ -723,8 +729,8 @@ impl App {
         let (Some(rx), Some(l)) = (&self.loading, &mut self.live) else {
             return true;
         };
-        let src = match rx.try_recv() {
-            Ok(Ok(src)) => src,
+        let (src, prepared) = match rx.try_recv() {
+            Ok(Ok(loaded)) => loaded,
             Ok(Err(e)) => {
                 self.error = Some(e);
                 return false;
@@ -737,7 +743,8 @@ impl App {
         };
         self.loading = None;
         let t = Instant::now();
-        l.model = build_model(&l.renderer, &src);
+        load_clouds(&l.renderer, &src);
+        l.model = l.renderer.upload(prepared);
         log!("uploaded to the GPU in {:.2?}", t.elapsed());
         self.home = OrbitCamera::framing(l.model.bounds_min, l.model.bounds_max);
         self.camera = self.home;
@@ -913,7 +920,10 @@ fn run() -> Result<(), String> {
         .name("scene loader".into())
         .spawn(move || {
             // The receiver is gone if the window was closed first.
-            let _ = tx.send(load_source(&loader_args));
+            let _ = tx.send(load_source(&loader_args).map(|src| {
+                let prepared = prepare_model(&src);
+                (src, prepared)
+            }));
         })
         .map_err(|e| e.to_string())?;
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
