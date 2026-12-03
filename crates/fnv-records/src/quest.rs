@@ -4,7 +4,8 @@
 //!
 //! * `SCRI` quest script, `DATA` (8 bytes: flags u8, priority u8, 2 unused,
 //!   delay between script runs f32; 2 bytes, flags and priority, in older
-//!   records), `CTDA` conditions on the quest itself (before any stage).
+//!   records), `CTDA` conditions on the quest itself (before any stage);
+//!   `CTDA` after a `QSDT` are that log entry's conditions.
 //! * `INDX` (i16) starts a stage. Each `QSDT` (flags u8) starts a log entry
 //!   of that stage; its `CNAM` is the journal text and `SCHR`/`SCDA`/`SCTX`
 //!   /`SCRO`/`SCRV` its result script.
@@ -22,7 +23,10 @@ use fnv_esm::{Error, GlobalFormId, Record, Result, Subrecord};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LogEntry {
+    /// Bit 0: logging this entry completes the quest; bit 1: fails it.
     pub flags: u8,
+    /// The entry is logged only if these hold (checked on the player).
+    pub conditions: Vec<Condition>,
     pub text: Option<String>,
     /// Result script, run when the entry is logged. Its form references
     /// are local to the plugin the record came from.
@@ -93,8 +97,13 @@ impl Quest {
                     _ => return Err(orphan("QUST/DATA")),
                 },
                 b"CTDA" => {
-                    if matches!(at, Context::Quest) {
-                        q.conditions.push(Condition::parse(owner, s)?);
+                    let condition = Condition::parse(owner, s)?;
+                    let entry = q.stages.last_mut().and_then(|st| st.entries.last_mut());
+                    match (&at, entry) {
+                        (Context::Quest, _) => q.conditions.push(condition),
+                        (Context::Stage, Some(entry)) => entry.conditions.push(condition),
+                        // Objective target conditions are not kept yet.
+                        _ => {}
                     }
                 }
                 b"INDX" => {

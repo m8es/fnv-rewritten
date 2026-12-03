@@ -790,6 +790,7 @@ fn quests_group_stages_entries_and_objectives() {
     );
     let e = &q.stages[0].entries[0];
     assert_eq!((e.flags, e.text.as_deref()), (1, Some("Found the ghouls.")));
+    assert_eq!(e.conditions.len(), 1, "the CTDA after QSDT belongs to the entry");
     let script = e.result.as_ref().unwrap();
     assert_eq!(
         (script.bytecode.len(), script.source.as_deref()),
