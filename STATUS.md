@@ -32,7 +32,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
       NVSE opcodes; run it over every script in FalloutNV.esm + DLC without unknown opcodes.
 - [x] `fnv-bsa`: BSA v104 reader (folder/file hash tables, compressed files, embedded names flag),
       with an `esmdump`-style `bsadump` CLI.
-- [ ] `fnv-vfs`: virtual file system: BSAs in load order, loose files override, archive invalidation.
+- [x] `fnv-vfs`: virtual file system: BSAs in load order, loose files override, archive invalidation.
 - [ ] 🏁 **Milestone 1 (data layer)**: `fnvtool` CLI that loads FalloutNV.esm + all DLC + BSAs and
       prints any record by EditorID or FormID with resolved overrides, and extracts any asset path.
 - [ ] `fnv-nif`: NIF 20.2.0.7 reader (header, block types used by FNV meshes: NiNode, NiTriShape,
@@ -92,3 +92,7 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
   archives). Empty files in compressed archives are a bare zero size with no zlib stream
   (menus\do_not_delete.txt). Verified Fallout - Misc, Update, GunRunnersArsenal - Main (641 files).
   Follow-up: benchmark std-only inflate against miniz_oxide for texture streaming.
+- 2026-12-03: `fnv-vfs`: INI `SArchiveList` archives, then plugin-owned archives (`Name.bsa`,
+  `Name - *.bsa`) in load order, then loose files (bInvalidateOlderFiles=1 behaviour). Shipped
+  Fallout_default.ini lists 6 archives; Update.bsa and Fallout - Invalidation.bsa come from the user's
+  My Games\FalloutNV\Fallout.ini, so tools must read that file when present.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fnv-esm", "crates/esmdump", "crates/fnv-script", "crates/fnv-bsa", "crates/bsadump"]
+members = ["crates/fnv-esm", "crates/fnv-script", "crates/fnv-bsa", "crates/fnv-vfs", "crates/esmdump", "crates/bsadump"]
 
 [workspace.package]
 edition = "2021"

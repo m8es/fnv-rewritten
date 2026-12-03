@@ -1,0 +1,9 @@
+[package]
+name = "fnv-vfs"
+description = "Virtual file system: BSA archives in load order with loose-file overrides"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+fnv-bsa = { path = "../fnv-bsa" }
