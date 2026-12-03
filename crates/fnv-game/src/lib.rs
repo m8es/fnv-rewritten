@@ -36,10 +36,11 @@
 
 pub mod commands;
 pub mod references;
+pub mod reputation;
 
 use fnv_esm::script::{EmbeddedScript, ScriptRef};
 use fnv_esm::{FormId, GlobalFormId, LoadOrder, RecordType};
-use fnv_records::{Condition, Global, Operand, Quest};
+use fnv_records::{Condition, GameSetting, Global, Operand, Quest, Reputation};
 use fnv_script::program::Program;
 use fnv_script::registry::{Dispatcher, Registry, Variables};
 use fnv_script::vm::{Locals, Machine, Outcome, RunError};
@@ -199,6 +200,9 @@ pub struct Game<'a> {
     commands: Rc<Registry<Game<'a>>>,
     conditions: HashMap<u32, ConditionFn>,
     globals: HashMap<GlobalFormId, f32>,
+    /// Numeric game settings the load order defines, by lower-case name.
+    settings: HashMap<String, f32>,
+    reputations: HashMap<GlobalFormId, reputation::ReputationState>,
     quests: HashMap<GlobalFormId, QuestState>,
     /// Placed references scripts have asked about or changed.
     refs: HashMap<GlobalFormId, references::RefState>,
@@ -224,6 +228,8 @@ impl<'a> Game<'a> {
             commands: Rc::new(registry),
             conditions,
             globals: HashMap::new(),
+            settings: HashMap::new(),
+            reputations: HashMap::new(),
             quests: HashMap::new(),
             refs: HashMap::new(),
             frames: Vec::new(),
@@ -239,6 +245,19 @@ impl<'a> Game<'a> {
                     RecordType::Glob => {
                         let g = Global::parse(r, owner)?;
                         game.globals.insert(owner.resolve(r.form_id), g.value);
+                    }
+                    RecordType::Gmst => {
+                        let g = GameSetting::parse(r, owner)?;
+                        if let Some(v) = g.as_f32() {
+                            game.settings.insert(g.editor_id.to_ascii_lowercase(), v);
+                        }
+                    }
+                    RecordType::Repu => {
+                        let rep = Reputation::parse(r, owner)?;
+                        game.reputations.insert(
+                            owner.resolve(r.form_id),
+                            reputation::ReputationState::new(rep.max),
+                        );
                     }
                     RecordType::Qust => {
                         let def = Quest::parse(r, owner)?;
@@ -312,6 +331,12 @@ impl<'a> Game<'a> {
 
     pub fn set_global_value(&mut self, id: GlobalFormId, value: f32) -> bool {
         self.globals.get_mut(&id).map(|g| *g = value).is_some()
+    }
+
+    /// A numeric game setting from the load order (`name` in lower
+    /// case). Settings only the executable defines are not known here.
+    pub fn setting_f32(&self, name: &str) -> Option<f32> {
+        self.settings.get(name).copied()
     }
 
     /// Number of commands with an implementation.

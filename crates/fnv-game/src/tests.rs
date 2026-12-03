@@ -19,6 +19,8 @@ const DISABLE: u16 = 0x100C;
 const UNLOCK: u16 = 0x100D;
 const SET_DESTROYED: u16 = 0x100E;
 const LOCK: u16 = 0x100F;
+const ADD_REPUTATION: u16 = 0x1010;
+const REMOVE_REPUTATION_EXACT: u16 = 0x1011;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -29,6 +31,7 @@ const DOOR_REF: u32 = 0x840;
 const PARENT_REF: u32 = 0x850;
 const CHILD_REF: u32 = 0x860;
 const CRATE_REF: u32 = 0x870;
+const REPUTATION: u32 = 0x880;
 
 fn tables() -> ExeTables {
     let cmd = |opcode: u16, name: &str, types: &[u32]| RawCommand {
@@ -65,6 +68,8 @@ fn tables() -> ExeTables {
         (UNLOCK, "UnLock", &[]),
         (SET_DESTROYED, "SetDestroyed", &[1]),
         (LOCK, "Lock", &[1]),
+        (ADD_REPUTATION, "AddReputation", &[0, 1, 1]),
+        (REMOVE_REPUTATION_EXACT, "RemoveReputationExact", &[0, 1, 1]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -180,9 +185,11 @@ fn condition(at_least: bool, value: f32, opcode: u16, params: [u32; 2], or_next:
 /// * quest B (not started): stage 20 with an entry whose result is
 ///   `SetStage A 20`; stage 30 without entries; stage 40 moving
 ///   objectives 10 and 20; stage 50 changing the references below; stage
-///   60 failing the quest;
+///   60 failing the quest; stage 70 changing the reputation below;
 /// * a door reference with a level-50 lock, a parent reference that starts
 ///   disabled, its "opposite" child, and a plain crate reference.
+/// * a reputation with a maximum of 4, and the game setting
+///   `fReputationBumpMinor` = 2.5.
 fn load_order() -> LoadOrder {
     let mut slsd = 1u32.to_le_bytes().to_vec();
     slsd.extend_from_slice(&[0; 20]);
@@ -256,6 +263,16 @@ fn load_order() -> LoadOrder {
         &result50,
         &[DOOR_REF, PARENT_REF, CHILD_REF, CRATE_REF],
     ));
+    // Stage 70: fame bumps of sizes 1, 2 and 9, an infamy bump of size 2,
+    // then 1 fame removed.
+    let mut result70 = call(ADD_REPUTATION, &[1], &[1, 1]);
+    result70.extend(call(ADD_REPUTATION, &[1], &[1, 2]));
+    result70.extend(call(ADD_REPUTATION, &[1], &[1, 9]));
+    result70.extend(call(ADD_REPUTATION, &[1], &[0, 2]));
+    result70.extend(call(REMOVE_REPUTATION_EXACT, &[1], &[1, 1]));
+    b.extend(sub(b"INDX", &70i16.to_le_bytes()));
+    b.extend(sub(b"QSDT", &[0]));
+    b.extend(script_subs(&result70, &[REPUTATION]));
     // Stage 60: its entry fails the quest.
     b.extend(sub(b"INDX", &60i16.to_le_bytes()));
     b.extend(sub(b"QSDT", &[2]));
@@ -288,6 +305,15 @@ fn load_order() -> LoadOrder {
     xesp.extend_from_slice(&[1, 0, 0, 0]);
     file.extend(record(b"ACHR", CHILD_REF, &sub(b"XESP", &xesp)));
     file.extend(record(b"REFR", CRATE_REF, &[]));
+    file.extend(record(
+        b"REPU",
+        REPUTATION,
+        &sub(b"DATA", &4.0f32.to_le_bytes()),
+    ));
+    // The plugin sets the size-2 bump; the size-1 bump is the executable's.
+    let mut gmst = sub(b"EDID", b"fReputationBumpMinor\0");
+    gmst.extend(sub(b"DATA", &2.5f32.to_le_bytes()));
+    file.extend(record(b"GMST", 0x890, &gmst));
     let mut lo = LoadOrder::new();
     lo.add("Game.esm", Plugin::from_bytes(file).unwrap())
         .unwrap();
@@ -302,7 +328,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 14, "every named command the table has");
+    assert_eq!(g.command_count(), 16, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -565,4 +591,37 @@ fn completing_and_failing() {
     assert!(g.set_quest_delay(A, 0.5));
     assert_eq!(g.quest(A).unwrap().delay, Some(0.5));
     assert!(!g.complete_quest(GlobalFormId(0xDEAD)));
+}
+
+#[test]
+fn reputation() {
+    use crate::reputation::Standing;
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let rep = GlobalFormId(REPUTATION);
+    let values = |g: &Game<'_>| {
+        let r = g.reputation(rep).unwrap();
+        (r.fame, r.infamy)
+    };
+    assert_eq!(
+        (g.reputation(rep).unwrap().max, values(&g)),
+        (4.0, (0.0, 0.0))
+    );
+    assert_eq!(g.reputation_bump(1), Some(1.0));
+    assert_eq!(g.reputation_bump(2), Some(2.5), "from the plugin's setting");
+    assert_eq!((g.reputation_bump(3), g.reputation_bump(0)), (None, None));
+
+    // Fame +1 +2.5, size 9 ignored; infamy +2.5; fame -1.
+    assert!(g.set_stage(B, 70));
+    assert_eq!(values(&g), (2.5, 2.5));
+    assert!(g.missing.is_empty());
+
+    // Adding stops at the maximum and removing at zero.
+    assert!(g.add_reputation(rep, Standing::Fame, 10.0));
+    assert!(g.remove_reputation(rep, Standing::Infamy, 10.0));
+    assert_eq!(values(&g), (4.0, 0.0));
+    // Each only checks its own limit.
+    assert!(g.add_reputation(rep, Standing::Infamy, -1.0));
+    assert_eq!(values(&g), (4.0, -1.0));
+    assert!(!g.add_reputation(GlobalFormId(0xDEAD), Standing::Fame, 1.0));
 }

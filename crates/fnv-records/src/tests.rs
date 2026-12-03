@@ -324,6 +324,9 @@ fn fuzz_parsers_never_panic() {
     talk.extend(sub(b"PRKF", &[]));
     let mut wrld = sub(b"EDID", b"World\0");
     wrld.extend(sub(b"CNAM", &0x0D0Du32.to_le_bytes()));
+    let mut repu = sub(b"EDID", b"RepTown\0");
+    repu.extend(sub(b"FULL", b"Town\0"));
+    repu.extend(sub(b"DATA", &15.0f32.to_le_bytes()));
     let bases: Vec<(&[u8; 4], Vec<u8>)> = vec![
         (b"STAT", stat),
         (b"REFR", refr),
@@ -335,6 +338,7 @@ fn fuzz_parsers_never_panic() {
         (b"TXST", txst),
         (b"WRLD", wrld),
         (b"GMST", gmst),
+        (b"REPU", repu),
         (b"GLOB", glob),
         (b"WEAP", weap),
         (b"AMMO", items.clone()),
@@ -369,6 +373,7 @@ fn fuzz_parsers_never_panic() {
             let _ = Weather::parse(r, p);
             let _ = Climate::parse(r, p);
             let _ = GameSetting::parse(r, p);
+            let _ = Reputation::parse(r, p);
             let _ = Global::parse(r, p);
             let _ = Weapon::parse(r, p);
             let _ = Ammo::parse(r, p);
@@ -390,6 +395,23 @@ fn fuzz_parsers_never_panic() {
             Ok(())
         });
     });
+}
+
+#[test]
+fn reputation() {
+    let mut b = sub(b"EDID", b"RepTown\0");
+    b.extend(sub(b"FULL", b"Town\0"));
+    b.extend(sub(b"DATA", &15.0f32.to_le_bytes()));
+    let lo = load(&[record(b"REPU", 0, 0x0100_0800, &b)]);
+    let (p, r) = first(&lo);
+    let rep = Reputation::parse(&r, p).unwrap();
+    assert_eq!(
+        (rep.editor_id.as_deref(), rep.name.as_deref(), rep.max),
+        (Some("RepTown"), Some("Town"), 15.0)
+    );
+    let lo = load(&[record(b"REPU", 0, 0x0100_0800, &sub(b"DATA", &[0; 8]))]);
+    let (p, r) = first(&lo);
+    assert!(Reputation::parse(&r, p).is_err());
 }
 
 #[test]

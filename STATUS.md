@@ -33,8 +33,17 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - [x] Reference state (`fnv_game::references`): Enable/Disable/GetDisabled with enable parents,
       SetDestroyed/GetDestroyed, Lock/UnLock/GetLocked/GetLockLevel; `XLOC` and the destroyed flag on `Placed`.
 - [x] CompleteQuest, SetQuestDelay; failing a quest (stage entry flag) follows the original's rules.
-- [ ] Commands next, by use in stage results: player state (RewardXP, AddReputation, AddItem/RemoveItem/
-      GetItemCount), GetScriptVariable; `fnvtool scripts --missing`
+- [x] Reputation state (`fnv_game::reputation`, `REPU` records, numeric GMSTs in `Game`): AddReputation,
+      RemoveReputation, AddReputationExact, RemoveReputationExact.
+- [ ] **Needs the owner (ask with the next milestone message):** executable defaults of game settings that
+      FalloutNV.esm does not override. The executable's code is Steam-encrypted on disk, so they cannot be read
+      from the file. First needed: `fReputationBumpMinor`, `fReputationBumpAverage`, `fReputationBumpMajor`,
+      `fReputationBumpVeryMajor` (in the original game's console: `GetGS fReputationBumpMinor` ...). Until then
+      AddReputation/RemoveReputation of sizes 2-5 change nothing and count as unimplemented (65 stage calls).
+      Longer term: a way to dump every setting default once on the owner's PC.
+- [ ] RewardXP: the experience routine (multipliers, level-up) is not identified in the reference yet.
+- [ ] Commands next, by use in stage results: AddItem/RemoveItem/GetItemCount (inventories), GetScriptVariable,
+      GetReputation/SetReputation (rules to verify); `fnvtool scripts --missing`
       over the load order; quest script scheduling (delay, GameMode each interval); NVSE `while`/arrays/strings
       per docs/fnvse64.md.
 - [ ] Conditions with a subject (run-on reference), so GetDisabled/GetLocked/GetDestroyed/GetLockLevel work
@@ -351,3 +360,8 @@ Current phase: **P1, data layer**. 🏁 marks milestones the owner tests on thei
 - 2026-12-03: CompleteQuest and SetQuestDelay. There is no FailQuest command in the executable; quests fail
   only through a log entry's flag. Failing sets both the failed and completed flags and is ignored on a
   completed quest (so an entry flagged complete+fail completes). All-stages run: 80 commands / 741 calls left.
+- 2026-12-03: Reputation. REPU DATA is one float (maximum; 13 in FalloutNV.esm, all with a name). Fame is
+  type 1, infamy type 0, any other type fails the command. Adding clamps only to the maximum, removing only
+  to 0. Sized bumps (1-5) read fReputationBumpVeryMinor/Minor/Average/Major/VeryMajor; none of these are GMST
+  records in FalloutNV.esm, and only VeryMinor's executable default (1.0) is known. FalloutNV.exe's .text is
+  encrypted on disk (Steam), so setting defaults cannot be extracted from code.

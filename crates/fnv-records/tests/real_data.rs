@@ -188,6 +188,7 @@ fn every_game_setting_and_global_parses() {
     let p = lo.plugin(0).unwrap();
     let (mut settings, mut letters, mut globals) =
         (0, std::collections::BTreeMap::new(), Vec::new());
+    let mut reputations = 0;
     p.plugin
         .for_each_record(|_, r| {
             match r.record_type() {
@@ -203,6 +204,11 @@ fn every_game_setting_and_global_parses() {
                     );
                 }
                 RecordType::Glob => globals.push(Global::parse(r, p)?),
+                RecordType::Repu => {
+                    let rep = fnv_records::Reputation::parse(r, p)?;
+                    assert!(rep.max > 0.0 && rep.name.is_some(), "{rep:?}");
+                    reputations += 1;
+                }
                 _ => {}
             }
             Ok(())
@@ -212,6 +218,7 @@ fn every_game_setting_and_global_parses() {
         "{settings} game settings by type letter {letters:?}, {} globals",
         globals.len()
     );
+    assert_eq!(reputations, 13);
     // The ESM overrides 648 of the settings; the rest live in the executable.
     assert!(settings >= 600 && globals.len() >= 200);
     let hour = globals
