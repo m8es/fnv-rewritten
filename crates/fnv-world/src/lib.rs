@@ -14,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod animated;
 pub mod scene;
 pub mod sky;
 pub mod terrain;

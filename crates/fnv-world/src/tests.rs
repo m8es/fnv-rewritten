@@ -364,3 +364,165 @@ fn editor_markers_are_recognised_like_the_game_does() {
     assert!(is_marker(id(0x0050_0000), T::Idlm, Some("idle.nif")));
     assert!(!is_marker(id(0x3B), T::Misc, Some("MarkerX.nif")));
 }
+
+/// A door mesh built in memory: a still "Frame" triangle and a "Leaf"
+/// node (one unit along X) holding a triangle, with an "Open" clip that
+/// turns the leaf a quarter about Z over two seconds.
+fn door_mesh() -> fnv_nif::Nif {
+    use fnv_nif::anim::{ControlledBlock, ControllerSequence, Curve, Key, KeyKind, Keyframes};
+    use fnv_nif::anim::{RotationKeys, TransformInterpolator};
+    use fnv_nif::*;
+    let tri = Block::GeometryData(GeometryData {
+        vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        triangles: vec![[0, 1, 2]],
+        ..Default::default()
+    });
+    let av = |name: u32, translation: [f32; 3]| AvObject {
+        net: ObjectNet {
+            name: Some(name),
+            ..Default::default()
+        },
+        transform: Transform {
+            translation,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let shape = |name| {
+        Block::Geometry(Geometry {
+            strips: false,
+            av: av(name, [0.0; 3]),
+            data: Some(3),
+            skin: None,
+        })
+    };
+    let node = |name, translation, children| {
+        Block::Node(Node {
+            kind: "NiNode".into(),
+            av: av(name, translation),
+            children,
+            effects: Vec::new(),
+            extra: Vec::new(),
+        })
+    };
+    let z = |end: f32| Curve {
+        kind: KeyKind::Linear,
+        keys: vec![
+            Key {
+                time: 0.0,
+                value: 0.0,
+                in_tangent: 0.0,
+                out_tangent: 0.0,
+                tbc: [0.0; 3],
+            },
+            Key {
+                time: 2.0,
+                value: end,
+                in_tangent: 0.0,
+                out_tangent: 0.0,
+                tbc: [0.0; 3],
+            },
+        ],
+    };
+    let keys = Keyframes {
+        rotation: RotationKeys::Xyz(Box::new([z(0.0), z(0.0), z(std::f32::consts::FRAC_PI_2)])),
+        translation: Curve::default(),
+        scale: Curve::default(),
+    };
+    Nif {
+        header: Header {
+            version: VERSION_20_2_0_7,
+            user_version: 11,
+            bs_version: 34,
+            author: String::new(),
+            process_script: String::new(),
+            export_script: String::new(),
+            block_types: Vec::new(),
+            strings: ["Root", "Frame", "Leaf", "Open"].map(String::from).to_vec(),
+        },
+        blocks: vec![
+            node(0, [0.0; 3], vec![1, 2]),
+            shape(1),
+            node(2, [1.0, 0.0, 0.0], vec![4]),
+            tri,
+            shape(2),
+            Block::ControllerSequence(ControllerSequence {
+                name: Some(3),
+                blocks: vec![ControlledBlock {
+                    interpolator: Some(6),
+                    controller: None,
+                    priority: 0,
+                    node_name: Some(2),
+                    property_type: None,
+                    controller_type: None,
+                    controller_id: None,
+                    interpolator_id: None,
+                }],
+                weight: 1.0,
+                text_keys: None,
+                cycle: 2,
+                frequency: 1.0,
+                start: 0.0,
+                stop: 2.0,
+                manager: None,
+                accum_root: None,
+                notes: Vec::new(),
+            }),
+            Block::TransformInterpolator(TransformInterpolator {
+                translation: None,
+                rotation: None,
+                scale: None,
+                data: Some(7),
+            }),
+            Block::Keyframes(keys),
+        ],
+        roots: vec![0],
+    }
+}
+
+#[test]
+fn animated_meshes_pose_their_moving_parts() {
+    use crate::animated::AnimatedMesh;
+    let mesh = AnimatedMesh::new(door_mesh()).expect("the clip moves geometry");
+    assert_eq!((mesh.still.len(), mesh.parts.len()), (1, 1));
+    assert!(mesh.has_clip("open") && !mesh.has_clip("Close"));
+    assert_eq!(mesh.clip_length("Open"), Some(2.0));
+    let corner = |pose: &[fnv_nif::Xf]| pose[0].point([1.0, 0.0, 0.0]);
+    let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+    // At rest the leaf's corner is one unit further along X; fully open it
+    // has turned a quarter about the hinge at (1, 0, 0).
+    assert!(close(corner(&mesh.pose(None, 0.0)), [2.0, 0.0, 0.0]));
+    assert!(close(
+        corner(&mesh.pose(Some("Open"), 0.0)),
+        [2.0, 0.0, 0.0]
+    ));
+    assert!(close(
+        corner(&mesh.pose(Some("Open"), 2.0)),
+        [1.0, 1.0, 0.0]
+    ));
+    // Held at the end, and an unknown clip is rest.
+    assert!(close(
+        corner(&mesh.pose(Some("open"), 9.0)),
+        [1.0, 1.0, 0.0]
+    ));
+    assert!(close(
+        corner(&mesh.pose(Some("Spin"), 1.0)),
+        [2.0, 0.0, 0.0]
+    ));
+
+    // In the world: a placement turned a quarter (engine convention: +X
+    // goes to -Y) and moved, after the open pose.
+    let at = transform::Placement::new(
+        [100.0, 0.0, 0.0],
+        [0.0, 0.0, std::f32::consts::FRAC_PI_2],
+        2.0,
+        false,
+    );
+    let open = &mesh.pose(Some("Open"), 2.0)[0];
+    let placed = at.then(open);
+    assert!(close(
+        placed.point([1.0, 0.0, 0.0]),
+        at.point(open.point([1.0, 0.0, 0.0]))
+    ));
+    assert!((placed.scale - 2.0).abs() < 1e-6);
+}

@@ -195,7 +195,14 @@ fn indexes_the_game_and_assembles_cells() {
     assert!(terrain.len() >= 4 && seams >= 2);
 
     // Assemble the interior with the most references.
-    let vfs = fnv_vfs::Vfs::for_game(&dir, &[], &names).unwrap();
+    // Every archive in the folder, as the game's INI lists the vanilla ones.
+    let archives: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.to_ascii_lowercase().ends_with(".bsa"))
+        .collect();
+    let vfs = fnv_vfs::Vfs::for_game(&dir, &archives, &names).unwrap();
     let busiest = *idx
         .interiors()
         .iter()
@@ -221,6 +228,26 @@ fn indexes_the_game_and_assembles_cells() {
     );
     assert!(stats.references > 0);
     assert!(stats.skipped_markers > 0, "interiors are full of X markers");
+    // The house door at (-17, 1) swings: it is drawn as its still part and
+    // a moving leaf, whose placement the cell lists.
+    let door_cell = idx
+        .exterior(edids["wastelandnv"], -17, 1)
+        .expect("a cell at (-17, 1)");
+    let scene = scene::assemble_cell(&lo, &idx, &vfs, &cache, door_cell).unwrap();
+    eprintln!("{} animated objects at (-17, 1)", scene.animated.len());
+    let door = scene
+        .animated
+        .iter()
+        .find(|a| a.reference == fnv_esm::GlobalFormId(0x0010_6372))
+        .expect("the house door is animated");
+    assert!(door.mesh.has_clip("Open") && !door.parts.is_empty());
+    for &(group, at) in &door.parts {
+        assert!(scene.groups[group].placements.len() > at);
+    }
+    let open = door.mesh.pose(Some("Open"), 10.0);
+    let rest = door.mesh.pose(None, 0.0);
+    assert!(open != rest, "the Open clip moves the leaf");
+
     // Goodsprings' persistent references include markers (X markers, the
     // map marker): they must not be drawn.
     let (_, gs_stats) = scene::assemble(&lo, &idx, &vfs, &cache, gs).unwrap();

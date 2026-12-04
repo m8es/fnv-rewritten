@@ -1,5 +1,6 @@
 //! Scene assembly: a cell's references, resolved to meshes and placed.
 
+use crate::animated::AnimatedMesh;
 use crate::transform::Placement;
 use crate::CellIndex;
 use fnv_esm::{GlobalFormId, LoadOrder, RecordType};
@@ -84,6 +85,9 @@ fn has_model(t: RecordType) -> bool {
 #[derive(Default)]
 pub struct MeshCache {
     meshes: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Vec<Batch>>>>>,
+    /// Meshes with moving parts, split (see [`AnimatedMesh`]); `None` for
+    /// one that has no clips moving geometry, or is missing or broken.
+    animated: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<AnimatedMesh>>>>,
 }
 
 impl MeshCache {
@@ -114,6 +118,25 @@ impl MeshCache {
         };
         lock().entry(key).or_insert(loaded).clone()
     }
+
+    /// The mesh at `path` split into still and moving parts, if any of its
+    /// clips moves geometry. Missing or broken meshes give `None` (the
+    /// plain [`MeshCache::get`] reports them).
+    pub fn get_animated(&self, vfs: &Vfs, path: &str) -> Option<std::sync::Arc<AnimatedMesh>> {
+        let key = path.to_ascii_lowercase();
+        let lock = || self.animated.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(hit) = lock().get(&key) {
+            return hit.clone();
+        }
+        let loaded = vfs
+            .read(&key)
+            .ok()
+            .flatten()
+            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
+            .and_then(AnimatedMesh::new)
+            .map(std::sync::Arc::new);
+        lock().entry(key).or_insert(loaded).clone()
+    }
 }
 
 fn place(batch: &Batch, p: &Placement) -> Batch {
@@ -142,29 +165,124 @@ pub fn assemble_instanced(
     cache: &MeshCache,
     cell: GlobalFormId,
 ) -> fnv_esm::Result<(Vec<Instanced>, AssemblyStats)> {
+    let scene = assemble_cell(lo, index, vfs, cache, cell)?;
+    Ok((scene.groups, scene.stats))
+}
+
+/// A placed door whose leaf can swing: which group and placement draws
+/// each moving part.
+#[derive(Debug, Clone)]
+pub struct Animated {
+    pub reference: GlobalFormId,
+    pub mesh: std::sync::Arc<AnimatedMesh>,
+    /// Where the reference stands.
+    pub placement: Placement,
+    /// For each of the mesh's moving parts: (index into
+    /// [`CellScene::groups`], index into that group's placements).
+    pub parts: Vec<(usize, usize)>,
+}
+
+/// A cell ready to draw: meshes with their placements, and the placed
+/// objects among them that move.
+pub struct CellScene {
+    pub groups: Vec<Instanced>,
+    pub animated: Vec<Animated>,
+    pub stats: AssemblyStats,
+}
+
+/// As [`assemble_instanced`], and doors whose meshes have an `Open` clip
+/// are drawn as their still part plus one placement per moving part (at
+/// rest, closed), listed in [`CellScene::animated`] so they can be moved.
+pub fn assemble_cell(
+    lo: &LoadOrder,
+    index: &CellIndex,
+    vfs: &Vfs,
+    cache: &MeshCache,
+    cell: GlobalFormId,
+) -> fnv_esm::Result<CellScene> {
     let mut groups: std::collections::BTreeMap<String, Instanced> =
         std::collections::BTreeMap::new();
     let mut stats = AssemblyStats::default();
-    for &(_, loc) in index.refs(cell) {
+    // (reference, mesh, placement, (group key, placement index) per part)
+    let mut animated = Vec::new();
+    let mut add = |key: String, path: &str, batches, placement| {
+        let group = groups.entry(key).or_insert_with(|| Instanced {
+            path: path.to_ascii_lowercase(),
+            batches,
+            placements: Vec::new(),
+        });
+        group.placements.push(placement);
+        group.placements.len() - 1
+    };
+    for &(reference, loc) in index.refs(cell) {
         stats.references += 1;
-        let Some((path, placement)) = resolve(lo, loc, &mut stats)? else {
+        let Some(found) = resolve(lo, loc, &mut stats)? else {
             continue;
         };
+        let path = found.path.to_ascii_lowercase();
+        let doors = found.kind == RecordType::Door;
+        if let Some(mesh) = doors
+            .then(|| cache.get_animated(vfs, &path))
+            .flatten()
+            .filter(|m| m.has_clip("Open"))
+        {
+            add(
+                format!("{path}|still"),
+                &path,
+                mesh.still.clone(),
+                found.placement,
+            );
+            let rest = mesh.pose(None, 0.0);
+            let parts = mesh
+                .parts
+                .iter()
+                .zip(&rest)
+                .enumerate()
+                .map(|(i, (batches, xf))| {
+                    let key = format!("{path}|{i}");
+                    let at = add(
+                        key.clone(),
+                        &path,
+                        batches.clone(),
+                        found.placement.then(xf),
+                    );
+                    (key, at)
+                })
+                .collect::<Vec<_>>();
+            animated.push((reference, mesh, found.placement, parts));
+            stats.placed += 1;
+            continue;
+        }
         let Some(mesh) = cache.get(vfs, &path, &mut stats) else {
             continue;
         };
-        groups
-            .entry(path.to_ascii_lowercase())
-            .or_insert_with(|| Instanced {
-                path: path.to_ascii_lowercase(),
-                batches: mesh,
-                placements: Vec::new(),
-            })
-            .placements
-            .push(placement);
+        add(path.clone(), &path, mesh, found.placement);
         stats.placed += 1;
     }
-    Ok((groups.into_values().collect(), stats))
+    let keys: Vec<&String> = groups.keys().collect();
+    let group_of = |key: &String| keys.binary_search(&key).unwrap_or(0);
+    let animated = animated
+        .into_iter()
+        .map(|(reference, mesh, placement, parts)| Animated {
+            reference,
+            mesh,
+            placement,
+            parts: parts.iter().map(|(k, at)| (group_of(k), *at)).collect(),
+        })
+        .collect();
+    Ok(CellScene {
+        groups: groups.into_values().collect(),
+        animated,
+        stats,
+    })
+}
+
+/// What a reference draws.
+struct Resolved {
+    path: String,
+    placement: Placement,
+    /// The base object's record type.
+    kind: RecordType,
 }
 
 /// A reference's mesh path and placement, or `None` if it draws nothing.
@@ -172,7 +290,7 @@ fn resolve(
     lo: &LoadOrder,
     loc: fnv_esm::load_order::RecordLocation,
     stats: &mut AssemblyStats,
-) -> fnv_esm::Result<Option<(String, Placement)>> {
+) -> fnv_esm::Result<Option<Resolved>> {
     let (owner, rec) = lo.record_at(loc)?;
     let placed = Placed::parse(&rec, owner)?;
     if placed.deleted || placed.initially_disabled {
@@ -199,10 +317,11 @@ fn resolve(
         return Ok(None);
     };
     let actor = matches!(rec.record_type(), RecordType::Achr | RecordType::Acre);
-    Ok(Some((
+    Ok(Some(Resolved {
         path,
-        Placement::new(placed.position, placed.rotation, placed.scale, actor),
-    )))
+        placement: Placement::new(placed.position, placed.rotation, placed.scale, actor),
+        kind: base.record_type(),
+    }))
 }
 
 /// A light placed in a cell.
@@ -272,13 +391,13 @@ pub fn assemble(
     let mut stats = AssemblyStats::default();
     for &(_, loc) in index.refs(cell) {
         stats.references += 1;
-        let Some((path, p)) = resolve(lo, loc, &mut stats)? else {
+        let Some(found) = resolve(lo, loc, &mut stats)? else {
             continue;
         };
-        let Some(mesh) = cache.get(vfs, &path, &mut stats) else {
+        let Some(mesh) = cache.get(vfs, &found.path, &mut stats) else {
             continue;
         };
-        out.extend(mesh.iter().map(|b| place(b, &p)));
+        out.extend(mesh.iter().map(|b| place(b, &found.placement)));
         stats.placed += 1;
     }
     Ok((out, stats))
