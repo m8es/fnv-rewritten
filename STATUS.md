@@ -311,8 +311,8 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          Next: sample poses on worker threads without per-frame allocation (clip lookups and
          pose vectors are allocated per actor per frame now) and batch every actor's skinning
          into one dispatch, which idle each actor plays (AI packages, `IDLE` records), then
-         movement. Rigid worn items: the game attaches them by their root's `Prn` string (the
-         bone name, `NiStringExtraData`); use it instead of the head-slot rule.
+         movement. Head parts and hair carry a root `Prn` string naming their bone (`Bip01
+         Head`); hats have none (placed by their slot): attach unskinned parts by `Prn` first.
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.
