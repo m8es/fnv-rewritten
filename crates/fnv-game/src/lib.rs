@@ -251,6 +251,10 @@ pub struct Game<'a> {
     player_xp: i32,
     /// The player's notes, in the order they were added.
     player_notes: Vec<GlobalFormId>,
+    /// Factions' relations with other factions, read from the record the
+    /// first time a script changes one: (other faction, disposition
+    /// modifier, combat reaction).
+    faction_relations: HashMap<GlobalFormId, Vec<(GlobalFormId, i32, u32)>>,
     /// The quest the player's Pip-Boy shows as active (`ForceActiveQuest`).
     active_quest: Option<GlobalFormId>,
     /// How many actors of each base have died.
@@ -323,6 +327,7 @@ impl<'a> Game<'a> {
             player_xp: 0,
             player_notes: Vec::new(),
             active_quest: None,
+            faction_relations: HashMap::new(),
             dead_counts: HashMap::new(),
             essential_bases: HashMap::new(),
             ref_scripts: HashMap::new(),

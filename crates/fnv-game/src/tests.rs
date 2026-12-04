@@ -551,7 +551,12 @@ fn load_order() -> LoadOrder {
         &sub(b"DATA", &[0, 2, 2, 1, 0]),
     ));
     file.extend(record(b"FACT", TOWN_FACTION, &[]));
-    file.extend(record(b"FACT", GANG_FACTION, &[]));
+    // The gang has a relation with the town: disposition -20, neutral
+    // (XNAM: faction, modifier, combat reaction).
+    let mut xnam = TOWN_FACTION.to_le_bytes().to_vec();
+    xnam.extend_from_slice(&(-20i32).to_le_bytes());
+    xnam.extend_from_slice(&0u32.to_le_bytes());
+    file.extend(record(b"FACT", GANG_FACTION, &sub(b"XNAM", &xnam)));
     // The plugin sets the size-2 bump; the size-1 bump is the executable's.
     let mut gmst = sub(b"EDID", b"fReputationBumpMinor\0");
     gmst.extend(sub(b"DATA", &2.5f32.to_le_bytes()));
@@ -858,6 +863,34 @@ fn resetting_and_choosing_the_active_quest() {
     assert_eq!(g.active_quest(), None);
     g.force_active_quest(B);
     assert_eq!(g.active_quest(), Some(B));
+}
+
+#[test]
+fn faction_relations_change_as_scripts_say() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let (town, gang) = (GlobalFormId(TOWN_FACTION), GlobalFormId(GANG_FACTION));
+    assert_eq!(
+        (g.fight_reaction(town, gang), g.fight_reaction(gang, town)),
+        (0, 0)
+    );
+    // Allies, the town a friend.
+    g.set_fight_reaction(town, gang, 3);
+    g.set_fight_reaction(gang, town, 2);
+    assert_eq!(
+        (g.fight_reaction(town, gang), g.fight_reaction(gang, town)),
+        (3, 2)
+    );
+    // Neutral again: the gang's own relation stays (with its modifier);
+    // the town's added one is set to neutral.
+    g.set_fight_reaction(gang, town, 0);
+    g.set_fight_reaction(town, gang, 0);
+    assert_eq!(g.fight_reaction(gang, town), 0);
+    assert_eq!(g.faction_relations[&gang], [(town, -20, 0)]);
+    assert_eq!(g.faction_relations[&town], [(gang, 0, 0)]);
+    // A neutral reaction is not added where there was none.
+    g.set_fight_reaction(town, GlobalFormId(0x1234), 0);
+    assert_eq!(g.faction_relations[&town].len(), 1);
 }
 
 #[test]
@@ -1966,6 +1999,8 @@ fn actor_states_notes_doors_and_karma() {
     assert!(!g.actor(id(VICTIM)).unwrap().unconscious);
     assert!(g.actor(id(CORPSE)).unwrap().unconscious);
     assert!(!g.set_restrained(id(BOX), true));
+    assert!(g.set_ghost(id(VICTIM), true) && g.actor(id(VICTIM)).unwrap().ghost);
+    assert!(!g.set_ghost(id(BOX), true));
 
     // A note is given once.
     g.drain_events();

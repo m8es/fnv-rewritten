@@ -1115,3 +1115,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   that the game has open) are shown fully open when their cell arrives. Activating a door that leads
   nowhere swings it in the game's state (open if closed, closed if open, as the original's door
   activation does); doors that lead somewhere stay as they are.
+- 2026-12-04: `SetGhost`, `SetAlly`, `SetEnemy`. Faction combat reactions are 0 neutral, 1 enemy,
+  2 ally, 3 friend; changing one keeps a record relation's disposition modifier, and a neutral
+  reaction is never added as a new relation (as the original's `SetFightReaction`).

@@ -54,6 +54,7 @@
 //! | `ref.SetRestrained flag` / `ref.SetUnconscious flag` | see [`crate::actors`]; conditions `GetRestrained`, `GetUnconscious` |
 //! | `AddNote note` / `GetHasNote note` | the player's notes |
 //! | `ResetQuest quest` / `ForceActiveQuest quest` | see [`Game::reset_quest`] / the Pip-Boy's active quest |
+//! | `ref.SetGhost flag`, `SetAlly a b [f f]`, `SetEnemy a b [n n]` | see [`crate::actors`] |
 //! | `RewardKarma amount` | see [`Game::reward_karma`] |
 //! | `ref.GetOpenState` / `ref.SetOpenState flag` | open (1) or closed (3); see [`crate::references`] |
 //! | `SetEssential base flag` | the essential flag of an actor base (flag > 0 sets it) |
@@ -81,7 +82,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 88] {
+fn table<'a>() -> [Command<'a>; 91] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -138,6 +139,9 @@ fn table<'a>() -> [Command<'a>; 88] {
         ("ResetQuest", reset_quest, None),
         ("ForceActiveQuest", force_active_quest, None),
         ("RewardKarma", reward_karma, None),
+        ("SetGhost", set_ghost, None),
+        ("SetAlly", set_ally, None),
+        ("SetEnemy", set_enemy, None),
         ("GetHasNote", get_has_note, Some(c_get_has_note)),
         ("MoveToMarker", move_to, None),
         ("GetSelf", get_self, None),
@@ -1093,6 +1097,44 @@ fn reset_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
 fn force_active_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let quest = quest_arg(g, call)?;
     g.force_active_quest(quest);
+    Some(0.0)
+}
+
+fn set_ghost(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let on = g.arg_number(call.script, call.args.first())? > 0.0;
+    if let Some(id) = g.target(call.on) {
+        g.set_ghost(id, on);
+    }
+    Some(0.0)
+}
+
+/// Two factions and two optional flags.
+fn faction_pair(
+    g: &mut Game<'_>,
+    call: &CallSite<'_>,
+) -> Option<(GlobalFormId, GlobalFormId, bool, bool)> {
+    let a = g.arg_form(call.script, call.args.first())?;
+    let b = g.arg_form(call.script, call.args.get(1))?;
+    let mut flags = [false; 2];
+    for (flag, arg) in flags.iter_mut().zip(call.args.iter().skip(2)) {
+        *flag = g.arg_number(call.script, Some(arg))? != 0.0;
+    }
+    Some((a, b, flags[0], flags[1]))
+}
+
+fn set_ally(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let (a, b, a_friend, b_friend) = faction_pair(g, call)?;
+    // Reactions: 2 ally, 3 friend.
+    g.set_fight_reaction(a, b, if a_friend { 3 } else { 2 });
+    g.set_fight_reaction(b, a, if b_friend { 3 } else { 2 });
+    Some(0.0)
+}
+
+fn set_enemy(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let (a, b, a_neutral, b_neutral) = faction_pair(g, call)?;
+    // Reactions: 1 enemy, 0 neutral.
+    g.set_fight_reaction(a, b, if a_neutral { 0 } else { 1 });
+    g.set_fight_reaction(b, a, if b_neutral { 0 } else { 1 });
     Some(0.0)
 }
 

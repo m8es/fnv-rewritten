@@ -32,6 +32,11 @@
 //!   knock it out (any non-zero flag), read back by the `GetRestrained` /
 //!   `GetUnconscious` conditions (0 for anything not an actor). Their
 //!   effect on movement and AI belongs to the AI, which is not built yet.
+//! * `SetGhost flag`: nothing can hurt the actor (any flag above 0).
+//! * Faction relations: `SetAlly a b [a-friend] [b-friend]` makes each
+//!   faction the other's ally (or friend, with the flag); `SetEnemy a b
+//!   [a-neutral] [b-neutral]` makes them enemies (or neutral). A relation
+//!   already in a faction's record keeps its disposition modifier.
 //! * Karma: `RewardKarma amount` (see [`Game::reward_karma`]).
 //! * Notes: `AddNote note` gives the player a note (a second time changes
 //!   nothing); `GetHasNote note` is 1 once the player has it, whatever it is
@@ -59,7 +64,7 @@ use crate::events::Event;
 use crate::script_events::ScriptEvent;
 use crate::Game;
 use fnv_esm::{GlobalFormId, RecordType};
-use fnv_records::{Creature, Npc, Perk};
+use fnv_records::{Creature, Faction, Npc, Perk};
 
 /// Script-visible state of one actor.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -83,6 +88,8 @@ pub struct ActorState {
     pub restrained: bool,
     /// Knocked out by a script (`SetUnconscious`).
     pub unconscious: bool,
+    /// Nothing can hurt it (`SetGhost`).
+    pub ghost: bool,
 }
 
 impl ActorState {
@@ -168,6 +175,57 @@ impl Game<'_> {
     /// `SetRestrained`. False if `id` is not an actor.
     pub fn set_restrained(&mut self, id: GlobalFormId, on: bool) -> bool {
         self.actor(id).map(|a| a.restrained = on).is_some()
+    }
+
+    /// `SetGhost`. False if `id` is not an actor.
+    pub fn set_ghost(&mut self, id: GlobalFormId, on: bool) -> bool {
+        self.actor(id).map(|a| a.ghost = on).is_some()
+    }
+
+    /// A faction's relations with others, read from its record on first
+    /// use (none for a form that is not a faction).
+    fn relations(&mut self, faction: GlobalFormId) -> &mut Vec<(GlobalFormId, i32, u32)> {
+        let lo = self.lo;
+        self.faction_relations.entry(faction).or_insert_with(|| {
+            lo.get(faction)
+                .ok()
+                .flatten()
+                .filter(|(_, rec)| rec.record_type() == RecordType::Fact)
+                .and_then(|(owner, rec)| Faction::parse(&rec, owner).ok())
+                .map(|f| {
+                    f.relations
+                        .iter()
+                        .map(|r| (r.faction, r.modifier, r.combat_reaction))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+    }
+
+    /// How `faction` fights `other`: 0 neutral, 1 enemy, 2 ally, 3 friend
+    /// (its record's relation, then what scripts set).
+    pub fn fight_reaction(&mut self, faction: GlobalFormId, other: GlobalFormId) -> u32 {
+        self.relations(faction)
+            .iter()
+            .find(|r| r.0 == other)
+            .map_or(0, |r| r.2)
+    }
+
+    /// Set how `faction` fights `other`, as the original does: an existing
+    /// relation keeps its disposition modifier; a new one (made only for a
+    /// reaction other than neutral) starts at 0.
+    pub fn set_fight_reaction(
+        &mut self,
+        faction: GlobalFormId,
+        other: GlobalFormId,
+        reaction: u32,
+    ) {
+        let relations = self.relations(faction);
+        match relations.iter_mut().find(|r| r.0 == other) {
+            Some(r) => r.2 = reaction,
+            None if reaction != 0 => relations.push((other, 0, reaction)),
+            None => {}
+        }
     }
 
     /// `SetUnconscious`. False if `id` is not an actor.
