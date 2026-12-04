@@ -367,6 +367,12 @@ pub enum Block {
     /// `NiTransformData` / `NiKeyframeData`.
     Keyframes(crate::anim::Keyframes),
     TextKeys(crate::anim::TextKeys),
+    /// `NiStringExtraData`: a named string (string table indices), e.g.
+    /// a mesh's link to its physics file.
+    StringExtra {
+        name: Option<u32>,
+        value: Option<u32>,
+    },
     /// `NiSkinInstance` / `BSDismemberSkinInstance`.
     SkinInstance(crate::skin::SkinInstance),
     SkinData(crate::skin::SkinData),
@@ -425,6 +431,7 @@ impl Block {
             Block::SplineBasis(_) => "NiBSplineBasisData",
             Block::Keyframes(_) => "NiTransformData",
             Block::TextKeys(_) => "NiTextKeyExtraData",
+            Block::StringExtra { .. } => "NiStringExtraData",
             Block::SkinInstance(s) if !s.body_parts.is_empty() => "BSDismemberSkinInstance",
             Block::SkinInstance(_) => "NiSkinInstance",
             Block::SkinData(_) => "NiSkinData",
@@ -484,6 +491,10 @@ impl Block {
                 Block::Keyframes(crate::anim::Keyframes::parse(&mut r)?)
             }
             "NiTextKeyExtraData" => Block::TextKeys(crate::anim::TextKeys::parse(&mut r)?),
+            "NiStringExtraData" => Block::StringExtra {
+                name: r.string()?,
+                value: r.string()?,
+            },
             "NiSkinInstance" => {
                 Block::SkinInstance(crate::skin::SkinInstance::parse(&mut r, false)?)
             }

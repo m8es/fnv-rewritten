@@ -993,3 +993,50 @@ fn skeletons_pose_children_with_their_parents() {
     assert!(skeleton.bind_posed(&missing, &pose).is_none());
     assert!(skeleton.bind(&missing).is_none());
 }
+
+#[test]
+fn root_strings_are_found_by_exact_name() {
+    // A root node (stream 34: four flag bytes) with extra data blocks 1, 2.
+    let mut root = words(&[I(0), I(2), I(1), I(2), I(-1)]);
+    root.extend_from_slice(&[0, 0, 0, 0]);
+    root.extend(words(&[
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(1.0),
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(1.0),
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(1.0),
+        F(1.0),
+        I(0),
+        I(-1),
+        I(0),
+        I(0),
+    ]));
+    let nif = Nif::parse(&file(
+        &[
+            ("NiNode", root),
+            ("NiStringExtraData", words(&[I(1), I(2)])),
+            ("NiStringExtraData", words(&[I(3), I(4)])),
+        ],
+        &[
+            "Scene Root",
+            "HDT Skinned Mesh Physics Object",
+            "nvse\\plugins\\cape.xml",
+            "Prn",
+            "Bip01 Head",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(
+        nif.root_string("HDT Skinned Mesh Physics Object"),
+        Some("nvse\\plugins\\cape.xml")
+    );
+    assert_eq!(nif.root_string("Prn"), Some("Bip01 Head"));
+    assert_eq!(nif.root_string("hdt skinned mesh physics object"), None);
+}

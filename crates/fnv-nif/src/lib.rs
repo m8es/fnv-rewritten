@@ -301,6 +301,24 @@ impl Nif {
     pub fn block(&self, index: u32) -> Option<&Block> {
         self.blocks.get(index as usize)
     }
+
+    /// The value of the `NiStringExtraData` named `name` (exactly) in the
+    /// first root node's extra data list.
+    pub fn root_string(&self, name: &str) -> Option<&str> {
+        let Some(Block::Node(root)) = self.roots.first().and_then(|&r| self.block(r)) else {
+            return None;
+        };
+        root.av
+            .net
+            .extra_data
+            .iter()
+            .find_map(|&i| match self.block(i)? {
+                Block::StringExtra { name: n, value } if self.string(*n) == Some(name) => {
+                    self.string(*value)
+                }
+                _ => None,
+            })
+    }
 }
 
 #[cfg(test)]

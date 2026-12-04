@@ -144,8 +144,9 @@ to reach them.
       design in docs/physics.md). Steps: 1. read the format (started: `fnv-physics::xml`, a small
       fuzzed XML reader, and `fnv-physics::smp`, the `<system>` with defaults, `template`,
       `extends`, bones, per-vertex/per-triangle shapes, generic/stiff-spring/cone-twist constraints
-      and groups; next: `pattern`/`repeat` macros, `<shape>` reference shapes, the NIF note
-      `HDT Skinned Mesh Physics Object` and the `defaultBBPs.xml` fallback, the plugin's INI); 2.
+      and groups; `Nif::root_string` reads the NIF note `HDT Skinned Mesh Physics Object` (all
+      20,746 game meshes still parse with `NiStringExtraData` decoded); next: `pattern`/`repeat`
+      macros, `<shape>` reference shapes, the `defaultBBPs.xml` fallback, the plugin's INI); 2.
       bodies from skeleton + worn meshes, merging an item's own bones into the skeleton; 3. the
       solver; 4. collisions; 5. wind, resets, limits, worker threads, benchmark; 6. placed objects,
       first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
@@ -310,7 +311,8 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          Next: sample poses on worker threads without per-frame allocation (clip lookups and
          pose vectors are allocated per actor per frame now) and batch every actor's skinning
          into one dispatch, which idle each actor plays (AI packages, `IDLE` records), then
-         movement.
+         movement. Rigid worn items: the game attaches them by their root's `Prn` string (the
+         bone name, `NiStringExtraData`); use it instead of the head-slot rule.
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.
