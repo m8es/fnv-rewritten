@@ -143,3 +143,291 @@ fn alpha_flags_give_blend_factors() {
     };
     assert_eq!(odd.src(), BlendFactor::One);
 }
+
+/// Little-endian bytes of a list of 32-bit values.
+fn words(v: &[Word]) -> Vec<u8> {
+    v.iter()
+        .flat_map(|w| match *w {
+            Word::I(i) => i.to_le_bytes(),
+            Word::F(f) => f.to_le_bytes(),
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+enum Word {
+    I(i32),
+    F(f32),
+}
+use Word::{F, I};
+
+/// A file from blocks and strings, with block 0 as the root.
+fn file(blocks: &[(&str, Vec<u8>)], strings: &[&str]) -> Vec<u8> {
+    file_of_stream(34, blocks, strings)
+}
+
+/// The same, for a given Bethesda stream version.
+fn file_of_stream(bs_version: u32, blocks: &[(&str, Vec<u8>)], strings: &[&str]) -> Vec<u8> {
+    let mut f = b"Gamebryo File Format, Version 20.2.0.7\n".to_vec();
+    f.extend_from_slice(&VERSION_20_2_0_7.to_le_bytes());
+    f.push(1);
+    f.extend_from_slice(&11u32.to_le_bytes());
+    f.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+    f.extend_from_slice(&bs_version.to_le_bytes());
+    for s in ["\0", "\0", "\0"] {
+        f.push(s.len() as u8);
+        f.extend_from_slice(s.as_bytes());
+    }
+    f.extend_from_slice(&(blocks.len() as u16).to_le_bytes());
+    for (kind, _) in blocks {
+        f.extend(sized(kind));
+    }
+    for i in 0..blocks.len() {
+        f.extend_from_slice(&(i as u16).to_le_bytes());
+    }
+    for (_, b) in blocks {
+        f.extend_from_slice(&(b.len() as u32).to_le_bytes());
+    }
+    f.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+    f.extend_from_slice(&64u32.to_le_bytes());
+    for s in strings {
+        f.extend(sized(s));
+    }
+    f.extend_from_slice(&0u32.to_le_bytes()); // groups
+    for (_, b) in blocks {
+        f.extend_from_slice(b);
+    }
+    f.extend_from_slice(&1u32.to_le_bytes());
+    f.extend_from_slice(&0i32.to_le_bytes());
+    f
+}
+
+/// A door-like file: an "Open" clip turning node "Door" about Z from 0
+/// to -1.5 radians over one second with quadratic keys (flat tangents),
+/// and moving it up 10 units with linear keys; text keys start and end.
+fn animated_door() -> Vec<u8> {
+    let sequence = words(&[
+        I(0), // name: "Open"
+        I(1), // controlled blocks
+        I(1), // grow by
+        I(1), // interpolator
+        I(-1),
+    ])
+    .into_iter()
+    .chain([0u8]) // priority
+    .chain(words(&[I(1), I(-1), I(2), I(-1), I(-1)])) // node "Door", controller type
+    .chain(words(&[
+        F(1.0), // weight
+        I(3),   // text keys
+        I(2),   // clamp
+        F(1.0), // frequency
+        F(0.0),
+        F(1.0),
+        I(-1), // manager
+        I(-1), // accum root
+    ]))
+    .chain([0u8, 0]) // no notes
+    .collect();
+    let unset = F(f32::MAX);
+    let interpolator = words(&[
+        unset,
+        unset,
+        unset,
+        unset,
+        unset,
+        unset,
+        unset,
+        F(2.0), // scale set
+        I(2),   // data
+    ]);
+    let axis = |end: f32| {
+        vec![
+            I(2),
+            I(2), // quadratic
+            F(0.0),
+            F(0.0),
+            F(0.0),
+            F(0.0),
+            F(1.0),
+            F(end),
+            F(0.0),
+            F(0.0),
+        ]
+    };
+    let mut data = vec![I(1), I(4)];
+    data.extend(axis(0.0));
+    data.extend(axis(0.0));
+    data.extend(axis(-1.5));
+    data.extend([
+        I(2),
+        I(1), // linear translation
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(1.0),
+        F(0.0),
+        F(0.0),
+        F(10.0),
+    ]);
+    data.push(I(0)); // no scale keys
+    let text = words(&[I(-1), I(2), F(0.0), I(3), F(1.0), I(4)]);
+    file(
+        &[
+            ("NiControllerSequence", sequence),
+            ("NiTransformInterpolator", interpolator),
+            ("NiTransformData", words(&data)),
+            ("NiTextKeyExtraData", text),
+        ],
+        &["Open", "Door", "NiTransformController", "start", "end"],
+    )
+}
+
+#[test]
+fn reads_and_samples_an_animation_clip() {
+    let nif = Nif::parse(&animated_door()).unwrap();
+    let clips = nif.clips();
+    assert_eq!(clips.len(), 1);
+    let clip = &clips[0];
+    assert_eq!(
+        (clip.name, clip.start, clip.stop, clip.cycle),
+        ("Open", 0.0, 1.0, 2)
+    );
+    assert_eq!(clip.tracks.len(), 1);
+    let (node, interpolator) = clip.tracks[0];
+    assert_eq!(node, "Door");
+    let Block::TextKeys(t) = &nif.blocks[3] else {
+        panic!()
+    };
+    let names: Vec<_> = t.keys.iter().map(|(_, s)| nif.string(*s)).collect();
+    assert_eq!(names, [Some("start"), Some("end")]);
+
+    let angle = |time: f32| {
+        let m = nif.sample(interpolator, time).rotation.unwrap();
+        // The node's X axis, turned: (cos a, sin a).
+        m[1][0].atan2(m[0][0])
+    };
+    assert!(angle(0.0).abs() < 1e-6);
+    assert!((angle(1.0) + 1.5).abs() < 1e-5);
+    // Flat tangents: half way in time is half way in angle, and the curve
+    // eases in (a quarter of the way in time is less than a quarter).
+    assert!((angle(0.5) + 0.75).abs() < 1e-5);
+    assert!(angle(0.25) > -1.5 * 0.25);
+    // Past the end it holds.
+    assert!((angle(5.0) + 1.5).abs() < 1e-5);
+
+    let pose = nif.sample(interpolator, 0.5);
+    assert_eq!(pose.translation, Some([0.0, 0.0, 5.0]));
+    assert_eq!(pose.scale, Some(2.0), "the interpolator's own scale");
+}
+
+#[test]
+fn either_largest_float_marks_an_interpolator_value_unset() {
+    // Some meshes mark unset values with the most negative float.
+    let low = F(-f32::MAX);
+    let b = words(&[low, low, low, low, low, low, low, F(1.0), I(-1)]);
+    let nif = Nif::parse(&file(&[("NiTransformInterpolator", b)], &[])).unwrap();
+    let Block::TransformInterpolator(i) = &nif.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        (i.translation, i.rotation, i.scale),
+        (None, None, Some(1.0))
+    );
+    assert_eq!(nif.sample(i, 0.0).rotation, None);
+}
+
+#[test]
+fn quaternion_keys_turn_the_short_way() {
+    use crate::anim::quat_to_matrix;
+    // A quarter turn about Z, stored with the sign flipped: the same
+    // rotation; sampling must not go the long way round.
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let m = quat_to_matrix([h, 0.0, 0.0, h]);
+    assert!((m[1][0] - 1.0).abs() < 1e-6, "x turns to y");
+    // Keys of the wrong length still give a rotation.
+    let long = quat_to_matrix([2.0 * h, 0.0, 0.0, 2.0 * h]);
+    assert!(long
+        .iter()
+        .flatten()
+        .zip(m.iter().flatten())
+        .all(|(a, b)| (a - b).abs() < 1e-6));
+    assert_eq!(
+        quat_to_matrix([0.0; 4]),
+        quat_to_matrix([1.0, 0.0, 0.0, 0.0])
+    );
+    let mut data = vec![I(2), I(1), F(0.0), F(1.0), F(0.0), F(0.0), F(0.0)];
+    data.extend([F(1.0), F(-h), F(0.0), F(0.0), F(-h)]);
+    data.extend([I(0), I(0)]);
+    let nif = Nif::parse(&file(&[("NiTransformData", words(&data))], &[])).unwrap();
+    let Block::Keyframes(k) = &nif.blocks[0] else {
+        panic!()
+    };
+    let m = k.sample(0.5).rotation.unwrap();
+    let angle = m[1][0].atan2(m[0][0]);
+    assert!(
+        (angle - std::f32::consts::FRAC_PI_4).abs() < 1e-5,
+        "{angle}"
+    );
+}
+
+#[test]
+fn bad_key_types_are_errors() {
+    // Scale keys cannot be XYZ rotations; 9 is no key type at all.
+    for kind in [4, 9] {
+        let data = words(&[I(0), I(0), I(1), I(kind), F(0.0), F(1.0)]);
+        assert!(Nif::parse(&file(&[("NiTransformData", data)], &[])).is_err());
+    }
+}
+
+#[test]
+fn corrupted_animations_never_panic() {
+    fnv_testkit::fuzz(0xD00E, 30_000, &[animated_door()], |d| {
+        if let Ok(nif) = Nif::parse(&d) {
+            for clip in nif.clips() {
+                for (_, i) in &clip.tracks {
+                    for t in [-1.0, 0.0, 0.3, 1.0, 9.0] {
+                        let _ = nif.sample(i, t);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn older_meshes_store_node_flags_in_two_bytes() {
+    let node = |flags: &[u8]| {
+        let mut b = words(&[I(0), I(0), I(-1)]); // name, no extra data, no controller
+        b.extend_from_slice(flags);
+        b.extend(words(&[
+            F(1.0),
+            F(2.0),
+            F(3.0),
+            F(1.0),
+            F(0.0),
+            F(0.0),
+            F(0.0),
+            F(1.0),
+            F(0.0),
+            F(0.0),
+            F(0.0),
+            F(1.0),
+            F(1.0),
+            I(0),  // properties
+            I(-1), // collision
+            I(0),  // children
+            I(0),  // effects
+        ]));
+        b
+    };
+    let old = file_of_stream(21, &[("NiNode", node(&[1, 0]))], &["Box"]);
+    let nif = Nif::parse(&old).unwrap();
+    let Block::Node(n) = &nif.blocks[0] else {
+        panic!()
+    };
+    assert!(n.av.hidden());
+    assert_eq!(n.av.transform.translation, [1.0, 2.0, 3.0]);
+    // The same bytes in a current file are a decoding error.
+    assert!(Nif::parse(&file(&[("NiNode", node(&[1, 0]))], &["Box"])).is_err());
+}

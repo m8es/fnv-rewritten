@@ -13,6 +13,7 @@
 
 use std::fmt;
 
+pub mod anim;
 mod blocks;
 pub mod mesh;
 pub use blocks::*;
@@ -41,6 +42,11 @@ pub enum Error {
     BadBlockType {
         index: usize,
         type_index: u16,
+    },
+    /// An animation key type that is not 1-5, or XYZ rotation where it
+    /// cannot be.
+    BadKeyType {
+        kind: u32,
     },
 }
 
@@ -72,6 +78,7 @@ impl fmt::Display for Error {
             Error::BadBlockType { index, type_index } => {
                 write!(f, "block {index} has invalid type index {type_index}")
             }
+            Error::BadKeyType { kind } => write!(f, "invalid animation key type {kind}"),
         }
     }
 }

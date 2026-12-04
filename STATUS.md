@@ -171,10 +171,15 @@ to reach them.
 
 Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No loading screens"):
 
-- [ ] Door animation: read the door meshes' keyframe sequences (`NiControllerManager`,
-      `NiControllerSequence`, `NiTransformInterpolator`, `NiTransformData`, text keys) and play
-      `Open`/`Close` on placed doors when they are used; the viewer opens a door with Enter and goes
-      through once it is open.
+- [x] Door animation, step 1: read and sample the meshes' keyframe clips (`fnv_nif::anim`:
+      `NiControllerSequence`, `NiTransformInterpolator`, `NiTransformData`, text keys). All 2,424 clips in
+      the game's meshes sample to proper rotations; 94 door meshes have an `Open` clip.
+- [ ] Door animation, step 2: split a mesh into its still part and the nodes a clip moves (each part
+      in its node's space with the static chain above it).
+- [ ] Door animation, step 3: moving instances in the renderer (per-frame transforms without
+      re-uploading, with per-object motion vectors).
+- [ ] Door animation, step 4: placed doors play `Open`/`Close` when used; the viewer opens a door
+      with Enter and goes through once it is open.
 - [ ] Door-to-door transform: where an interior sits relative to the outside door (its door's
       position and rotation mapped onto the outside door, facing back), checked on real doors.
 - [ ] Portal: draw the interior through the open doorway with its own lighting and fog, clipped to
@@ -827,3 +832,17 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   saturate(N.L + 0.5) where N.L is at most 0.2 (so a dim highlight remains to N.L = -0.5). Toggles also
   holds: vertex colours on (x), fog on (y), alpha-test reference (w). Picture: more surfaces carry a
   highlight (their meshes had a dark specular colour), most visible on poles and the windmill.
+- 2026-12-04: Animation clips in meshes are read and sampled (`fnv_nif::anim`). Facts: a clip's
+  controlled block is interpolator, controller, priority (u8), then node name, property type, controller
+  type, controller ID and interpolator ID as string indices; after the stop time come the manager, the
+  accumulation root name and (streams 29+) a u16 count of note links. Interpolator fields hold +-FLT_MAX
+  when unset (both signs occur). Quadratic float keys are (time, value, in tangent, out tangent) and
+  play as Hermite curves from key 0's out tangent to key 1's in tangent. XYZ rotation keys combine as
+  a quaternion turning about X first, then Y, then Z (taken from a low-confidence part of the reference:
+  check that doors swing the right way). Key use in the game: XYZ quadratic 15,614, scale quadratic
+  11,112, linear moves 8,865, XYZ linear 1,816, quaternion linear 1,327, TBC under 200 of each kind
+  (sampled with Kochanek-Bartels tangents, an approximation), no quadratic quaternions. Also: 27
+  meshes (trigger boxes, interface tests) use older streams 14 and 21: node flags are u16, materials
+  carry ambient and diffuse first and no emissive multiplier, lighting shaders lack refraction
+  (stream 14) and parallax (before 25), unlit shaders lack falloff (before 27). One collision box is
+  file version 20.0.0.4 and is still not read. Every other mesh parses: 20,745 of 20,746.

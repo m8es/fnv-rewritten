@@ -44,7 +44,8 @@ impl Default for Transform {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AvObject {
     pub net: ObjectNet,
-    /// Bethesda stream version > 26 stores these as `u32`.
+    /// Stored as `u32` from Bethesda stream version 27 on, as `u16` before
+    /// (a few older meshes the game still ships, such as trigger boxes).
     pub flags: u32,
     pub transform: Transform,
     pub properties: Vec<u32>,
@@ -52,9 +53,13 @@ pub struct AvObject {
 }
 
 impl AvObject {
-    fn parse(r: &mut Reader) -> Result<Self> {
+    fn parse(r: &mut Reader, bs_version: u32) -> Result<Self> {
         let net = ObjectNet::parse(r)?;
-        let flags = r.u32()?;
+        let flags = if bs_version > 26 {
+            r.u32()?
+        } else {
+            u32::from(r.u16()?)
+        };
         let transform = Transform {
             translation: r.vec3()?,
             rotation: r.mat3()?,
@@ -351,6 +356,11 @@ pub enum Block {
     ShaderNoLighting(ShaderNoLighting),
     Texturing(Texturing),
     SourceTexture(SourceTexture),
+    ControllerSequence(crate::anim::ControllerSequence),
+    TransformInterpolator(crate::anim::TransformInterpolator),
+    /// `NiTransformData` / `NiKeyframeData`.
+    Keyframes(crate::anim::Keyframes),
+    TextKeys(crate::anim::TextKeys),
     Raw {
         kind: String,
         bytes: Vec<u8>,
@@ -394,15 +404,19 @@ impl Block {
             Block::ShaderNoLighting(_) => "BSShaderNoLightingProperty",
             Block::Texturing(_) => "NiTexturingProperty",
             Block::SourceTexture(_) => "NiSourceTexture",
+            Block::ControllerSequence(_) => "NiControllerSequence",
+            Block::TransformInterpolator(_) => "NiTransformInterpolator",
+            Block::Keyframes(_) => "NiTransformData",
+            Block::TextKeys(_) => "NiTextKeyExtraData",
             Block::Raw { kind, .. } => kind,
         }
     }
 
-    pub(crate) fn parse(kind: &str, bytes: &[u8], _header: &Header) -> Result<Block> {
+    pub(crate) fn parse(kind: &str, bytes: &[u8], header: &Header) -> Result<Block> {
         let mut r = Reader::new(bytes);
         let block = match kind {
             k if NODE_TYPES.contains(&k) => {
-                let av = AvObject::parse(&mut r)?;
+                let av = AvObject::parse(&mut r, header.bs_version)?;
                 let children = r.links()?;
                 let effects = r.links()?;
                 let extra = bytes[r.pos()..].to_vec();
@@ -416,7 +430,7 @@ impl Block {
                 })
             }
             "NiTriShape" | "NiTriStrips" => {
-                let av = AvObject::parse(&mut r)?;
+                let av = AvObject::parse(&mut r, header.bs_version)?;
                 let data = r.link()?;
                 let skin = r.link()?;
                 let n = r.u32()? as usize;
@@ -431,6 +445,16 @@ impl Block {
                     skin,
                 })
             }
+            "NiControllerSequence" => Block::ControllerSequence(
+                crate::anim::ControllerSequence::parse(&mut r, header.bs_version)?,
+            ),
+            "NiTransformInterpolator" => {
+                Block::TransformInterpolator(crate::anim::TransformInterpolator::parse(&mut r)?)
+            }
+            "NiTransformData" | "NiKeyframeData" => {
+                Block::Keyframes(crate::anim::Keyframes::parse(&mut r)?)
+            }
+            "NiTextKeyExtraData" => Block::TextKeys(crate::anim::TextKeys::parse(&mut r)?),
             "NiTriShapeData" => Block::GeometryData(GeometryData::parse_shape(&mut r)?),
             "NiTriStripsData" => Block::GeometryData(GeometryData::parse_strips(&mut r)?),
             "BSShaderPPLightingProperty" => {
@@ -444,10 +468,23 @@ impl Block {
                     env_map_scale: r.f32()?,
                     clamp_mode: r.u32()?,
                     texture_set: r.link()?,
-                    refraction_strength: r.f32()?,
-                    refraction_fire_period: r.i32()?,
-                    parallax_max_passes: r.f32()?,
-                    parallax_scale: r.f32()?,
+                    // Refraction from stream 15 on, parallax from 25 on.
+                    refraction_strength: if header.bs_version > 14 {
+                        r.f32()?
+                    } else {
+                        0.0
+                    },
+                    refraction_fire_period: if header.bs_version > 14 { r.i32()? } else { 0 },
+                    parallax_max_passes: if header.bs_version > 24 {
+                        r.f32()?
+                    } else {
+                        4.0
+                    },
+                    parallax_scale: if header.bs_version > 24 {
+                        r.f32()?
+                    } else {
+                        1.0
+                    },
                 })
             }
             "BSShaderTextureSet" => {
@@ -470,7 +507,12 @@ impl Block {
                 let _env_map_scale = r.f32()?;
                 let clamp_mode = r.u32()?;
                 let texture = r.sized_string()?;
-                let falloff = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+                // Older streams have no falloff: full opacity everywhere.
+                let falloff = if header.bs_version > 26 {
+                    [r.f32()?, r.f32()?, r.f32()?, r.f32()?]
+                } else {
+                    [0.0, 0.0, 1.0, 1.0]
+                };
                 Block::ShaderNoLighting(ShaderNoLighting {
                     net,
                     shader_flags,
@@ -549,12 +591,18 @@ impl Block {
             }
             "NiMaterialProperty" => {
                 ObjectNet::parse(&mut r)?;
+                // Streams up to 21 still store ambient and diffuse colours
+                // first, and no emissive multiplier.
+                let old = header.bs_version <= 21;
+                if old {
+                    r.take(24, "ambient and diffuse")?;
+                }
                 Block::Material(Material {
                     specular: r.vec3()?,
                     emissive: r.vec3()?,
                     glossiness: r.f32()?,
                     alpha: r.f32()?,
-                    emissive_multiplier: r.f32()?,
+                    emissive_multiplier: if old { 1.0 } else { r.f32()? },
                 })
             }
             _ => {

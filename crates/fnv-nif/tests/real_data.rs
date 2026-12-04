@@ -14,6 +14,7 @@ fn every_mesh_parses() {
     let mut decoded: BTreeMap<String, usize> = BTreeMap::new();
     let mut raw: BTreeMap<String, usize> = BTreeMap::new();
     let (mut files, mut failures, mut tris) = (0usize, Vec::new(), 0usize);
+    let mut unsupported = Vec::new();
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
         if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("bsa")) {
@@ -34,6 +35,11 @@ fn every_mesh_parses() {
                         }
                     }
                 }
+                // Older formats the game still ships a few of (one
+                // collision box); reported, not yet read.
+                Err(err @ fnv_nif::Error::UnsupportedVersion { .. }) => {
+                    unsupported.push(format!("{}: {err}", entry.path))
+                }
                 Err(err) => failures.push(format!("{}: {err}", entry.path)),
             }
         }
@@ -45,6 +51,7 @@ fn every_mesh_parses() {
     for f in failures.iter().take(15) {
         eprintln!("  {f}");
     }
+    eprintln!("{} in an older format: {unsupported:?}", unsupported.len());
     eprintln!("decoded: {decoded:?}");
     let mut raw: Vec<_> = raw.into_iter().collect();
     raw.sort_by_key(|r| std::cmp::Reverse(r.1));
@@ -164,4 +171,94 @@ fn flattened_bounds_match_record_bounds() {
     if !known_case {
         eprintln!("(wallDmg02.NIF not available; exact case skipped)");
     }
+}
+
+/// Every animation clip in the game's meshes samples to finite values and
+/// proper rotations; doors open with an `Open` clip. Prints how often each
+/// key kind is used, since quadratic quaternion and TBC keys are sampled
+/// approximately.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn every_animation_clip_samples() {
+    use fnv_nif::anim::RotationKeys;
+    let Some(dir) = std::env::var_os("FNV_DATA") else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let (mut clips, mut tracks, mut door_meshes, mut door_open) = (0usize, 0usize, 0usize, 0usize);
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("bsa")) {
+            continue;
+        }
+        let a = fnv_bsa::Archive::open(&p).unwrap();
+        for entry in a.entries().iter().filter(|e| e.path.ends_with(".nif")) {
+            let Ok(nif) = Nif::parse(&a.read(entry).unwrap()) else {
+                continue;
+            };
+            for b in &nif.blocks {
+                if let Block::Keyframes(k) = b {
+                    let rotation = match &k.rotation {
+                        RotationKeys::None => None,
+                        RotationKeys::Quaternion { kind, .. } => Some(format!("quat {kind:?}")),
+                        RotationKeys::Xyz(axes) => Some(format!("xyz {:?}", axes[2].kind)),
+                    };
+                    for k in rotation.into_iter().chain(
+                        [
+                            (!k.translation.keys.is_empty())
+                                .then(|| format!("move {:?}", k.translation.kind)),
+                            (!k.scale.keys.is_empty()).then(|| format!("scale {:?}", k.scale.kind)),
+                        ]
+                        .into_iter()
+                        .flatten(),
+                    ) {
+                        *kinds.entry(k).or_default() += 1;
+                    }
+                }
+            }
+            let found = nif.clips();
+            let is_door = entry.path.contains("door");
+            door_meshes += (is_door && !found.is_empty()) as usize;
+            door_open +=
+                (is_door && found.iter().any(|c| c.name.eq_ignore_ascii_case("open"))) as usize;
+            for clip in &found {
+                clips += 1;
+                *names.entry(clip.name.to_ascii_lowercase()).or_default() += 1;
+                assert!(
+                    clip.start.is_finite() && clip.stop.is_finite(),
+                    "{}",
+                    entry.path
+                );
+                for (_, i) in &clip.tracks {
+                    tracks += 1;
+                    for step in 0..=8 {
+                        let t = clip.start + (clip.stop - clip.start) * step as f32 / 8.0;
+                        let pose = nif.sample(i, t);
+                        if let Some(m) = pose.rotation {
+                            for (r, row) in m.iter().enumerate() {
+                                let len: f32 = row.iter().map(|v| v * v).sum();
+                                assert!(
+                                    (len - 1.0).abs() < 1e-3,
+                                    "{}: row {r} length {len}",
+                                    entry.path
+                                );
+                            }
+                        }
+                        assert!(pose
+                            .translation
+                            .is_none_or(|v| v.iter().all(|x| x.is_finite())));
+                        assert!(pose.scale.is_none_or(f32::is_finite));
+                    }
+                }
+            }
+        }
+    }
+    let mut names: Vec<_> = names.into_iter().collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.1));
+    eprintln!("{clips} clips, {tracks} tracks; door meshes with clips {door_meshes}, with Open {door_open}");
+    eprintln!("key kinds: {kinds:?}");
+    eprintln!("clip names (top 20): {:?}", &names[..names.len().min(20)]);
+    assert!(clips > 0 && door_open > 0);
 }
