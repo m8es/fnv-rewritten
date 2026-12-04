@@ -512,7 +512,8 @@ fn specular_needs_the_flag_and_the_mask() {
         let map = dds_1x1([128, 128, 255, mask]);
         let mut b = lit_wall();
         b.material.shader_flags = flags;
-        b.material.specular = [1.0; 3];
+        // Ignored, as in the game: the highlight takes the light's colour.
+        b.material.specular = [0.0; 3];
         b.material.glossiness = 50.0;
         let model = r.load_model(&[b], &mut |p| (p == "normals.dds").then(|| map.clone()));
         centre_red(&r, &model, &light)
@@ -524,6 +525,33 @@ fn specular_needs_the_flag_and_the_mask() {
     assert!(plain.abs_diff(170) <= 3, "plain {plain}");
     assert!(shiny.abs_diff(231) <= 3, "shiny {shiny}");
     assert_eq!(masked, plain, "mask 0 removes the highlight");
+}
+
+#[test]
+fn specular_fades_where_the_surface_turns_from_the_light() {
+    let Some(r) = renderer() else { return };
+    let map = dds_1x1([128, 128, 255, 255]);
+    // Glossiness 1: the highlight is N.H itself, so it is easy to predict.
+    let wall = |flags: u32| {
+        let mut b = lit_wall();
+        b.material.shader_flags = flags;
+        b.material.glossiness = 1.0;
+        r.load_model(&[b], &mut |p| (p == "normals.dds").then(|| map.clone()))
+    };
+    let (plain, shiny) = (wall(0), wall(1));
+    // The wall faces the camera (-X); light comes from behind it, grazing,
+    // so N.L is slightly negative: no diffuse light, but the game still
+    // draws a dimmed highlight down to N.L = -0.5.
+    let behind = |n_dot_l: f32| Lighting {
+        direction: glam::Vec3::new(n_dot_l, 0.0, (1.0 - n_dot_l * n_dot_l).sqrt()),
+        color: glam::Vec3::splat(0.5),
+        ambient: glam::Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let grazing = behind(-0.2);
+    assert!(centre_red(&r, &plain, &grazing) <= 1);
+    assert!(centre_red(&r, &shiny, &grazing) > 20, "dimmed highlight");
+    assert!(centre_red(&r, &shiny, &behind(-0.7)) <= 1, "gone past -0.5");
 }
 
 #[test]

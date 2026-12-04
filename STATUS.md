@@ -124,9 +124,10 @@ to reach them.
 - [ ] **Check the whole lit path against the game's shaders.** The compiled shader packages
       (`Data\Shaders\*.sdp` on the owner's PC; one is staged in the cloud at
       `/mnt/user-data/uploads/Data/Shaders/`, never to be committed) name every input and can be read
-      with a small DirectX 9 bytecode reader (kept outside the repository). Use them to settle, in this
-      order: how ambient, sun and vertex colour combine; fog; specular and gloss; the HDR/tone-map and
-      bloom shaders for the resolve pass; hair, skin and parallax variants later.
+      with a small DirectX 9 bytecode reader (kept outside the repository). Settled: how ambient, sun and
+      vertex colour combine (same as ours), fog (power curve, done), sun specular (done). Next: the
+      HDR/tone-map and bloom shaders for the resolve pass; point-light specular (the attenuation-map
+      passes have it, the per-pixel point-light passes do not); hair, skin and parallax variants later.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
       things move (animation, physics); a debug view of the extra targets in the viewer.
@@ -804,3 +805,10 @@ to reach them.
   without a model and idle markers. Their meshes (`markerx.nif` and others) ship in the archives with no
   `EditorMarker` node, so they would show once the persistent cell's references were drawn (9 in
   Goodsprings' cell, 91 in the busiest interior).
+- 2026-12-04: Sun specular as the game's lit shaders draw it: Blinn-Phong, half vector from the eye and
+  light directions, exponent = the material's glossiness (the "Toggles" constant's third value),
+  masked by the normal map's alpha, in the light's colour times the light's fourth value (the
+  material's specular colour is never used: no shader takes one), saturated, and faded by
+  saturate(N.L + 0.5) where N.L is at most 0.2 (so a dim highlight remains to N.L = -0.5). Toggles also
+  holds: vertex colours on (x), fog on (y), alpha-test reference (w). Picture: more surfaces carry a
+  highlight (their meshes had a dark specular colour), most visible on poles and the windmill.

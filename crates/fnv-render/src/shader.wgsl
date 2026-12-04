@@ -26,7 +26,8 @@ struct Material {
     // xy: texture coordinate offset (scrolling cloud layers), z: 1 = no fog,
     // w: 1 = sky dome (vertex colour holds horizon/lower/upper weights)
     uv: vec4<f32>,
-    // rgb: specular colour (0 = no highlight), a: glossiness exponent
+    // rgb: 1 = highlight on (the specular shader flag), 0 = off;
+    // a: glossiness exponent
     specular: vec4<f32>,
 };
 
@@ -151,10 +152,20 @@ fn fs_main(i: VsOut) -> FsOut {
                 lit = lit + base.rgb * light.color.rgb * (facing_it * fade);
             }
         }
-        if (diffuse > 0.0 && dot(material.specular.rgb, material.specular.rgb) > 0.0) {
+        // The sun's highlight as the game's shaders draw it: Blinn-Phong
+        // with the material's glossiness, masked by the normal map's
+        // alpha, in the light's colour (the material's specular colour is
+        // not used), faded out where the surface turns from the light
+        // (scaled by N.L + 0.5 once N.L is at most 0.2), and clamped to 1.
+        if (dot(material.specular.rgb, material.specular.rgb) > 0.0) {
+            let n_dot_l = dot(n, to_light);
             let h = normalize(to_light + to_eye);
-            let highlight = pow(max(dot(n, h), 0.0), material.specular.a) * nm.a;
-            lit = lit + material.specular.rgb * frame.light_color.rgb * highlight;
+            let n_dot_h = clamp(dot(n, h), 0.0, 1.0);
+            var highlight = select(0.0, pow(n_dot_h, material.specular.a), n_dot_h > 0.0) * nm.a;
+            if (n_dot_l <= 0.2) {
+                highlight = highlight * clamp(n_dot_l + 0.5, 0.0, 1.0);
+            }
+            lit = lit + min(material.specular.rgb * frame.light_color.rgb * highlight, vec3<f32>(1.0));
         }
     }
     if (frame.fog_color.a > 0.5 && material.uv.z < 0.5) {

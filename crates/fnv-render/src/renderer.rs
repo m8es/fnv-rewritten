@@ -2125,11 +2125,9 @@ fn material_params(b: &Batch) -> [f32; MATERIAL_FLOATS] {
     };
     let additive = alpha.is_some_and(|a| a.blend() && a.dst() == BlendFactor::One);
     let lit_specular = !b.material.unlit && b.material.shader_flags & SHADER_SPECULAR != 0;
-    let [s0, s1, s2] = if lit_specular {
-        b.material.specular
-    } else {
-        [0.0; 3]
-    };
+    // The game's lit shaders take no specular colour: the highlight is
+    // in the light's colour wherever the flag is set.
+    let [s0, s1, s2] = if lit_specular { [1.0; 3] } else { [0.0; 3] };
     [
         threshold,
         if b.colors.is_empty() { 0.0 } else { 1.0 },
