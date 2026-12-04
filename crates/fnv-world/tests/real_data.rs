@@ -204,11 +204,12 @@ fn indexes_the_game_and_assembles_cells() {
     let cache = scene::MeshCache::default();
     let (batches, stats) = scene::assemble(&lo, &idx, &vfs, &cache, busiest).unwrap();
     eprintln!(
-        "busiest interior {busiest}: {} refs, {} placed, {} disabled, {} without model, {} missing meshes, {} broken, {} batches",
+        "busiest interior {busiest}: {} refs, {} placed, {} disabled, {} without model, {} markers, {} missing meshes, {} broken, {} batches",
         stats.references,
         stats.placed,
         stats.skipped_disabled,
         stats.skipped_no_model,
+        stats.skipped_markers,
         stats.missing_meshes.len(),
         stats.broken_meshes.len(),
         batches.len()
@@ -219,6 +220,15 @@ fn indexes_the_game_and_assembles_cells() {
         "every found mesh parses"
     );
     assert!(stats.references > 0);
+    assert!(stats.skipped_markers > 0, "interiors are full of X markers");
+    // Goodsprings' persistent references include markers (X markers, the
+    // map marker): they must not be drawn.
+    let (_, gs_stats) = scene::assemble(&lo, &idx, &vfs, &cache, gs).unwrap();
+    eprintln!(
+        "Goodsprings: {} markers not drawn",
+        gs_stats.skipped_markers
+    );
+    assert!(gs_stats.skipped_markers > 0);
     for b in &batches {
         assert!(b.positions.iter().flatten().all(|v| v.is_finite()));
     }

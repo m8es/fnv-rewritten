@@ -331,3 +331,36 @@ fn collects_the_lights_that_are_on() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn editor_markers_are_recognised_like_the_game_does() {
+    use crate::scene::is_marker;
+    use fnv_esm::RecordType as T;
+    let id = GlobalFormId;
+    // XMarker, XMarkerHeading and MapMarker are built-in statics.
+    for marker in [0x3B, 0x34, 0x10] {
+        assert!(is_marker(id(marker), T::Stat, Some("MarkerX.nif")));
+    }
+    assert!(!is_marker(id(0x0010_0000), T::Stat, Some("MarkerX.nif")));
+    assert!(is_marker(id(0x04), T::Door, Some("Marker_Prison.nif")));
+    assert!(!is_marker(id(0x3B), T::Door, Some("door.nif")));
+    assert!(is_marker(
+        id(0x0050_0000),
+        T::Acti,
+        Some("editormarker.NIF")
+    ));
+    assert!(!is_marker(
+        id(0x0050_0000),
+        T::Acti,
+        Some("clutter\\lever.nif")
+    ));
+    assert!(is_marker(id(0x0050_0000), T::Ligh, None));
+    assert!(is_marker(id(0x0050_0000), T::Ligh, Some(" ")));
+    assert!(!is_marker(
+        id(0x0050_0000),
+        T::Ligh,
+        Some("lights\\lamp.nif")
+    ));
+    assert!(is_marker(id(0x0050_0000), T::Idlm, Some("idle.nif")));
+    assert!(!is_marker(id(0x3B), T::Misc, Some("MarkerX.nif")));
+}

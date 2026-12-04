@@ -798,3 +798,9 @@ to reach them.
   (far, far - near, power) and mix the lit colour towards the fog colour. Powers in the data: cells mostly
   1.0 (0.5 to 2.0), weathers mostly below 1 (0.35 to 0.6), which thickens the haze early. The original
   measures the distance per vertex; here per pixel. A stored power of zero is taken as 1 (unverified).
+- 2026-12-04: Editor markers are not drawn, by the game's own test on the base object: its built-in marker
+  statics (form IDs 0x01-0x06, 0x10, 0x12, 0x15, 0x23, 0x24, 0x32-0x34, 0x3B: X, heading, map, audio,
+  travel... markers), the prison marker door (0x04), activators whose model is `EditorMarker.nif`, lights
+  without a model and idle markers. Their meshes (`markerx.nif` and others) ship in the archives with no
+  `EditorMarker` node, so they would show once the persistent cell's references were drawn (9 in
+  Goodsprings' cell, 91 in the busiest interior).

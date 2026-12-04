@@ -15,8 +15,38 @@ pub struct AssemblyStats {
     pub placed: usize,
     pub skipped_disabled: usize,
     pub skipped_no_model: usize,
+    /// Editor markers (see [`is_marker`]): placed, but never drawn.
+    pub skipped_markers: usize,
     pub missing_meshes: Vec<String>,
     pub broken_meshes: Vec<String>,
+}
+
+/// The game's built-in marker objects, by form ID in `FalloutNV.esm`
+/// (the engine creates them if the file lacks them): door, travel, north,
+/// divine, temple, map, horse, multi-bound, audio, audio buoy, COC
+/// heading, radiation, X heading and X markers. All statics.
+const MARKER_STATICS: [u32; 14] = [
+    0x01, 0x02, 0x03, 0x05, 0x06, 0x10, 0x12, 0x15, 0x23, 0x24, 0x32, 0x33, 0x34, 0x3B,
+];
+
+/// The built-in prison marker, a door.
+const PRISON_MARKER: u32 = 0x04;
+
+/// Whether a base object is an editor marker, which the game places
+/// (scripts and AI use their positions) but never shows: the built-in
+/// marker statics and prison marker, activators whose model is
+/// `EditorMarker.nif`, lights without a model, idle markers and texture
+/// sets.
+pub fn is_marker(id: GlobalFormId, kind: RecordType, model: Option<&str>) -> bool {
+    let model = model.map(str::trim).unwrap_or("");
+    match kind {
+        RecordType::Stat => MARKER_STATICS.contains(&id.0),
+        RecordType::Door => id.0 == PRISON_MARKER,
+        RecordType::Acti => model.eq_ignore_ascii_case("EditorMarker.nif"),
+        RecordType::Ligh => model.is_empty(),
+        RecordType::Idlm | RecordType::Txst => true,
+        _ => false,
+    }
 }
 
 /// Base record types that draw a model when placed.
@@ -159,7 +189,12 @@ fn resolve(
         stats.skipped_no_model += 1;
         return Ok(None);
     }
-    let Some(path) = BaseObject::parse(&base, base_owner)?.mesh_path() else {
+    let object = BaseObject::parse(&base, base_owner)?;
+    if is_marker(base_id, base.record_type(), object.model.as_deref()) {
+        stats.skipped_markers += 1;
+        return Ok(None);
+    }
+    let Some(path) = object.mesh_path() else {
         stats.skipped_no_model += 1;
         return Ok(None);
     };
