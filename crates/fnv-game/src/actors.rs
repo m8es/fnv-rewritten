@@ -80,6 +80,8 @@ pub struct ActorState {
     pub(crate) base_values: Vec<f32>,
     /// Actor values set for this actor, over the base.
     pub(crate) set_values: Vec<(u16, f32)>,
+    /// Damage taken by actor values (negative lowers them).
+    pub(crate) damage: Vec<(u16, f32)>,
     /// The package a script gave it (`AddScriptPackage`).
     pub script_package: Option<GlobalFormId>,
     /// Its base is flagged essential: it cannot be killed.
@@ -93,6 +95,14 @@ pub struct ActorState {
 }
 
 impl ActorState {
+    /// The damage taken by actor value `index` (0 for none).
+    pub(crate) fn damage_of(&self, index: u16) -> f32 {
+        self.damage
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map_or(0.0, |d| d.1)
+    }
+
     pub fn faction_rank(&self, faction: GlobalFormId) -> Option<i8> {
         self.factions
             .iter()

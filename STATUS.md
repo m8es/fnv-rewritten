@@ -1127,3 +1127,9 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   compiled as `FF FF`, a length counting itself, the extender's expression) are kept as
   `Arg::Extended`. Every one of the 36,644 scripts in the owner's load order with the quest mods
   now decodes. Next on this track: evaluate the extender's expression format.
+- 2026-12-04: Actor value damage: `DamageActorValue`, `RestoreActorValue`, `GetBaseActorValue`,
+  `GetHealthPercentage` (health now / base, 1 with no base). Damage is kept apart from the base;
+  sizes are used except for values flagged 0x200 (radiation, hunger, thirst, sleep), values
+  flagged 0x100 (AI attributes) are never damaged, restoring stops at the base, health at zero
+  kills. Not yet: the original's difficulty scaling of health damage, the per-call limit for
+  values flagged 0x20, and death being decided in the actor's own update rather than at once.

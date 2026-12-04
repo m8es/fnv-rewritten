@@ -64,6 +64,8 @@ pub mod flags {
     pub const ATTRIBUTE_RANGE: u32 = 0x8;
     /// Kept between 0 and 100.
     pub const SKILL_RANGE: u32 = 0x10;
+    /// Damage leaves it unchanged.
+    pub const NOT_DAMAGED: u32 = 0x100;
     /// Damage and restore commands keep the amount's sign.
     pub const AMOUNT_AS_GIVEN: u32 = 0x200;
     /// Scripts and the console cannot change it.
@@ -236,10 +238,29 @@ pub fn index_of(name: &str) -> Option<u16> {
         .map(|i| i as u16)
 }
 
+// Damage, from the original: `DamageActorValue` lowers a value by the
+// amount's size (keeping the sign only for values flagged so: radiation,
+// hunger, thirst, sleep); values flagged as not damaged (the AI
+// attributes) and values scripts may not change are left alone. Damage is
+// a separate figure from the base, so `GetActorValue` is the base plus
+// damage, `GetBaseActorValue` the base alone, and `RestoreActorValue`
+// raises a damaged value back towards its base, never past it. Health at
+// or below zero kills; the original does that in the actor's own update
+// and through its difficulty scaling of the player's and enemies' health
+// damage, neither of which is modelled yet.
+
 impl crate::Game<'_> {
-    /// `GetActorValue`: the actor's value. `None` if `id` is not an actor
-    /// or `index` is not an actor value.
+    /// `GetActorValue`: the actor's value now, its base with any damage.
+    /// `None` if `id` is not an actor or `index` is not an actor value.
     pub fn actor_value(&mut self, id: fnv_esm::GlobalFormId, index: u16) -> Option<f32> {
+        let base = self.base_actor_value(id, index)?;
+        let damage = self.actor(id)?.damage_of(index);
+        Some(base + damage)
+    }
+
+    /// `GetBaseActorValue`: the value before damage: the base record's,
+    /// or what a script set.
+    pub fn base_actor_value(&mut self, id: fnv_esm::GlobalFormId, index: u16) -> Option<f32> {
         get(index)?;
         let actor = self.actor(id)?;
         let set = actor.set_values.iter().find(|(i, _)| *i == index);
@@ -251,6 +272,97 @@ impl crate::Game<'_> {
                 .copied()
                 .unwrap_or(0.0),
         })
+    }
+
+    /// Add `delta` to an actor value's damage. Values flagged as not
+    /// damaged ignore it. (The original also limits a single fall of
+    /// some values, those flagged 0x20, to their base; which of its
+    /// processes apply that is not established, so it is not done here.)
+    fn damage_by(&mut self, id: fnv_esm::GlobalFormId, index: u16, delta: f32) -> bool {
+        let Some(info) = get(index) else {
+            return false;
+        };
+        if info.has(flags::NOT_DAMAGED) {
+            return false;
+        }
+        let Some(actor) = self.actor(id) else {
+            return false;
+        };
+        match actor.damage.iter_mut().find(|(i, _)| *i == index) {
+            Some(entry) => entry.1 += delta,
+            None => actor.damage.push((index, delta)),
+        }
+        true
+    }
+
+    /// `DamageActorValue value amount`: lower the value by the amount
+    /// (its size; values flagged to keep the sign take it as given).
+    /// Health at or below zero kills the actor (an essential one stays
+    /// alive, see [`crate::actors`]). False when nothing changed: not an
+    /// actor, not for scripts, or not damaged.
+    pub fn damage_actor_value(
+        &mut self,
+        id: fnv_esm::GlobalFormId,
+        index: u16,
+        amount: f32,
+    ) -> bool {
+        let Some(info) = get(index) else {
+            return false;
+        };
+        if !info.scripts_may_change() {
+            return false;
+        }
+        let delta = if info.has(flags::AMOUNT_AS_GIVEN) {
+            amount
+        } else {
+            -amount.abs()
+        };
+        if !self.damage_by(id, index, delta) {
+            return false;
+        }
+        if index == HEALTH && self.actor_value(id, HEALTH).is_some_and(|h| h <= 0.0) {
+            self.kill(id, None);
+        }
+        true
+    }
+
+    /// `RestoreActorValue value amount`: undo damage, never past the base
+    /// (values flagged to keep the sign take a negative amount as given).
+    pub fn restore_actor_value(
+        &mut self,
+        id: fnv_esm::GlobalFormId,
+        index: u16,
+        amount: f32,
+    ) -> bool {
+        let Some(info) = get(index) else {
+            return false;
+        };
+        if !info.scripts_may_change() {
+            return false;
+        }
+        let amount = if info.has(flags::AMOUNT_AS_GIVEN) {
+            -amount
+        } else {
+            amount.abs()
+        };
+        let Some(damage) = self.actor(id).map(|a| a.damage_of(index)) else {
+            return false;
+        };
+        if amount > 0.0 && damage < 0.0 {
+            self.damage_by(id, index, amount.min(-damage))
+        } else if info.has(flags::AMOUNT_AS_GIVEN) && amount < 0.0 {
+            self.damage_by(id, index, amount)
+        } else {
+            false
+        }
+    }
+
+    /// `GetHealthPercentage`: health now over base health (1 for an
+    /// actor with no base health). `None` if `id` is not an actor.
+    pub fn health_percentage(&mut self, id: fnv_esm::GlobalFormId) -> Option<f32> {
+        let base = self.base_actor_value(id, HEALTH)?;
+        let now = self.actor_value(id, HEALTH)?;
+        Some(if base == 0.0 { 1.0 } else { now / base })
     }
 
     /// `SetActorValue`. False if `id` is not an actor, `index` is not an

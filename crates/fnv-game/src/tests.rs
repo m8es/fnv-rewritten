@@ -1899,6 +1899,41 @@ fn packages_experience_and_marking_for_deletion() {
 }
 
 #[test]
+fn damage_restores_and_kills() {
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+    let av = |name: &str| actor_values::index_of(name).unwrap();
+    let health = av("Health");
+    // 80 health: damage takes the amount's size, whatever its sign.
+    assert!(g.damage_actor_value(id(STAT_MAN), health, -30.0));
+    assert_eq!(g.actor_value(id(STAT_MAN), health), Some(50.0));
+    assert_eq!(g.base_actor_value(id(STAT_MAN), health), Some(80.0));
+    assert_eq!(g.health_percentage(id(STAT_MAN)), Some(0.625));
+    // Restoring stops at the base.
+    assert!(g.restore_actor_value(id(STAT_MAN), health, 100.0));
+    assert_eq!(g.actor_value(id(STAT_MAN), health), Some(80.0));
+    assert!(
+        !g.restore_actor_value(id(STAT_MAN), health, 5.0),
+        "nothing to restore"
+    );
+    // The AI attributes are not damaged; karma is not for scripts.
+    assert!(!g.damage_actor_value(id(STAT_MAN), av("Aggression"), 1.0));
+    assert!(!g.damage_actor_value(id(STAT_MAN), av("Karma"), 1.0));
+    // Radiation keeps the amount's sign both ways.
+    let rads = av("RadiationRads");
+    assert!(g.damage_actor_value(id(STAT_MAN), rads, 25.0));
+    assert_eq!(g.actor_value(id(STAT_MAN), rads), Some(25.0));
+    assert!(g.restore_actor_value(id(STAT_MAN), rads, 10.0));
+    assert_eq!(g.actor_value(id(STAT_MAN), rads), Some(15.0));
+    // Health at zero kills.
+    assert!(!g.is_dead(id(STAT_MAN)));
+    assert!(g.damage_actor_value(id(STAT_MAN), health, 80.0));
+    assert!(g.is_dead(id(STAT_MAN)));
+    assert!(!g.damage_actor_value(id(BOX), health, 1.0));
+}
+
+#[test]
 fn actor_values_come_from_the_base_record_until_set() {
     let (lo, t) = (activation_world(), tables());
     let mut g = Game::new(&lo, &t).unwrap();

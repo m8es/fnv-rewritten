@@ -55,6 +55,8 @@
 //! | `AddNote note` / `GetHasNote note` | the player's notes |
 //! | `ResetQuest quest` / `ForceActiveQuest quest` | see [`Game::reset_quest`] / the Pip-Boy's active quest |
 //! | `ref.SetGhost flag`, `SetAlly a b [f f]`, `SetEnemy a b [n n]` | see [`crate::actors`] |
+//! | `ref.DamageActorValue value amount` / `ref.RestoreActorValue value amount` | see [`crate::actor_values`] |
+//! | `ref.GetBaseActorValue value`, `ref.GetHealthPercentage` | the value before damage; health now over base |
 //! | `RewardKarma amount` | see [`Game::reward_karma`] |
 //! | `ref.GetOpenState` / `ref.SetOpenState flag` | open (1) or closed (3); see [`crate::references`] |
 //! | `SetEssential base flag` | the essential flag of an actor base (flag > 0 sets it) |
@@ -82,7 +84,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 91] {
+fn table<'a>() -> [Command<'a>; 95] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -140,6 +142,27 @@ fn table<'a>() -> [Command<'a>; 91] {
         ("ForceActiveQuest", force_active_quest, None),
         ("RewardKarma", reward_karma, None),
         ("SetGhost", set_ghost, None),
+        ("DamageActorValue", damage_actor_value, None),
+        ("RestoreActorValue", restore_actor_value, None),
+        (
+            "GetBaseActorValue",
+            get_base_actor_value,
+            Some(|g, on, p| {
+                on.reference
+                    .zip(u16::try_from(p[0]).ok())
+                    .and_then(|(id, av)| g.base_actor_value(id, av))
+                    .unwrap_or(0.0) as f64
+            }),
+        ),
+        (
+            "GetHealthPercentage",
+            get_health_percentage,
+            Some(|g, on, _| {
+                on.reference
+                    .and_then(|id| g.health_percentage(id))
+                    .unwrap_or(0.0) as f64
+            }),
+        ),
         ("SetAlly", set_ally, None),
         ("SetEnemy", set_enemy, None),
         ("GetHasNote", get_has_note, Some(c_get_has_note)),
@@ -1098,6 +1121,43 @@ fn force_active_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let quest = quest_arg(g, call)?;
     g.force_active_quest(quest);
     Some(0.0)
+}
+
+/// An actor value and an amount.
+fn value_and_amount(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<(u16, f32)> {
+    let index = g.arg_number(call.script, call.args.first())? as u16;
+    let amount = g.arg_number(call.script, call.args.get(1))? as f32;
+    Some((index, amount))
+}
+
+fn damage_actor_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let (index, amount) = value_and_amount(g, call)?;
+    if let Some(id) = g.target(call.on) {
+        g.damage_actor_value(id, index, amount);
+    }
+    Some(0.0)
+}
+
+fn restore_actor_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let (index, amount) = value_and_amount(g, call)?;
+    if let Some(id) = g.target(call.on) {
+        g.restore_actor_value(id, index, amount);
+    }
+    Some(0.0)
+}
+
+fn get_base_actor_value(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let index = g.arg_number(call.script, call.args.first())? as u16;
+    let id = g.target(call.on);
+    Some(
+        id.and_then(|id| g.base_actor_value(id, index))
+            .unwrap_or(0.0) as f64,
+    )
+}
+
+fn get_health_percentage(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    Some(id.and_then(|id| g.health_percentage(id)).unwrap_or(0.0) as f64)
 }
 
 fn set_ghost(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
