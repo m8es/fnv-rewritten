@@ -148,7 +148,10 @@ to reach them.
       20,746 game meshes still parse with `NiStringExtraData` decoded); next: `pattern`/`repeat`
       macros, `<shape>` reference shapes, the `defaultBBPs.xml` fallback, the plugin's INI); 2.
       bodies from skeleton + worn meshes, merging an item's own bones into the skeleton; 3. the
-      solver; 4. collisions; 5. wind, resets, limits, worker threads, benchmark; 6. placed objects,
+      solver (started: `fnv-physics::sim`, position-based rigid bodies with kinematic bodies,
+      generic 6DOF joints: locked/limited/free axes, springs, damping; tested on falling,
+      pendulum, spring and limit cases; next: stiff-spring and cone-twist joints, motors,
+      benchmark); 4. collisions; 5. wind, resets, limits, worker threads, benchmark; 6. placed objects,
       first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
       yet (the "Vanilla Outfits for SMP" mod would give real files to test).
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form

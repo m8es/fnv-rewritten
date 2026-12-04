@@ -5,8 +5,10 @@
 //!
 //! * [`xml`]: a small XML reader for the framework's configuration files.
 //! * [`smp`]: the `<system>` a physics XML describes.
+//! * [`sim`]: the solver that moves its bodies.
 
 #![forbid(unsafe_code)]
 
+pub mod sim;
 pub mod smp;
 pub mod xml;

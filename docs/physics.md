@@ -64,9 +64,11 @@ its physics again from the animated pose. Simulation runs on worker threads, one
 character, with collision between characters only for the nearest few (the plugin's limits), and is
 budgeted like every other per-frame system (a benchmark and a regression gate).
 
-The solver is the engine's own: a sequential-impulse rigid-body solver with the constraint types
-the format names, tuned against the original plugin's behaviour on the same assets (its defaults
-are Bullet's, and so are the engine's). No code is taken from the plugin or from FSMP (GPL); the
+The solver is the engine's own (`fnv_physics::sim`): extended position-based dynamics for rigid
+bodies (Müller et al., 2020), stable at any of the plugin's step rates, with the constraint types
+the format names expressed in its units (Bullet's: kilograms, metres, newtons per metre), and
+checked against the original plugin's behaviour on the same assets. Game units convert to metres
+with the framework's scale (to be confirmed against the plugin: FSMP uses about 1/70). No code is taken from the plugin or from FSMP (GPL); the
 format is followed from its published schema and guide.
 
 ### Steps
