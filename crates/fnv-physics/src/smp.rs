@@ -426,6 +426,82 @@ impl<'a> SystemReader<'a> {
     }
 }
 
+/// Where the framework looks for its fallback list (`defaultBBPs.xml`),
+/// in the Data folder: the New Vegas plugin's folder first, then
+/// Skyrim's layout as ported files keep it.
+pub const DEFAULT_BBPS: [&str; 2] = [
+    "nvse\\plugins\\hdtskinnedmeshconfigs\\defaultbbps.xml",
+    "skse\\plugins\\hdtskinnedmeshconfigs\\defaultbbps.xml",
+];
+
+/// The fallback list: physics files for meshes that do not name one,
+/// by shape name. `<map shape="…" file="…"/>` maps a shape; `<remap
+/// target="…">` lists `<source priority="…">name</source>` alternatives
+/// that count as the target name (higher priority first).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DefaultBbps {
+    pub maps: Vec<(String, String)>,
+    /// (target, [(priority, source)]).
+    pub remaps: Vec<(String, Vec<(i32, String)>)>,
+}
+
+impl DefaultBbps {
+    /// Read a fallback list (any root element; its `map` and `remap`
+    /// children count).
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        let root = xml::parse(bytes).map_err(Error::Xml)?;
+        let mut list = DefaultBbps::default();
+        for e in root.elements() {
+            match e.name.as_str() {
+                "map" => {
+                    if let (Some(shape), Some(file)) = (e.attribute("shape"), e.attribute("file")) {
+                        list.maps.push((shape.to_string(), file.to_string()));
+                    }
+                }
+                "remap" => {
+                    let Some(target) = e.attribute("target") else {
+                        continue;
+                    };
+                    let mut sources: Vec<(i32, String)> = e
+                        .elements()
+                        .filter(|s| s.name == "source")
+                        .map(|s| {
+                            let priority = s
+                                .attribute("priority")
+                                .and_then(|p| p.trim().parse().ok())
+                                .unwrap_or(0);
+                            (priority, s.text())
+                        })
+                        .collect();
+                    sources.sort_by_key(|(p, _)| std::cmp::Reverse(*p));
+                    list.remaps.push((target.to_string(), sources));
+                }
+                _ => {}
+            }
+        }
+        Ok(list)
+    }
+
+    /// The physics file for a mesh with these shapes (in the mesh's
+    /// order): the first shape that is mapped, directly or through a
+    /// remap, wins.
+    pub fn file_for<'a>(&self, shapes: impl IntoIterator<Item = &'a str>) -> Option<&str> {
+        for shape in shapes {
+            if let Some((_, f)) = self.maps.iter().find(|(s, _)| s == shape) {
+                return Some(f);
+            }
+            for (target, sources) in &self.remaps {
+                if sources.iter().any(|(_, s)| s == shape) {
+                    if let Some((_, f)) = self.maps.iter().find(|(s, _)| s == target) {
+                        return Some(f);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
 /// A number as the framework reads it: a dot or a comma as the decimal
 /// mark.
 pub fn flex_float(text: &str) -> Option<f32> {
@@ -629,6 +705,25 @@ mod tests {
             parse(b"<system><bone name='a'><mass>heavy</mass></bone><bone/></system>").unwrap();
         assert_eq!(bad.bones[0].mass, 0.0);
         assert_eq!(bad.warnings.len(), 2);
+    }
+
+    #[test]
+    fn the_fallback_list_maps_shapes_to_files() {
+        let list = DefaultBbps::parse(
+            br#"<default-bbps>
+              <map shape="UpperBody" file="nvse\plugins\hdtSkinnedMeshConfigs\body.xml"/>
+              <map shape="Cape" file="cape.xml"/>
+              <remap target="Cape"><source priority="1">CapeLong</source><source priority="5">CapeShort</source></remap>
+            </default-bbps>"#,
+        )
+        .unwrap();
+        assert_eq!(list.remaps[0].1[0].1, "CapeShort", "highest priority first");
+        assert_eq!(
+            list.file_for(["Arms", "UpperBody"]),
+            Some(r"nvse\plugins\hdtSkinnedMeshConfigs\body.xml")
+        );
+        assert_eq!(list.file_for(["CapeLong"]), Some("cape.xml"));
+        assert_eq!(list.file_for(["Boots"]), None);
     }
 
     #[test]

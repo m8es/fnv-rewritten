@@ -146,7 +146,8 @@ to reach them.
       `extends`, bones, per-vertex/per-triangle shapes, generic/stiff-spring/cone-twist constraints
       and groups; `Nif::root_string` reads the NIF note `HDT Skinned Mesh Physics Object` (all
       20,746 game meshes still parse with `NiStringExtraData` decoded); next: `pattern`/`repeat`
-      macros, `<shape>` reference shapes, the `defaultBBPs.xml` fallback, the plugin's INI); 2.
+      macros, `<shape>` reference shapes, the `defaultBBPs.xml` fallback (done: map/remap, looked up under nvse\ and skse\
+      `plugins\hdtSkinnedMeshConfigs`), the plugin's INI (done)); 2.
       bodies from skeleton + worn meshes (started: `fnv-physics::rig` builds a system's bones
       and generic constraints on a skeleton's posed bones, rest frames when none are given, game
       units to metres at 1/70 (to confirm), fixed-rate stepping with the plugin's min-fps,
@@ -169,8 +170,8 @@ to reach them.
       the bodies of their vertices' heaviest bones (per-vertex: each vertex; per-triangle: each
       vertex and triangle centre, an approximation of the original's prisms), margins as radii,
       tag filters, weight thresholds, kinematic bodies made for bones that have none, a grid
-      broadphase; the ground under the character (`bGround`); next: bone-level no-collide
-      lists, other characters within the plugin's distance and count); 5. wind (done: the
+      broadphase; the ground under the character (`bGround`); bone and shape no-collide lists;
+      next: other characters within the plugin's distance and count); 5. wind (done: the
       weather's wind speed, `WTHR` `DATA` byte 0 / 255 blended through transitions as the game's
       `Sky::UpdateWind` does, none indoors unless `bWindInInteriors`, strength `fWindStrength`
       against gravity; its direction is the game's fixed global, still to read from the exe:

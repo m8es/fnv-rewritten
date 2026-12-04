@@ -95,6 +95,8 @@ pub struct MeshCache {
     skeletons: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Skeleton>>>>,
     /// Animation files by path.
     animations: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<fnv_nif::Nif>>>>,
+    /// The skinned-mesh physics fallback list, once read.
+    default_bbps: std::sync::OnceLock<Option<fnv_physics::smp::DefaultBbps>>,
     /// Characters' meshes split for drawing, by "mesh|on head|hat".
     character_parts: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<CharacterPart>>>>,
 }
@@ -243,11 +245,26 @@ impl MeshCache {
             (Some(nif), true) => crate::actor::root_rotation(nif),
             _ => fnv_nif::Xf::IDENTITY,
         };
-        let physics = nif
+        // The mesh's own link, or else the fallback list by shape name.
+        let linked = nif
             .as_ref()
             .and_then(|n| n.root_string(crate::actor::PHYSICS_NOTE))
             .filter(|p| !p.trim().is_empty())
-            .and_then(|p| physics_file(vfs, p))
+            .map(str::to_string);
+        let fallback = || {
+            let list = self.default_bbps.get_or_init(|| {
+                fnv_physics::smp::DEFAULT_BBPS.iter().find_map(|path| {
+                    let bytes = vfs.read(path).ok().flatten()?;
+                    fnv_physics::smp::DefaultBbps::parse(&bytes).ok()
+                })
+            });
+            list.as_ref()?
+                .file_for(mesh.iter().map(|b| b.name.as_str()))
+                .map(str::to_string)
+        };
+        let physics = linked
+            .or_else(fallback)
+            .and_then(|p| physics_file(vfs, &p))
             .map(std::sync::Arc::new);
         let nodes = nif.as_ref().map(Skeleton::nodes_of).unwrap_or_default();
         let loaded = std::sync::Arc::new(CharacterPart {

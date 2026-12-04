@@ -62,6 +62,12 @@ pub struct Collision {
     /// The ground under the character: no sphere goes below this height
     /// (metres, the world's Z), when set (the plugin's `bGround`).
     pub ground: Option<f32>,
+    /// Pairs of bodies whose spheres never collide (`no-collide-with-bone`
+    /// on a bone), smaller index first.
+    pub body_pairs: Vec<(usize, usize)>,
+    /// (shape, body): the shape's spheres never collide with that body's
+    /// (`no-collide-with-bone` on a shape).
+    pub shape_bodies: Vec<(usize, usize)>,
     /// Per pair of shapes (row-major, `filters.len()` square): whether
     /// they collide. Filled by [`Collision::prepare`].
     pairs: Vec<bool>,
@@ -71,8 +77,16 @@ pub struct Collision {
 }
 
 impl Collision {
-    /// Work out which shapes collide; call after changing the filters.
+    /// Work out which shapes collide; call after changing the filters or
+    /// exclusions.
     pub fn prepare(&mut self) {
+        for p in &mut self.body_pairs {
+            *p = (p.0.min(p.1), p.0.max(p.1));
+        }
+        self.body_pairs.sort_unstable();
+        self.body_pairs.dedup();
+        self.shape_bodies.sort_unstable();
+        self.shape_bodies.dedup();
         let n = self.filters.len();
         self.pairs = (0..n * n)
             .map(|k| {
@@ -80,6 +94,13 @@ impl Collision {
                 i != j && self.filters[i].collides(&self.filters[j])
             })
             .collect();
+    }
+
+    fn excluded(&self, a: &Sphere, b: &Sphere) -> bool {
+        let pair = (a.body.min(b.body), a.body.max(b.body));
+        self.body_pairs.binary_search(&pair).is_ok()
+            || self.shape_bodies.binary_search(&(a.shape, b.body)).is_ok()
+            || self.shape_bodies.binary_search(&(b.shape, a.body)).is_ok()
     }
 
     fn may_collide(&self, a: usize, b: usize) -> bool {
@@ -141,7 +162,10 @@ impl Collision {
                                 continue;
                             }
                             let b = self.spheres[j];
-                            if a.body == b.body || !self.may_collide(a.shape, b.shape) {
+                            if a.body == b.body
+                                || !self.may_collide(a.shape, b.shape)
+                                || self.excluded(&a, &b)
+                            {
                                 continue;
                             }
                             push_apart(bodies, &a, &b);
@@ -265,6 +289,19 @@ mod tests {
             "kinematic: does not move"
         );
         assert!((bodies[1].pose.position[0] - 0.2).abs() < 1e-5);
+        // Bones that may not collide pass through each other.
+        bodies[1].pose.position = [0.15, 0.0, 0.0];
+        c.body_pairs.push((1, 0));
+        c.prepare();
+        c.solve(&mut bodies);
+        assert_eq!(bodies[1].pose.position[0], 0.15);
+        c.body_pairs.clear();
+        // So do a shape and a bone it may not touch.
+        c.shape_bodies.push((1, 0));
+        c.prepare();
+        c.solve(&mut bodies);
+        assert_eq!(bodies[1].pose.position[0], 0.15);
+        c.shape_bodies.clear();
         // Shapes that may not collide pass through each other.
         bodies[1].pose.position = [0.15, 0.0, 0.0];
         c.filters[1] = filter(&["cape"], &[], &["body"]);

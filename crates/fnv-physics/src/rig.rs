@@ -424,6 +424,34 @@ impl Rig {
                 });
             }
         }
+        // Bones and shapes that may not touch some bones.
+        for b in &system.bones {
+            let Some(own) = self
+                .bones
+                .iter()
+                .find(|(n, _)| *n == b.name)
+                .map(|(_, i)| *i)
+            else {
+                continue;
+            };
+            for other in &b.no_collide_with_bone {
+                if let Some((_, j)) = self.bones.iter().find(|(n, _)| n == other) {
+                    self.world.collision.body_pairs.push((own, *j));
+                }
+            }
+        }
+        let shapes_made: Vec<&crate::smp::Shape> = system
+            .shapes
+            .iter()
+            .filter(|sh| meshes.iter().any(|m| m.name == sh.name))
+            .collect();
+        for (index, shape) in shapes_made.iter().enumerate() {
+            for other in &shape.no_collide_with_bone {
+                if let Some((_, j)) = self.bones.iter().find(|(n, _)| n == other) {
+                    self.world.collision.shape_bodies.push((index, *j));
+                }
+            }
+        }
         self.world.collision.prepare();
     }
 
