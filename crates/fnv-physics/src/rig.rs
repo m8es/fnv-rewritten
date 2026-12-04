@@ -41,6 +41,15 @@ pub struct Settings {
     pub iterations: u32,
     /// 1 is Earth's gravity (`fGravityScale`).
     pub gravity_scale: f32,
+    /// Collision with the ground under the character (`bGround`).
+    pub ground: bool,
+    /// The weather's wind moves things (`bWind`), outdoors, and indoors
+    /// too with `bWindInInteriors`.
+    pub wind: bool,
+    pub wind_in_interiors: bool,
+    /// Wind strength at the windiest weather, against 9.8 for gravity
+    /// (`fWindStrength`).
+    pub wind_strength: f32,
 }
 
 impl Default for Settings {
@@ -51,6 +60,10 @@ impl Default for Settings {
             max_substeps: 4,
             iterations: 10,
             gravity_scale: 1.0,
+            ground: true,
+            wind: true,
+            wind_in_interiors: false,
+            wind_strength: 0.08,
         }
     }
 }
@@ -80,6 +93,12 @@ impl Settings {
             let int = || value.parse::<u32>().ok();
             match key.trim().to_ascii_lowercase().as_str() {
                 "benabled" => s.enabled = value != "0",
+                "bground" => s.ground = value != "0",
+                "bwind" => s.wind = value != "0",
+                "bwindininteriors" => s.wind_in_interiors = value != "0",
+                "fwindstrength" => {
+                    s.wind_strength = crate::smp::flex_float(value).unwrap_or(s.wind_strength)
+                }
                 "iminfps" => s.min_fps = int().filter(|v| *v > 0).unwrap_or(s.min_fps),
                 "imaxsubsteps" => {
                     s.max_substeps = int().filter(|v| *v > 0).unwrap_or(s.max_substeps)
@@ -186,6 +205,7 @@ impl Rig {
             body.linear_damping = b.linear_damping;
             body.angular_damping = b.angular_damping;
             body.gravity_factor = b.gravity_factor;
+            body.wind_factor = b.wind_factor;
             world.bodies.push(body);
             bones.push((b.name.clone(), world.bodies.len() - 1));
         }
@@ -318,6 +338,8 @@ impl Rig {
             warnings,
         };
         rig.add_shapes(system, bone, meshes);
+        // The character stands at its model's origin.
+        rig.world.collision.ground = settings.ground.then_some(0.0);
         rig
     }
 
@@ -428,6 +450,19 @@ impl Rig {
         // A frame longer than the allowed sub-steps loses the rest.
         let simulated = dt.min(substeps as f32 / rate);
         self.world.step(simulated, substeps as usize);
+    }
+
+    /// Set the wind: `direction` a unit vector in the character's space,
+    /// `speed` the weather's (0 to 1), `interior` whether the character
+    /// is indoors.
+    pub fn set_wind(&mut self, direction: V3, speed: f32, interior: bool, settings: &Settings) {
+        let blows = settings.wind && (!interior || settings.wind_in_interiors);
+        let a = if blows {
+            9.8 * settings.wind_strength * speed.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.world.wind = direction.map(|d| d * a);
     }
 
     /// The dynamic bodies' poses (game units, model space), by bone name.
@@ -591,13 +626,27 @@ mod tests {
     #[test]
     fn settings_come_from_the_plugins_ini() {
         let ini = "; comment\n[Main]\nbEnabled=1\niMinFps=120 ; steps\niMaxSubSteps=6\n\
-                   iSolverIterations=x\nfGravityScale=0,5\n[Other]\niMinFps=1\n";
+                   iSolverIterations=x\nfGravityScale=0,5\nbWindInInteriors=1\nfWindStrength=0.2\n\
+                   [Other]\niMinFps=1\n";
         let s = Settings::from_ini(ini);
         assert!(s.enabled);
         assert_eq!((s.min_fps, s.max_substeps), (120, 6));
         assert_eq!(s.iterations, 10, "unreadable: the default");
         assert_eq!(s.gravity_scale, 0.5);
+        assert!(s.wind && s.wind_in_interiors);
+        assert_eq!(s.wind_strength, 0.2);
         assert!(!Settings::from_ini("[Main]\nbEnabled=0").enabled);
+    }
+
+    #[test]
+    fn the_wind_blows_outdoors() {
+        let system = smp::parse(CHAIN.as_bytes()).unwrap();
+        let settings = Settings::default();
+        let mut rig = Rig::new(&system, &skeleton, DEFAULT_SCALE, &settings, &[]);
+        rig.set_wind([0.0, 1.0, 0.0], 1.0, false, &settings);
+        assert!((rig.world.wind[1] - 9.8 * 0.08).abs() < 1e-5);
+        rig.set_wind([0.0, 1.0, 0.0], 1.0, true, &settings);
+        assert_eq!(rig.world.wind, [0.0; 3], "not indoors by default");
     }
 
     #[test]

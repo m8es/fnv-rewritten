@@ -69,6 +69,29 @@ pub struct ActorMotion {
     frame: f32,
     /// How physics runs (the plugin's settings).
     pub physics: Settings,
+    /// The weather's wind where the characters are.
+    pub wind: Wind,
+}
+
+/// The wind: which way it blows (a unit vector in the world; the game
+/// blows it along one fixed direction, whose value is still to be read
+/// from the executable: +X for now), how hard (the weather's speed, 0 to
+/// 1), and whether the characters are indoors (where the game has none).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wind {
+    pub direction: [f32; 3],
+    pub speed: f32,
+    pub interior: bool,
+}
+
+impl Default for Wind {
+    fn default() -> Self {
+        Self {
+            direction: [1.0, 0.0, 0.0],
+            speed: 0.0,
+            interior: true,
+        }
+    }
 }
 
 /// Where in its loop a character starts: a fraction of the loop taken
@@ -250,7 +273,17 @@ fn simulate(
             .map(|system| Rig::new(system, &bone, DEFAULT_SCALE, &motion.physics, &meshes))
             .collect()
     });
+    // The wind in the character's own space: its turn undone.
+    let r = &c.placement.rotation;
+    let w = motion.wind.direction;
+    let local = std::array::from_fn(|i| (0..3).map(|k| r[k][i] * w[k]).sum());
     for rig in rigs.iter_mut() {
+        rig.set_wind(
+            local,
+            motion.wind.speed,
+            motion.wind.interior,
+            &motion.physics,
+        );
         rig.step(motion.frame, &bone, &motion.physics);
     }
     // Parents first, so a moved parent does not carry a child that

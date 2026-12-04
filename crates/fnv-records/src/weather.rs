@@ -8,6 +8,11 @@
 //! * `DNAM`, `CNAM`, `ANAM`, `BNAM`: cloud layer textures 0–3, in that
 //!   order (`ENAM`, a legacy fifth layer, is unused).
 //! * `ONAM`: cloud layer speeds, one byte per layer.
+//! * `DATA` (15 bytes): wind speed, two cloud speeds, transition delta,
+//!   sun glare, sun damage, precipitation and thunder fades and frequency,
+//!   classification flags, lightning colour; one byte each but the colour
+//!   (3). The game reads the wind speed as a fraction of 255 and blends it
+//!   between the weather and the one it is turning into.
 //! * `PNAM`: cloud layer colours, 4 layers × 6 times × RGBA bytes (4 times
 //!   in older records).
 //! * `TNAM` (climate): sunrise begin/end and sunset begin/end in units of
@@ -58,6 +63,8 @@ pub struct Weather {
     /// `cloud_colors[layer][time]`, always 6 times (older 4-time records
     /// repeat day and night as for `colors`).
     pub cloud_colors: [[[u8; 3]; 6]; 4],
+    /// Wind speed as stored (0–255; `DATA` byte 0).
+    pub wind_speed: u8,
 }
 
 impl Weather {
@@ -71,6 +78,12 @@ impl Weather {
             match &s.sig.0 {
                 b"EDID" => w.editor_id = Some(s.as_zstring()),
                 b"NAM0" => read_color_table(&s.data, "WTHR/NAM0", &mut w.colors)?,
+                b"DATA" => {
+                    w.wind_speed = *s.data.first().ok_or(Error::BadSize {
+                        offset: 0,
+                        what: "WTHR/DATA",
+                    })?
+                }
                 b"PNAM" => read_color_table(&s.data, "WTHR/PNAM", &mut w.cloud_colors)?,
                 b"DNAM" | b"CNAM" | b"ANAM" | b"BNAM" => {
                     let layer = match &s.sig.0 {

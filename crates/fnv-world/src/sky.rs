@@ -55,6 +55,9 @@ pub struct SkyState {
     pub clouds: [[f32; 3]; 4],
     /// Cloud layer speeds as stored in the weather (0–255).
     pub cloud_speeds: [f32; 4],
+    /// Wind speed, 0 to 1 (the weather's, blended through transitions as
+    /// the game does; none indoors).
+    pub wind: f32,
     pub fog_color: [f32; 3],
     pub ambient: [f32; 3],
     pub sunlight: [f32; 3],
@@ -176,6 +179,7 @@ impl SkyState {
             to_sun: arc(disc_elevation),
             clouds: w.cloud_colors.each_ref().map(blend_table),
             cloud_speeds: w.cloud_speeds.map(f32::from),
+            wind: f32::from(w.wind_speed) / 255.0,
             fog_color: blend(SkyColor::Fog),
             ambient: blend(SkyColor::Ambient),
             sunlight: blend(SkyColor::Sunlight),
@@ -206,6 +210,7 @@ impl SkyState {
             to_sun: [0.0, 0.0, 1.0],
             clouds: [[0.0; 3]; 4],
             cloud_speeds: [0.0; 4],
+            wind: 0.0,
             fog_color: fog,
             ambient: srgb_to_linear(l.ambient),
             sunlight: srgb_to_linear(l.directional),
@@ -226,6 +231,7 @@ impl SkyState {
             to_sun: other.to_sun,
             clouds: std::array::from_fn(|i| mix(self.clouds[i], other.clouds[i], t)),
             cloud_speeds: other.cloud_speeds,
+            wind: self.wind + (other.wind - self.wind) * t,
             fog_color: mix(self.fog_color, other.fog_color, t),
             ambient: mix(self.ambient, other.ambient, t),
             sunlight: mix(self.sunlight, other.sunlight, t),
@@ -321,9 +327,16 @@ mod tests {
         w.cloud_colors[2][TimeOfDay::Day as usize] = [255, 0, 0];
         w.cloud_colors[2][TimeOfDay::Night as usize] = [0, 0, 255];
         w.cloud_speeds = [0, 0, 51, 0];
+        w.wind_speed = 255;
         let noon = SkyState::from_weather(&w, SUN, 13.0);
         assert_eq!(noon.clouds[2], [1.0, 0.0, 0.0]);
         assert_eq!(noon.cloud_speeds[2], 51.0);
+        assert_eq!(noon.wind, 1.0);
+        assert_eq!(
+            noon.lerp(&SkyState::from_cell(&Default::default()), 0.5)
+                .wind,
+            0.5
+        );
         let night = SkyState::from_weather(&w, SUN, 2.0);
         assert_eq!(night.clouds[2], [0.0, 0.0, 1.0]);
     }

@@ -169,8 +169,12 @@ to reach them.
       the bodies of their vertices' heaviest bones (per-vertex: each vertex; per-triangle: each
       vertex and triangle centre, an approximation of the original's prisms), margins as radii,
       tag filters, weight thresholds, kinematic bodies made for bones that have none, a grid
-      broadphase; next: the ground, bone-level no-collide lists, other characters within the
-      plugin's distance and count); 5. wind, resets, limits; 6. placed objects,
+      broadphase; the ground under the character (`bGround`); next: bone-level no-collide
+      lists, other characters within the plugin's distance and count); 5. wind (done: the
+      weather's wind speed, `WTHR` `DATA` byte 0 / 255 blended through transitions as the game's
+      `Sky::UpdateWind` does, none indoors unless `bWindInInteriors`, strength `fWindStrength`
+      against gravity; its direction is the game's fixed global, still to read from the exe:
+      +X meanwhile), resets, limits; 6. placed objects,
       first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
       yet (the "Vanilla Outfits for SMP" mod would give real files to test).
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form
@@ -1054,3 +1058,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   `NiStringExtraData` "HDT Skinned Mesh Physics Object"; `<system>` is read top to bottom with
   scoped defaults; numbers may use a comma; vectors are x/y/z attributes. New crate `fnv-physics`
   (std only).
+- 2026-12-04: Wind: the game takes the weather's wind speed (DATA byte 0, as a fraction of 255),
+  blends it with the next weather's by the transition, and passes it with a fixed direction to the
+  shaders and to Havok's wind listener; indoors it is zero.

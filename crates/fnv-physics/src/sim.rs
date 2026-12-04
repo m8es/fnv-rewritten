@@ -142,6 +142,8 @@ pub struct Body {
     pub linear_damping: f32,
     pub angular_damping: f32,
     pub gravity_factor: f32,
+    /// How much the wind moves it.
+    pub wind_factor: f32,
     previous: Pose,
     /// For a kinematic body: where it is to be at the end of the step.
     target: Option<Pose>,
@@ -180,6 +182,7 @@ impl Body {
             linear_damping: 0.0,
             angular_damping: 0.0,
             gravity_factor: 1.0,
+            wind_factor: 1.0,
             previous: pose,
             target: None,
             world_inverse_inertia: [[0.0; 3]; 3],
@@ -231,6 +234,17 @@ impl Body {
         self.pose.position = add(self.pose.position, scale(impulse, self.inverse_mass));
         let w = self.inverse_inertia_times(cross(r, impulse));
         self.pose.rotation = turn(self.pose.rotation, w);
+    }
+
+    /// Push the body up by `depth` at world point `at` (resting on the
+    /// ground).
+    pub(crate) fn lift(&mut self, at: V3, depth: f32) {
+        let r = sub(at, self.pose.position);
+        let n = [0.0, 0.0, 1.0];
+        let w = self.weight(r, n);
+        if w > 0.0 {
+            self.push(scale(n, depth / w), r);
+        }
     }
 
     fn twist(&mut self, impulse: V3) {
@@ -323,6 +337,8 @@ pub struct World {
     pub collision: crate::collide::Collision,
     /// Acceleration of gravity (world space, metres per second squared).
     pub gravity: V3,
+    /// Acceleration the wind gives a body with a wind factor of 1.
+    pub wind: V3,
     /// Position iterations per sub-step.
     pub iterations: usize,
 }
@@ -366,6 +382,7 @@ impl World {
                     (true, None) => {}
                     (false, _) => {
                         b.velocity = add(b.velocity, scale(self.gravity, h * b.gravity_factor));
+                        b.velocity = add(b.velocity, scale(self.wind, h * b.wind_factor));
                         b.pose.position = add(b.pose.position, scale(b.velocity, h));
                         b.pose.rotation = turn(b.pose.rotation, scale(b.angular_velocity, h));
                         b.refresh();

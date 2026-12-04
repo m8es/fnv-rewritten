@@ -59,6 +59,9 @@ impl Filter {
 pub struct Collision {
     pub spheres: Vec<Sphere>,
     pub filters: Vec<Filter>,
+    /// The ground under the character: no sphere goes below this height
+    /// (metres, the world's Z), when set (the plugin's `bGround`).
+    pub ground: Option<f32>,
     /// Per pair of shapes (row-major, `filters.len()` square): whether
     /// they collide. Filled by [`Collision::prepare`].
     pairs: Vec<bool>,
@@ -86,6 +89,17 @@ impl Collision {
 
     /// Push overlapping spheres apart, moving `bodies`.
     pub fn solve(&mut self, bodies: &mut [Body]) {
+        if let Some(ground) = self.ground {
+            for s in &self.spheres {
+                if let Some(b) = bodies.get_mut(s.body) {
+                    let c = b.pose.point(s.local);
+                    let depth = ground + s.radius - c[2];
+                    if depth > 0.0 && !b.is_kinematic() {
+                        b.lift(c, depth);
+                    }
+                }
+            }
+        }
         if self.spheres.is_empty() || self.pairs.is_empty() {
             return;
         }
@@ -173,6 +187,32 @@ mod tests {
             can_collide_with: v(can),
             no_collide_with: v(no),
         }
+    }
+
+    #[test]
+    fn the_ground_holds_spheres_up() {
+        let mut bodies = vec![Body::new(
+            Pose {
+                position: [0.0, 0.0, 0.05],
+                ..Pose::IDENTITY
+            },
+            1.0,
+            [0.0; 3],
+        )];
+        let mut c = Collision {
+            spheres: vec![Sphere {
+                body: 0,
+                local: [0.0; 3],
+                radius: 0.1,
+                shape: 0,
+            }],
+            filters: vec![Filter::default()],
+            ground: Some(0.0),
+            ..Default::default()
+        };
+        c.prepare();
+        c.solve(&mut bodies);
+        assert!((bodies[0].pose.position[2] - 0.1).abs() < 1e-5);
     }
 
     #[test]

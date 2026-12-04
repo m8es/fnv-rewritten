@@ -676,6 +676,18 @@ fn streamer(r: &Renderer, src: &Source) -> Option<(Travel, Grid)> {
     Some((travel, centre))
 }
 
+/// Characters' motion for a source: the physics plugin's settings and the
+/// weather's wind.
+fn actor_motion(src: &Source) -> ActorMotion {
+    let mut motion = ActorMotion::with_settings_from(src.files.vfs());
+    motion.wind = fnv_stream::actors::Wind {
+        speed: src.sky.as_ref().map_or(0.0, |s| s.wind),
+        interior: !src.open_sky,
+        ..Default::default()
+    };
+    motion
+}
+
 /// Load the whole scene and wait for it: for pictures and benchmarks.
 fn build_scene(r: &Renderer, src: &Source) -> Scene {
     load_clouds(r, src);
@@ -920,7 +932,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             light = interior_lighting(world, cell);
         }
         let target = r.offscreen(args.size.0, args.size.1);
-        ActorMotion::with_settings_from(src.files.vfs()).apply(&r, &travel.models());
+        actor_motion(src).apply(&r, &travel.models());
         r.render_scene_offscreen(&target, &travel.models(), eye, &light);
         log!(
             "crossed (ready: {}); first frame on the other side after {:.2?}",
@@ -963,7 +975,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
         );
     }
     // Characters stand as their animation has them at its start.
-    ActorMotion::with_settings_from(src.files.vfs()).apply(&r, &scene.models());
+    actor_motion(src).apply(&r, &scene.models());
     let (lo, hi) = scene.bounds();
     let orbit = OrbitCamera::framing(lo, hi);
     let cam: &dyn Camera = match &eye {
@@ -1290,7 +1302,7 @@ impl App {
         self.loading = None;
         let t = Instant::now();
         load_clouds(&l.renderer, &src);
-        self.actors = ActorMotion::with_settings_from(src.files.vfs());
+        self.actors = actor_motion(&src);
         l.scene = match streamer(&l.renderer, &src) {
             // Cells arrive over the coming frames.
             Some((streamer, centre)) => {

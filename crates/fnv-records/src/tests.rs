@@ -300,6 +300,9 @@ fn weather_cloud_layers() {
     body.extend(sub(b"CNAM", b"\0"));
     body.extend(sub(b"BNAM", b"sky\\cloudsupper.dds\0"));
     body.extend(sub(b"ONAM", &[10, 20, 30, 40]));
+    let mut data = vec![0u8; 15];
+    data[0] = 51;
+    body.extend(sub(b"DATA", &data));
     // Older 4-time cloud colours: layer l, time t = (l, t, 9).
     let pnam: Vec<u8> = (0..4u8)
         .flat_map(|l| (0..4u8).flat_map(move |t| [l, t, 9, 255]))
@@ -313,9 +316,17 @@ fn weather_cloud_layers() {
     assert_eq!(w.cloud_textures[2], None);
     assert_eq!(w.cloud_textures[3].as_deref(), Some("sky\\cloudsupper.dds"));
     assert_eq!(w.cloud_speeds, [10, 20, 30, 40]);
+    assert_eq!(w.wind_speed, 51);
     assert_eq!(w.cloud_colors[2][TimeOfDay::Sunset as usize], [2, 2, 9]);
     assert_eq!(w.cloud_colors[3][TimeOfDay::HighNoon as usize], [3, 1, 9]);
     assert_eq!(w.cloud_colors[3][TimeOfDay::Midnight as usize], [3, 3, 9]);
+
+    // An empty DATA is an error.
+    let mut empty = sub(b"EDID", b"Empty\0");
+    empty.extend(sub(b"DATA", &[]));
+    let lo = load(&[record(b"WTHR", 0, 0x0100_0802, &empty)]);
+    let (p, r) = first(&lo);
+    assert!(Weather::parse(&r, p).is_err());
 
     // A cloud colour table of any other size is an error, not a panic.
     let mut bad = sub(b"EDID", b"Bad\0");
