@@ -291,7 +291,9 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       5. Started: compressed B-spline tracks (`fnv_nif::spline`, how the game's `.kf` files store
          bone motion) sample; `Skeleton::pose` poses a skeleton from a clip; characters stand in
          the first moment of `mtidle.kf` (the accumulation root `Bip01` left out, its `NonAccum`
-         child carrying the body), head parts turning with the head. Next: play it over time on
+         child carrying the body), head parts turning with the head. Game data: all 5,014 `.kf`
+         files parse except 5 idles in file version 20.0.0.4 (string palettes; to add), 105,269
+         B-spline tracks, every track samples finite. Next: play it over time on
          the GPU path (`Renderer::pose` per frame, poses sampled on worker threads), which idle
          each actor plays (AI packages, `IDLE` records), then movement.
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
@@ -1006,3 +1008,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   in `mtidle.kf`): clamped uniform cubic B-splines over the basis data's control point count, i16
   control values scaled by per-part offset and half range. The clip's accumulation root (`Bip01`)
   is left at identity; the `Bip01 NonAccum` track holds the body's full offset from the ground.
+- 2026-12-04: B-spline handles mark an unanimated part with 0xFFFF in the game's files. Sequences in
+  Bethesda stream 24–28 (Dead Money's hologram idles) end with a single animation-notes link, not a
+  list.

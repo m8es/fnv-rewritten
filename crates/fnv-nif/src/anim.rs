@@ -497,13 +497,16 @@ impl ControllerSequence {
         let stop = r.f32()?;
         let manager = r.link()?;
         let accum_root = r.string()?;
-        // Older streams (the game ships a few test meshes in them) have no
-        // note list.
-        let notes = if bs_version > 28 {
-            let n = r.u16()? as usize;
-            r.vec_of(n, |r| r.link())?.into_iter().flatten().collect()
-        } else {
-            Vec::new()
+        // Animation notes: a list from stream 29 on, a single link in
+        // streams 24 to 28 (some of the game's own animations, e.g. Dead
+        // Money's hologram idles), none before.
+        let notes = match bs_version {
+            29.. => {
+                let n = r.u16()? as usize;
+                r.vec_of(n, |r| r.link())?.into_iter().flatten().collect()
+            }
+            24..=28 => r.link()?.into_iter().collect(),
+            _ => Vec::new(),
         };
         Ok(Self {
             name,

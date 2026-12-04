@@ -187,6 +187,8 @@ fn every_animation_clip_samples() {
     };
     let (mut clips, mut tracks, mut door_meshes, mut door_open) = (0usize, 0usize, 0usize, 0usize);
     let (mut kf_files, mut kf_broken, mut spline_tracks) = (0usize, 0usize, 0usize);
+    let mut kf_older = 0usize;
+    let mut kf_errors: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let (mut open_clips, mut moving_open) = (0usize, 0usize);
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut names: BTreeMap<String, usize> = BTreeMap::new();
@@ -203,9 +205,30 @@ fn every_animation_clip_samples() {
         {
             let kf = entry.path.ends_with(".kf");
             kf_files += kf as usize;
-            let Ok(nif) = Nif::parse(&a.read(entry).unwrap()) else {
-                kf_broken += kf as usize;
-                continue;
+            let nif = match Nif::parse(&a.read(entry).unwrap()) {
+                Ok(nif) => nif,
+                Err(fnv_nif::Error::UnsupportedVersion { .. }) => {
+                    // Five idles in an older file version (20.0.0.4,
+                    // string palettes instead of a string table).
+                    kf_older += kf as usize;
+                    continue;
+                }
+                Err(e) => {
+                    if kf {
+                        kf_broken += 1;
+                        let kind = e
+                            .to_string()
+                            .split(" declared")
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                        kf_errors
+                            .entry(kind)
+                            .or_insert_with(|| (0, format!("{}: {e}", entry.path)))
+                            .0 += 1;
+                    }
+                    continue;
+                }
             };
             for b in &nif.blocks {
                 if matches!(b, Block::SplineInterpolator(_)) {
@@ -265,9 +288,12 @@ fn every_animation_clip_samples() {
                                 );
                             }
                         }
-                        assert!(pose
-                            .translation
-                            .is_none_or(|v| v.iter().all(|x| x.is_finite())));
+                        assert!(
+                            pose.translation
+                                .is_none_or(|v| v.iter().all(|x| x.is_finite())),
+                            "{} at {t}: {i:?} -> {pose:?}",
+                            entry.path
+                        );
                         assert!(pose.scale.is_none_or(f32::is_finite));
                     }
                 }
@@ -280,10 +306,14 @@ fn every_animation_clip_samples() {
     eprintln!("{moving_open} of {open_clips} Open clips move drawable geometry");
     eprintln!("key kinds: {kinds:?}");
     eprintln!(
-        "{kf_files} animation files ({kf_broken} do not parse), {spline_tracks} B-spline tracks"
+        "{kf_files} animation files ({kf_older} in an older version, {kf_broken} do not parse), {spline_tracks} B-spline tracks"
     );
-    assert_eq!(kf_broken, 0, "every animation file parses");
+    assert_eq!(kf_broken, 0, "every animation file parses: {kf_errors:?}");
     assert!(spline_tracks > 10_000);
+    assert!(
+        kf_older <= 5,
+        "{kf_older} animation files in an older version"
+    );
     eprintln!("clip names (top 20): {:?}", &names[..names.len().min(20)]);
     assert!(clips > 0 && door_open > 0);
 }

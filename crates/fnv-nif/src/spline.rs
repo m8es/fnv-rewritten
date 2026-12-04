@@ -5,8 +5,9 @@
 //!   spline data and basis data (links), the node's resting translation
 //!   (3 f32), rotation (quaternion, w x y z) and scale (f32), then a handle
 //!   (u32) for each of translation, rotation and scale: the index of its
-//!   first control value in the spline data, or `0xFFFF_FFFF` when that
-//!   part is not animated (the resting value holds, unless it is unset,
+//!   first control value in the spline data, or `0xFFFF` (the game's
+//!   files; `0xFFFF_FFFF` is treated the same) when that part is not
+//!   animated (the resting value holds, unless it is unset,
 //!   see [`crate::anim`]).
 //! * `NiBSplineCompTransformInterpolator` adds, for translation, rotation
 //!   and scale in turn, an offset and a half range (f32 each): its control
@@ -31,7 +32,7 @@ use crate::{Reader, Result};
 const WIDTHS: [usize; 3] = [3, 4, 1];
 
 /// The handle of a part that is not animated.
-const NO_HANDLE: u32 = 0xFFFF_FFFF;
+const NO_HANDLE: u32 = 0xFFFF;
 
 /// `NiBSplineTransformInterpolator` or its compressed form.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,7 +63,7 @@ impl SplineInterpolator {
         let mut handles = [None; 3];
         for h in &mut handles {
             let v = r.u32()?;
-            *h = (v != NO_HANDLE).then_some(v);
+            *h = (v != NO_HANDLE && v != u32::MAX).then_some(v);
         }
         let compact = if compressed {
             let mut c = [(0.0, 0.0); 3];

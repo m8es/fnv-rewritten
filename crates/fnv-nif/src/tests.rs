@@ -404,9 +404,9 @@ fn spline_clip() -> Vec<u8> {
         unset,
         unset,
         F(1.0),
-        I(0),  // translation from compact value 0
-        I(-1), // no rotation track
-        I(-1), // no scale track
+        I(0),      // translation from compact value 0
+        I(0xFFFF), // no rotation track
+        I(-1),     // no scale track
         F(0.0),
         F(10.0), // translation: offset 0, half range 10
         F(0.0),
@@ -446,6 +446,36 @@ fn samples_compressed_spline_tracks() {
     assert!((x(7.0) - 10.0).abs() < 1e-3);
     let pose = nif.sample(track, 0.5);
     assert_eq!((pose.rotation, pose.scale), (None, Some(1.0)));
+}
+
+#[test]
+fn sequence_notes_follow_the_stream_version() {
+    // An empty sequence; its notes: a list (stream 34), one link
+    // (stream 25), nothing (stream 21).
+    let base: Vec<u8> = words(&[I(0), I(0), I(1), F(1.0), I(-1), I(0), F(1.0), F(0.0)])
+        .into_iter()
+        .chain(words(&[F(1.0), I(-1), I(-1)]))
+        .collect();
+    let with = |tail: &[u8]| [base.as_slice(), tail].concat();
+    let notes = |stream, bytes: Vec<u8>| {
+        let nif = Nif::parse(&file_of_stream(
+            stream,
+            &[("NiControllerSequence", bytes)],
+            &["A"],
+        ))
+        .unwrap();
+        match &nif.blocks[0] {
+            Block::ControllerSequence(s) => s.notes.clone(),
+            _ => panic!(),
+        }
+    };
+    assert_eq!(notes(34, with(&[1, 0, 7, 0, 0, 0])), vec![7]);
+    assert_eq!(notes(25, with(&[5, 0, 0, 0])), vec![5]);
+    assert_eq!(
+        notes(25, with(&[0xFF, 0xFF, 0xFF, 0xFF])),
+        Vec::<u32>::new()
+    );
+    assert_eq!(notes(21, base.clone()), Vec::<u32>::new());
 }
 
 #[test]
