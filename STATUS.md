@@ -197,7 +197,19 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       lead one way; for the rest the far door's link is exactly the way back. To check by eye once
       interiors are drawn through the doorway.
 - [ ] Portal: draw the interior through the open doorway with its own lighting and fog, clipped to
-      the opening; and the street through the door when looking out from inside.
+      the opening; and the street through the door when looking out from inside. Plan:
+      1. Depth format with stencil (`Depth32FloatStencil8` where the adapter has it, else
+         `Depth24PlusStencil8`); every material pipeline tests stencil `Equal` against the pass's
+         reference (0 for the main pass, where the buffer is clear, so nothing changes there).
+      2. Per pass frame uniforms and point-light tiles (a small ring of buffers: main + up to N
+         portals), since all writes land before the one submit.
+      3. Portal k: an opening quad (the door leaf's rest bounds in the door's placement, from
+         `AnimatedMesh` part 0 or the whole door mesh) drawn after the main pass with depth test
+         LessEqual, writing stencil k and depth = far (punches the painted wall); then the far side's
+         models with the camera moved by `Link` (view * link), stencil k, its own lighting.
+      4. While a portal shows, open the far door too (`DoorMotion` on the interior model; it is
+         usually the same mesh) so the leaf seen in the doorway is the far side's.
+      5. `draw_scene` gains a list of portals; meshview passes the open doors within reach.
 - [ ] Walk through: crossing the door plane changes the player's cell with the original's activation
       and events (no camera cut); locked and scripted doors keep their rules.
 - [ ] People: actors drawn (skinned bodies, heads, equipment) and placed as the original places them
