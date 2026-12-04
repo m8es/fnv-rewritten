@@ -1,0 +1,11 @@
+[package]
+name = "fnv-physics"
+description = "Physics: skinned mesh physics (the SMP / FSMP format mods ship) and, later, the game's own"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+fnv-testkit = { path = "../fnv-testkit" }

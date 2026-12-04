@@ -1,0 +1,12 @@
+//! Physics for the engine. For now, skinned mesh physics: the format that
+//! cloth, hair and accessory mods ship for the SMP framework (Skyrim's
+//! HDT-SMP / FSMP, brought to New Vegas by an xNVSE plugin), read so that
+//! those mods work unchanged. See `docs/physics.md`.
+//!
+//! * [`xml`]: a small XML reader for the framework's configuration files.
+//! * [`smp`]: the `<system>` a physics XML describes.
+
+#![forbid(unsafe_code)]
+
+pub mod smp;
+pub mod xml;

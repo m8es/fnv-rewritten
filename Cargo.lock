@@ -465,6 +465,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv-physics"
+version = "0.1.0"
+dependencies = [
+ "fnv-testkit",
+]
+
+[[package]]
 name = "fnv-profile"
 version = "0.1.0"
 

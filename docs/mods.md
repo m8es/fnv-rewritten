@@ -39,6 +39,12 @@ Consequences the engine holds itself to:
   The engine accepts what the original accepts, never crashes on bad data, and reports problems in
   a log a mod author can act on.
 
+## Physics mods
+
+New Vegas Skinned Mesh Physics (cloth, hair and accessory physics from Skyrim's SMP framework) is an
+xNVSE plugin; the engine implements its framework natively and reads the files its mods ship. See
+`physics.md`.
+
 ## Script extender mods
 
 Most large mods need NVSE and its plugins (JIP LN, JohnnyGuitar, ShowOff, kNVSE, ...). See

@@ -140,6 +140,16 @@ to reach them.
       downloads (never shipped). First piece: a content-set file format and loader in
       `fnv-install` (plugins, archives, expected sizes/hashes, found in Data, MO2 mods or an engine
       folder), then the menu screen, then per-set integration rules for clashes between sets.
+- [ ] Skinned mesh physics (owner asked: New Vegas Skinned Mesh Physics, the SMP/FSMP framework;
+      design in docs/physics.md). Steps: 1. read the format (started: `fnv-physics::xml`, a small
+      fuzzed XML reader, and `fnv-physics::smp`, the `<system>` with defaults, `template`,
+      `extends`, bones, per-vertex/per-triangle shapes, generic/stiff-spring/cone-twist constraints
+      and groups; next: `pattern`/`repeat` macros, `<shape>` reference shapes, the NIF note
+      `HDT Skinned Mesh Physics Object` and the `defaultBBPs.xml` fallback, the plugin's INI); 2.
+      bodies from skeleton + worn meshes, merging an item's own bones into the skeleton; 3. the
+      solver; 4. collisions; 5. wind, resets, limits, worker threads, benchmark; 6. placed objects,
+      first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
+      yet (the "Vanilla Outfits for SMP" mod would give real files to test).
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form
       ID as 32 bits whose top byte is an index into their own master list, and scripts, the console,
       NVSE (`GetModIndex`, `BuildRef`, form IDs as numbers) and saves all see that layout. Plan: inside
@@ -1016,3 +1026,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
 - 2026-12-04: B-spline handles mark an unanimated part with 0xFFFF in the game's files. Sequences in
   Bethesda stream 24–28 (Dead Money's hologram idles) end with a single animation-notes link, not a
   list.
+- 2026-12-04: SMP physics format (owner's request): a mesh links its physics XML with the root's
+  `NiStringExtraData` "HDT Skinned Mesh Physics Object"; `<system>` is read top to bottom with
+  scoped defaults; numbers may use a comma; vectors are x/y/z attributes. New crate `fnv-physics`
+  (std only).
