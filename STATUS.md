@@ -1091,3 +1091,8 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   owner's load order with the quest mods, 70 of 791 used commands were implemented (63.6% of
   184,154 calls); the largest missing ones are AI and dialogue (`EvaluatePackage`, `SayTo`,
   `Say`, `PlaceAtMe`, `StartCombat`).
+- 2026-12-04: Characters pose without per-frame allocation once warmed up: pose, palette and
+  physics buffers live with each character, the visible list reuses its storage, bone lookups by
+  name no longer build a lower-case copy, a bone's binding is resolved to skeleton indices once,
+  and physics placing a bone no longer allocates a marker per node. Left: the worker threads are
+  still started each frame (a persistent pool for per-frame work is next).

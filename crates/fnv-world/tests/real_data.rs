@@ -408,7 +408,7 @@ fn indexes_the_game_and_assembles_cells() {
                 assert!(c.skeleton.bind_posed(skin, &pose).is_some());
             }
         }
-        assert_eq!(c.head_placements(&pose).len(), c.head.len());
+        assert_eq!(c.head_placements(&pose).count(), c.head.len());
     }
     for &(_, loc) in idx.refs(saloon) {
         let (owner, rec) = lo.record_at(loc).unwrap();

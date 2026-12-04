@@ -32,13 +32,35 @@ pub struct ActorSlot {
     /// Its groups are the model's meshes (indices already shifted to the
     /// model's mesh numbering).
     pub character: Character,
-    /// Its skinned batches on the GPU: (mesh, batch index, skinned).
-    gpu: OnceLock<Vec<(usize, usize, Skinned)>>,
+    /// Its skinned batches on the GPU.
+    gpu: OnceLock<Vec<GpuBatch>>,
     /// Its physics, once built.
     rigs: Mutex<Option<Vec<Rig>>>,
+    /// Buffers reused every frame (its pose, bone palette, bones physics
+    /// moved), so posing allocates nothing once they have grown.
+    scratch: Mutex<Scratch>,
     /// Its entry in the model's references ([`crate::visibility`]): a
     /// hidden (disabled) character is not animated.
     pub reference_slot: Option<usize>,
+}
+
+/// One skinned batch of a character on the GPU.
+struct GpuBatch {
+    /// Model mesh and batch index in it.
+    mesh: usize,
+    batch: usize,
+    skinned: Skinned,
+    /// Its bones' places in the character's skeleton.
+    bones: Vec<usize>,
+}
+
+/// A character's per-frame buffers.
+#[derive(Default)]
+struct Scratch {
+    pose: fnv_nif::skin::SkeletonPose,
+    palette: Vec<Mat4>,
+    /// Bones physics placed: (skeleton order, pose, the bone's scale).
+    moved: Vec<(usize, fnv_physics::sim::Pose, f32)>,
 }
 
 impl std::fmt::Debug for ActorSlot {
@@ -56,6 +78,7 @@ impl ActorSlot {
             character,
             gpu: OnceLock::new(),
             rigs: Mutex::new(None),
+            scratch: Mutex::new(Scratch::default()),
             reference_slot: None,
         }
     }
@@ -75,6 +98,9 @@ pub struct ActorMotion {
     pub physics: Settings,
     /// The weather's wind where the characters are.
     pub wind: Wind,
+    /// Storage for the list of visible characters, reused each frame
+    /// (always empty between frames).
+    visible: Mutex<(Vec<usize>, Vec<usize>)>,
 }
 
 /// The wind: which way it blows (a unit vector in the world), how hard
@@ -132,143 +158,155 @@ impl ActorMotion {
     }
 
     /// Pose every character of `models` for the current moment.
+    ///
+    /// Once every character has been posed once, this allocates nothing
+    /// but the worker threads' start-up.
     pub fn apply(&self, renderer: &Renderer, models: &[&Model]) {
-        let slots: Vec<(&Model, &ActorSlot)> = models
-            .iter()
-            .filter_map(|m| Some((*m, m.payload::<crate::CellPayload>()?)))
-            .flat_map(|(m, payload)| {
-                payload
-                    .actors
-                    .0
-                    .iter()
-                    .filter(|s| {
-                        !s.reference_slot
-                            .and_then(|i| payload.references.get(i))
-                            .is_some_and(|r| r.is_hidden())
-                    })
-                    .map(move |s| (m, s))
-            })
-            .collect();
-        if slots.is_empty() {
-            return;
+        let mut storage = self.visible.lock().unwrap_or_else(|p| p.into_inner());
+        let (owners, slots) = &mut *storage;
+        // The lists of visible characters reuse last frame's storage
+        // ([`recycle`]). Models stay on this thread; the workers get the
+        // slots alone.
+        let mut by_model: Vec<&Model> = recycle(std::mem::take(owners));
+        let mut characters: Vec<&ActorSlot> = recycle(std::mem::take(slots));
+        for model in models {
+            let Some(payload) = model.payload::<crate::CellPayload>() else {
+                continue;
+            };
+            for s in &payload.actors.0 {
+                let hidden = s
+                    .reference_slot
+                    .and_then(|r| payload.references.get(r))
+                    .is_some_and(|r| r.is_hidden());
+                if !hidden {
+                    by_model.push(model);
+                    characters.push(s);
+                }
+            }
         }
-        // Animation and physics for every character, spread over the
-        // CPU's cores (each character is independent); then their GPU
-        // work, which belongs to this thread.
-        let workers = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .min(slots.len());
-        let chunk = slots.len().div_ceil(workers);
-        let characters: Vec<&ActorSlot> = slots.iter().map(|(_, s)| *s).collect();
-        let poses: Vec<fnv_nif::skin::SkeletonPose> = std::thread::scope(|scope| {
-            let handles: Vec<_> = characters
-                .chunks(chunk)
-                .map(|part| {
-                    let handle = scope.spawn(move || {
-                        part.iter()
-                            .map(|slot| animate(slot, self))
-                            .collect::<Vec<_>>()
+        if !characters.is_empty() {
+            // Animation and physics for every character, spread over the
+            // CPU's cores (each is independent, posed into its own
+            // buffers); then their GPU work, which belongs to this thread.
+            let workers = std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .min(characters.len());
+            let chunk = characters.len().div_ceil(workers);
+            std::thread::scope(|scope| {
+                for part in characters.chunks(chunk) {
+                    scope.spawn(move || {
+                        for s in part {
+                            let mut scratch = s.scratch.lock().unwrap_or_else(|p| p.into_inner());
+                            // A character whose posing fails keeps its last
+                            // pose; the others go on.
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                animate(s, self, &mut scratch)
+                            }));
+                        }
                     });
-                    (part, handle)
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|(part, h)| {
-                    // A worker that failed leaves its characters at rest.
-                    h.join().unwrap_or_else(|_| {
-                        part.iter()
-                            .map(|slot| slot.character.skeleton.pose(&|_| None))
-                            .collect()
-                    })
-                })
-                .collect()
-        });
-        for ((model, slot), pose) in slots.iter().zip(&poses) {
-            show(renderer, model, slot, pose);
+                }
+            });
+            for (model, s) in by_model.iter().zip(&characters) {
+                let mut scratch = s.scratch.lock().unwrap_or_else(|p| p.into_inner());
+                show(renderer, model, s, &mut scratch);
+            }
         }
+        *owners = recycle(by_model);
+        *slots = recycle(characters);
     }
 }
 
-/// A character's skeleton at the current moment: its animation sampled,
-/// then its physics stepped.
-fn animate(slot: &ActorSlot, motion: &ActorMotion) -> fnv_nif::skin::SkeletonPose {
+/// An empty vector of another element type with the same storage: the
+/// standard library collects a vector's iterator in place when the element
+/// sizes and alignments match (here, addresses), so per-frame lists of
+/// references keep one allocation across frames. Whatever `v` held is
+/// dropped.
+fn recycle<T, U>(mut v: Vec<T>) -> Vec<U> {
+    v.clear();
+    v.into_iter().filter_map(|_| None).collect()
+}
+
+/// A character's skeleton at the current moment, into its scratch pose:
+/// its animation sampled, then its physics stepped.
+fn animate(slot: &ActorSlot, motion: &ActorMotion, scratch: &mut Scratch) {
     let c = &slot.character;
-    let mut pose = fnv_nif::skin::SkeletonPose::default();
     match &c.clip {
         Some(clip) => clip.pose_into(
             &c.skeleton,
             motion.seconds + phase(c.reference) * clip.length,
-            &mut pose,
+            &mut scratch.pose,
         ),
-        None => c.skeleton.pose_into(&mut |_| None, &mut pose),
+        None => c.skeleton.pose_into(&mut |_| None, &mut scratch.pose),
     }
-    simulate(slot, pose, motion)
+    simulate(slot, motion, scratch);
 }
 
 /// Pose a character's skinned shapes on the GPU and move its head-bone
-/// shapes, for skeleton pose `pose`.
-fn show(renderer: &Renderer, model: &Model, slot: &ActorSlot, pose: &fnv_nif::skin::SkeletonPose) {
+/// shapes, for the pose in `scratch`.
+fn show(renderer: &Renderer, model: &Model, slot: &ActorSlot, scratch: &mut Scratch) {
     let c = &slot.character;
     let skinned = slot.gpu.get_or_init(|| {
         c.body
             .iter()
             .flat_map(|(mesh, batches)| {
                 batches.iter().enumerate().filter_map(move |(i, b)| {
-                    renderer.skinned(model, *mesh, i, b).map(|s| (*mesh, i, s))
+                    let bones = c.skeleton.bind_indices(b.skin.as_ref()?)?;
+                    let skinned = renderer.skinned(model, *mesh, i, b)?;
+                    Some(GpuBatch {
+                        mesh: *mesh,
+                        batch: i,
+                        skinned,
+                        bones,
+                    })
                 })
             })
             .collect()
     });
-    for (mesh, i, gpu) in skinned {
+    let Scratch { pose, palette, .. } = scratch;
+    for gpu in skinned {
         let Some(skin) = c
             .body
             .iter()
-            .find(|(m, _)| m == mesh)
-            .and_then(|(_, b)| b.get(*i))
+            .find(|(m, _)| *m == gpu.mesh)
+            .and_then(|(_, b)| b.get(gpu.batch))
             .and_then(|b| b.skin.as_ref())
         else {
             continue;
         };
-        let Some(bones) = c.skeleton.bind_posed(skin, pose) else {
-            continue;
-        };
-        let palette: Vec<Mat4> = bones
-            .iter()
-            .zip(&skin.offsets)
-            .map(|(bone, offset)| xf_to_mat4(&bone.then(offset)))
-            .collect();
-        renderer.pose(gpu, &palette);
+        palette.clear();
+        for (&bone, offset) in gpu.bones.iter().zip(&skin.offsets) {
+            let world = pose.node(bone).unwrap_or(fnv_nif::Xf::IDENTITY);
+            palette.push(xf_to_mat4(&world.then(offset)));
+        }
+        renderer.pose(&gpu.skinned, palette);
     }
     for (&(mesh, at, _), place) in c.head.iter().zip(c.head_placements(pose)) {
         model.move_instance(mesh, at, Mat4::from_cols_array(&place.to_cols_array()));
     }
 }
 
-/// Step a character's physics and put the bones it moves into `pose`.
-fn simulate(
-    slot: &ActorSlot,
-    mut pose: fnv_nif::skin::SkeletonPose,
-    motion: &ActorMotion,
-) -> fnv_nif::skin::SkeletonPose {
+/// Step a character's physics and put the bones it moves into the
+/// scratch pose.
+fn simulate(slot: &ActorSlot, motion: &ActorMotion, scratch: &mut Scratch) {
     let c = &slot.character;
     if c.physics.is_empty() || !motion.physics.enabled {
-        return pose;
+        return;
     }
+    let Scratch { pose, moved, .. } = scratch;
     let mut rigs = slot.rigs.lock().unwrap_or_else(|p| p.into_inner());
-    let bone = |name: &str| {
-        c.skeleton
-            .posed_bone(name, &pose)
-            .map(|xf| fnv_world::actor::to_physics(&xf))
-    };
     let rigs = rigs.get_or_insert_with(|| {
+        let bone = |name: &str| {
+            c.skeleton
+                .posed_bone(name, pose)
+                .map(|xf| fnv_world::actor::to_physics(&xf))
+        };
         // The skinned shapes as worn now, for collision shapes.
         let worn: Vec<(&fnv_nif::Batch, Vec<[f32; 3]>)> = c
             .body
             .iter()
             .flat_map(|(_, batches)| batches.iter())
             .filter_map(|b| {
-                let bound = c.skeleton.bind_posed(b.skin.as_ref()?, &pose)?;
+                let bound = c.skeleton.bind_posed(b.skin.as_ref()?, pose)?;
                 Some((b, fnv_nif::skin::posed(b, &bound)?.positions))
             })
             .collect();
@@ -291,6 +329,11 @@ fn simulate(
             .map(|system| Rig::new(system, &bone, DEFAULT_SCALE, &motion.physics, &meshes))
             .collect()
     });
+    let bone = |name: &str| {
+        c.skeleton
+            .posed_bone(name, pose)
+            .map(|xf| fnv_world::actor::to_physics(&xf))
+    };
     // The wind in the character's own space: its turn undone.
     let r = &c.placement.rotation;
     let w = motion.wind.direction;
@@ -305,22 +348,22 @@ fn simulate(
         rig.step(motion.frame, &bone, &motion.physics);
     }
     // Parents first, so a moved parent does not carry a child that
-    // physics also placed.
-    let mut moved: Vec<(usize, &str, fnv_physics::sim::Pose)> = rigs
-        .iter()
-        .flat_map(|r| r.dynamic_poses())
-        .filter_map(|(name, p)| Some((c.skeleton.order(name)?, name, p)))
-        .collect();
-    moved.sort_by_key(|m| m.0);
-    for (_, name, p) in moved {
-        let scale = c
-            .skeleton
-            .posed_bone(name, &pose)
+    // physics also placed. Each bone keeps the scale its animation gave.
+    moved.clear();
+    for (name, p) in rigs.iter().flat_map(|r| r.dynamic_poses()) {
+        let Some(order) = c.skeleton.order(name) else {
+            continue;
+        };
+        let scale = pose
+            .node(order)
             .map_or(1.0, |xf| xf.m[0].iter().map(|v| v * v).sum::<f32>().sqrt());
-        c.skeleton
-            .place_bone(&mut pose, name, fnv_world::actor::from_physics(&p, scale));
+        moved.push((order, p, scale));
     }
-    pose
+    moved.sort_unstable_by_key(|m| m.0);
+    for &(order, p, scale) in moved.iter() {
+        c.skeleton
+            .place_node(pose, order, fnv_world::actor::from_physics(&p, scale));
+    }
 }
 
 /// An affine transform as a column-major matrix.
@@ -423,7 +466,12 @@ mod tests {
         let mut lowest = f32::MAX;
         for _ in 0..60 {
             motion.advance(1.0 / 60.0);
-            let pose = simulate(&slot, rest.clone(), &motion);
+            let mut scratch = Scratch {
+                pose: rest.clone(),
+                ..Default::default()
+            };
+            simulate(&slot, &motion, &mut scratch);
+            let pose = scratch.pose;
             let tail = skeleton.posed_bone("Tail", &pose).unwrap();
             let tip = skeleton.posed_bone("Tip", &pose).unwrap();
             // The tail stays on the spine's end; the tip swings down about
@@ -439,7 +487,24 @@ mod tests {
         assert!(lowest < 81.0, "{lowest}");
         // Physics off: the animated pose, untouched.
         motion.physics.enabled = false;
-        assert_eq!(simulate(&slot, rest.clone(), &motion), rest);
+        let mut scratch = Scratch {
+            pose: rest.clone(),
+            ..Default::default()
+        };
+        simulate(&slot, &motion, &mut scratch);
+        assert_eq!(scratch.pose, rest);
+    }
+
+    #[test]
+    fn recycled_lists_keep_their_storage() {
+        let mut v: Vec<usize> = Vec::with_capacity(64);
+        v.extend(0..10);
+        let at = v.as_ptr() as usize;
+        let refs: Vec<&u8> = recycle(v);
+        assert!(refs.is_empty() && refs.capacity() == 64);
+        assert_eq!(refs.as_ptr() as usize, at, "same allocation");
+        let back: Vec<usize> = recycle(refs);
+        assert_eq!((back.capacity(), back.as_ptr() as usize), (64, at));
     }
 
     #[test]

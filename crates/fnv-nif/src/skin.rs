@@ -364,9 +364,11 @@ impl Skeleton {
     }
 
     fn index(&self, name: &str) -> Option<usize> {
-        let name = name.to_ascii_lowercase();
+        // Names are kept lower-case; the one asked for is lowered as it is
+        // compared, so a lookup allocates nothing.
+        let lowered = || name.bytes().map(|c| c.to_ascii_lowercase());
         self.names
-            .binary_search_by(|b| b.0.as_str().cmp(&name))
+            .binary_search_by(|b| b.0.bytes().cmp(lowered()))
             .ok()
             .map(|i| self.names[i].1)
     }
@@ -500,27 +502,55 @@ impl Skeleton {
     /// descendants carried along as they hang from it. Returns whether
     /// the skeleton has the node.
     pub fn place_bone(&self, pose: &mut SkeletonPose, name: &str, world: Xf) -> bool {
-        let Some(i) = self.index(name) else {
-            return false;
-        };
+        match self.index(name) {
+            Some(i) => self.place_node(pose, i, world),
+            None => false,
+        }
+    }
+
+    /// As [`Skeleton::place_bone`], for the node at `i` in the skeleton's
+    /// order. False if there is no such node in `pose`.
+    pub fn place_node(&self, pose: &mut SkeletonPose, i: usize, world: Xf) -> bool {
         let Some(old) = pose.world.get(i).copied() else {
             return false;
         };
         let carry = world.then(&old.inverse());
         pose.world[i] = world;
         // Nodes are stored parents first: a descendant comes after its
-        // ancestors, and is one when its parent is (or is the node).
-        let mut moved = vec![false; self.nodes.len()];
-        moved[i] = true;
+        // ancestors, so following parents up from a later node reaches the
+        // node exactly when it hangs from it (no allocation, as this runs
+        // for every simulated bone every frame).
         for d in i + 1..self.nodes.len() {
-            if self.nodes[d].parent.is_some_and(|p| moved[p]) {
-                moved[d] = true;
+            if self.descends_from(d, i) {
                 if let Some(w) = pose.world.get_mut(d) {
                     *w = carry.then(w);
                 }
             }
         }
         true
+    }
+
+    /// Whether node `d` hangs (at any depth) from node `ancestor`, which
+    /// comes before it.
+    fn descends_from(&self, d: usize, ancestor: usize) -> bool {
+        let mut at = self.nodes.get(d).and_then(|n| n.parent);
+        while let Some(p) = at {
+            if p == ancestor {
+                return true;
+            }
+            if p < ancestor {
+                return false;
+            }
+            at = self.nodes.get(p).and_then(|n| n.parent);
+        }
+        false
+    }
+
+    /// Where each of a binding's bones is in the skeleton's order, worked
+    /// out once so posing reads them by number; `None` if the skeleton
+    /// lacks one.
+    pub fn bind_indices(&self, binding: &SkinBinding) -> Option<Vec<usize>> {
+        binding.bones.iter().map(|b| self.index(b)).collect()
     }
 
     pub fn len(&self) -> usize {
@@ -536,6 +566,13 @@ impl Skeleton {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SkeletonPose {
     world: Vec<Xf>,
+}
+
+impl SkeletonPose {
+    /// Node `i`'s transform (by the skeleton's order).
+    pub fn node(&self, i: usize) -> Option<Xf> {
+        self.world.get(i).copied()
+    }
 }
 
 /// A skinned batch posed on the CPU: `bones` are the transforms of its

@@ -368,18 +368,20 @@ pub struct Character {
 impl Character {
     /// Where its head-bone shapes go, in the world, with the skeleton in
     /// `pose`: one transform per entry of [`Character::head`].
-    pub fn head_placements(&self, pose: &fnv_nif::skin::SkeletonPose) -> Vec<Placement> {
+    pub fn head_placements<'s>(
+        &'s self,
+        pose: &fnv_nif::skin::SkeletonPose,
+    ) -> impl Iterator<Item = Placement> + 's {
         let rest = self.skeleton.bone(crate::actor::HEAD_BONE);
         let now = self.skeleton.posed_bone(crate::actor::HEAD_BONE, pose);
         self.head
             .iter()
-            .map(|(_, _, root)| match rest.zip(now) {
+            .map(move |(_, _, root)| match rest.zip(now) {
                 Some((rest, now)) => self
                     .placement
                     .then(&crate::actor::head_frame(&rest, &now, root)),
                 None => self.placement.then(&fnv_nif::Xf::IDENTITY),
             })
-            .collect()
     }
 }
 
