@@ -358,6 +358,12 @@ pub enum Block {
     SourceTexture(SourceTexture),
     ControllerSequence(crate::anim::ControllerSequence),
     TransformInterpolator(crate::anim::TransformInterpolator),
+    /// `NiBSplineTransformInterpolator` / `NiBSplineCompTransformInterpolator`.
+    SplineInterpolator(crate::spline::SplineInterpolator),
+    /// `NiBSplineData`.
+    SplineData(crate::spline::SplineData),
+    /// `NiBSplineBasisData`: the number of control points.
+    SplineBasis(u32),
     /// `NiTransformData` / `NiKeyframeData`.
     Keyframes(crate::anim::Keyframes),
     TextKeys(crate::anim::TextKeys),
@@ -411,6 +417,12 @@ impl Block {
             Block::SourceTexture(_) => "NiSourceTexture",
             Block::ControllerSequence(_) => "NiControllerSequence",
             Block::TransformInterpolator(_) => "NiTransformInterpolator",
+            Block::SplineInterpolator(i) if i.compact.is_some() => {
+                "NiBSplineCompTransformInterpolator"
+            }
+            Block::SplineInterpolator(_) => "NiBSplineTransformInterpolator",
+            Block::SplineData(_) => "NiBSplineData",
+            Block::SplineBasis(_) => "NiBSplineBasisData",
             Block::Keyframes(_) => "NiTransformData",
             Block::TextKeys(_) => "NiTextKeyExtraData",
             Block::SkinInstance(s) if !s.body_parts.is_empty() => "BSDismemberSkinInstance",
@@ -460,6 +472,14 @@ impl Block {
             "NiTransformInterpolator" => {
                 Block::TransformInterpolator(crate::anim::TransformInterpolator::parse(&mut r)?)
             }
+            "NiBSplineTransformInterpolator" => {
+                Block::SplineInterpolator(crate::spline::SplineInterpolator::parse(&mut r, false)?)
+            }
+            "NiBSplineCompTransformInterpolator" => {
+                Block::SplineInterpolator(crate::spline::SplineInterpolator::parse(&mut r, true)?)
+            }
+            "NiBSplineData" => Block::SplineData(crate::spline::SplineData::parse(&mut r)?),
+            "NiBSplineBasisData" => Block::SplineBasis(r.u32()?),
             "NiTransformData" | "NiKeyframeData" => {
                 Block::Keyframes(crate::anim::Keyframes::parse(&mut r)?)
             }

@@ -6,7 +6,8 @@
 //! `Open` and `Close`). Each sequence has *controlled blocks*: the name of
 //! a node in the mesh and an interpolator (`NiTransformInterpolator`)
 //! that gives that node's local translation, rotation and scale over time,
-//! from keys in an `NiTransformData` block. The sequence's start and stop
+//! from keys in an `NiTransformData` block, or a compressed B-spline
+//! interpolator (see [`crate::spline`]), as most character animations use. The sequence's start and stop
 //! times bound the clip; its text keys (`NiTextKeyExtraData`) mark moments
 //! such as `start` and `end`.
 //!
@@ -529,6 +530,19 @@ impl TextKeys {
     }
 }
 
+/// What drives one node of a clip.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Interpolator<'a> {
+    Keyed(&'a TransformInterpolator),
+    Spline(&'a crate::spline::SplineInterpolator),
+}
+
+impl<'a> From<&'a TransformInterpolator> for Interpolator<'a> {
+    fn from(i: &'a TransformInterpolator) -> Self {
+        Interpolator::Keyed(i)
+    }
+}
+
 /// A clip resolved by name: what to sample for each node it moves.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clip<'a> {
@@ -536,8 +550,13 @@ pub struct Clip<'a> {
     pub start: f32,
     pub stop: f32,
     pub cycle: u32,
+    /// The node whose motion moves the whole object (a character's
+    /// `Bip01`): its own transform is left out of a pose, as that motion
+    /// is taken out and applied to the object instead; its `NonAccum`
+    /// child carries the rest.
+    pub accum_root: Option<&'a str>,
     /// (node name, interpolator) for each moved node.
-    pub tracks: Vec<(&'a str, &'a TransformInterpolator)>,
+    pub tracks: Vec<(&'a str, Interpolator<'a>)>,
 }
 
 impl Nif {
@@ -554,13 +573,19 @@ impl Nif {
                 start: s.start,
                 stop: s.stop,
                 cycle: s.cycle,
+                accum_root: self.string(s.accum_root).filter(|n| !n.is_empty()),
                 tracks: s
                     .blocks
                     .iter()
                     .filter_map(|c| {
                         let node = self.string(c.node_name)?;
                         match self.block(c.interpolator?)? {
-                            crate::Block::TransformInterpolator(i) => Some((node, i)),
+                            crate::Block::TransformInterpolator(i) => {
+                                Some((node, Interpolator::Keyed(i)))
+                            }
+                            crate::Block::SplineInterpolator(i) => {
+                                Some((node, Interpolator::Spline(i)))
+                            }
                             _ => None,
                         }
                     })
@@ -570,7 +595,30 @@ impl Nif {
     }
 
     /// A node's local transform from `interpolator` at `time`.
-    pub fn sample(&self, interpolator: &TransformInterpolator, time: f32) -> Pose {
+    pub fn sample<'a>(&'a self, interpolator: impl Into<Interpolator<'a>>, time: f32) -> Pose {
+        let interpolator = match interpolator.into() {
+            Interpolator::Keyed(i) => i,
+            Interpolator::Spline(i) => {
+                let (data, points) = match (
+                    i.data.and_then(|d| self.block(d)),
+                    i.basis.and_then(|b| self.block(b)),
+                ) {
+                    (Some(crate::Block::SplineData(d)), Some(crate::Block::SplineBasis(n))) => {
+                        (Some(d), *n as usize)
+                    }
+                    _ => (None, 0),
+                };
+                let (translation, rotation, scale) = match data {
+                    Some(d) => i.sample(d, points, time),
+                    None => (i.translation, i.rotation, i.scale),
+                };
+                return Pose {
+                    translation,
+                    rotation: rotation.map(quat_to_matrix),
+                    scale,
+                };
+            }
+        };
         let keyed = match interpolator.data.and_then(|d| self.block(d)) {
             Some(crate::Block::Keyframes(k)) => k.sample(time),
             _ => Pose::default(),

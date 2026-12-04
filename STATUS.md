@@ -287,12 +287,16 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          from the head bone in the model's axes, hair picks its `Hat`/`NoHat` version. Next: hair
          colour (`HCLR` tints the hair shader; hair shows its raw green now), eye textures
          (`EYES` `ICON`), FaceGen head morphs and skin tint, the best armour equipped and
-         levelled items, creatures (`CREA` model lists), then idle animation (step 5).
+         levelled items, creatures (`CREA` model lists).
+      5. Started: compressed B-spline tracks (`fnv_nif::spline`, how the game's `.kf` files store
+         bone motion) sample; `Skeleton::pose` poses a skeleton from a clip; characters stand in
+         the first moment of `mtidle.kf` (the accumulation root `Bip01` left out, its `NonAccum`
+         child carrying the body), head parts turning with the head. Next: play it over time on
+         the GPU path (`Renderer::pose` per frame, poses sampled on worker threads), which idle
+         each actor plays (AI packages, `IDLE` records), then movement.
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.
-      5. Idle animation (`.kf` clips, same `NiControllerSequence` reader) so they are not in
-         bind pose; then AI movement.
 
 - [x] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
       `cargo build --release` on `ubuntu-latest` and `windows-latest`.
@@ -998,3 +1002,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   hair, brows and beards are in the model's axes (one hair has a root turn its shapes undo); at rest
   both sit at the head bone in the model's axes. The FaceGen node goes under the head bone with no
   offset and an identity rotation.
+- 2026-12-04: Character animation tracks are `NiBSplineCompTransformInterpolator`s (52 of 60 tracks
+  in `mtidle.kf`): clamped uniform cubic B-splines over the basis data's control point count, i16
+  control values scaled by per-part offset and half range. The clip's accumulation root (`Bip01`)
+  is left at identity; the `Bip01 NonAccum` track holds the body's full offset from the ground.

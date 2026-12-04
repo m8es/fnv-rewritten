@@ -751,12 +751,12 @@ fn head_parts_land_in_the_models_axes_at_the_head_bone() {
         t: [0.0; 3],
     };
     assert_eq!(
-        at(head_frame(&bone, &undo), [1.0, 2.0, 3.0]),
+        at(head_frame(&bone, &bone, &undo), [1.0, 2.0, 3.0]),
         [1.0, 2.0, 103.0]
     );
     // In the model's axes with a plain root.
     assert_eq!(
-        at(head_frame(&bone, &Xf::IDENTITY), [1.0, 2.0, 3.0]),
+        at(head_frame(&bone, &bone, &Xf::IDENTITY), [1.0, 2.0, 3.0]),
         [1.0, 2.0, 103.0]
     );
     // A root turned half about Z whose shapes turn back: the root's turn
@@ -766,7 +766,7 @@ fn head_parts_land_in_the_models_axes_at_the_head_bone() {
         t: [0.0; 3],
     };
     assert_eq!(
-        at(head_frame(&bone, &half), [1.0, 2.0, 3.0]),
+        at(head_frame(&bone, &bone, &half), [1.0, 2.0, 3.0]),
         [-1.0, -2.0, 103.0]
     );
 }

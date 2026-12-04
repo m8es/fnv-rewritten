@@ -371,6 +371,83 @@ fn quaternion_keys_turn_the_short_way() {
     );
 }
 
+/// A character-like clip "Idle" moving node "Bip01" along X from 0 to
+/// 10 over one second with a compressed B-spline of 4 control points.
+fn spline_clip() -> Vec<u8> {
+    let sequence = words(&[I(0), I(1), I(1), I(1), I(-1)])
+        .into_iter()
+        .chain([0u8])
+        .chain(words(&[I(1), I(-1), I(-1), I(-1), I(-1)]))
+        .chain(words(&[
+            F(1.0),
+            I(-1),
+            I(0), // loop
+            F(1.0),
+            F(0.0),
+            F(1.0),
+            I(-1),
+            I(-1),
+        ]))
+        .chain([0u8, 0])
+        .collect();
+    let unset = F(f32::MAX);
+    let interpolator = words(&[
+        F(0.0),
+        F(1.0),
+        I(2), // data
+        I(3), // basis
+        unset,
+        unset,
+        unset,
+        unset,
+        unset,
+        unset,
+        unset,
+        F(1.0),
+        I(0),  // translation from compact value 0
+        I(-1), // no rotation track
+        I(-1), // no scale track
+        F(0.0),
+        F(10.0), // translation: offset 0, half range 10
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(0.0),
+    ]);
+    let mut data = words(&[I(0), I(12)]);
+    for x in [0i16, 10923, 21845, 32767] {
+        for v in [x, 0, 0] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    file(
+        &[
+            ("NiControllerSequence", sequence),
+            ("NiBSplineCompTransformInterpolator", interpolator),
+            ("NiBSplineData", data),
+            ("NiBSplineBasisData", words(&[I(4)])),
+        ],
+        &["Idle", "Bip01"],
+    )
+}
+
+#[test]
+fn samples_compressed_spline_tracks() {
+    let nif = Nif::parse(&spline_clip()).unwrap();
+    let clips = nif.clips();
+    let (node, track) = clips[0].tracks[0];
+    assert_eq!((clips[0].name, node), ("Idle", "Bip01"));
+    let x = |t| nif.sample(track, t).translation.unwrap()[0];
+    assert!(x(0.0).abs() < 1e-3);
+    assert!((x(1.0) - 10.0).abs() < 1e-3);
+    // Evenly spaced control points: the middle of the clip is the middle.
+    assert!((x(0.5) - 5.0).abs() < 1e-3, "{}", x(0.5));
+    // Times outside the clip hold its ends.
+    assert!((x(7.0) - 10.0).abs() < 1e-3);
+    let pose = nif.sample(track, 0.5);
+    assert_eq!((pose.rotation, pose.scale), (None, Some(1.0)));
+}
+
 #[test]
 fn bad_key_types_are_errors() {
     // Scale keys cannot be XYZ rotations; 9 is no key type at all.
@@ -382,12 +459,12 @@ fn bad_key_types_are_errors() {
 
 #[test]
 fn corrupted_animations_never_panic() {
-    fnv_testkit::fuzz(0xD00E, 30_000, &[animated_door()], |d| {
+    fnv_testkit::fuzz(0xD00E, 30_000, &[animated_door(), spline_clip()], |d| {
         if let Ok(nif) = Nif::parse(&d) {
             for clip in nif.clips() {
                 for (_, i) in &clip.tracks {
                     for t in [-1.0, 0.0, 0.3, 1.0, 9.0] {
-                        let _ = nif.sample(i, t);
+                        let _ = nif.sample(*i, t);
                     }
                 }
             }
@@ -813,4 +890,76 @@ fn dismemberment_caps_are_recognised_by_body_part() {
         "a body part with a cap partition is drawn"
     );
     assert!(!skin(&[]).is_cap(), "plain skins are not caps");
+}
+
+#[test]
+fn skeletons_pose_children_with_their_parents() {
+    use crate::skin::{Skeleton, SkinBinding};
+    let node = |name: u32, translation: [f32; 3], children: Vec<u32>| {
+        Block::Node(Node {
+            kind: "NiNode".into(),
+            av: AvObject {
+                net: ObjectNet {
+                    name: Some(name),
+                    ..Default::default()
+                },
+                transform: Transform {
+                    translation,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            children,
+            effects: Vec::new(),
+            extra: Vec::new(),
+        })
+    };
+    let nif = Nif {
+        header: Header {
+            version: VERSION_20_2_0_7,
+            user_version: 11,
+            bs_version: 34,
+            author: String::new(),
+            process_script: String::new(),
+            export_script: String::new(),
+            block_types: Vec::new(),
+            strings: ["Root", "Pelvis", "Hand"].map(String::from).to_vec(),
+        },
+        blocks: vec![
+            // The root's own transform is ignored, as when placed.
+            node(0, [100.0, 0.0, 0.0], vec![1]),
+            node(1, [0.0, 0.0, 10.0], vec![2]),
+            node(2, [5.0, 0.0, 0.0], vec![]),
+        ],
+        roots: vec![0],
+    };
+    let skeleton = Skeleton::new(&nif);
+    assert_eq!(skeleton.len(), 3);
+    assert_eq!(skeleton.bone("HAND").unwrap().t, [5.0, 0.0, 10.0]);
+    // Turn the pelvis a quarter about Z: the hand swings round with it.
+    let quarter = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let pose = skeleton.pose(&|name| {
+        (name == "Pelvis").then_some(crate::anim::Pose {
+            rotation: Some(quarter),
+            ..Default::default()
+        })
+    });
+    let hand = skeleton.posed_bone("hand", &pose).unwrap();
+    assert!((hand.t[0]).abs() < 1e-6 && (hand.t[1] - 5.0).abs() < 1e-6 && hand.t[2] == 10.0);
+    let binding = SkinBinding {
+        bones: vec!["Hand".into(), "Pelvis".into()],
+        offsets: vec![Xf::IDENTITY; 2],
+        indices: vec![],
+        weights: vec![],
+    };
+    let bound = skeleton.bind_posed(&binding, &pose).unwrap();
+    assert_eq!(bound[0], hand);
+    assert_eq!(bound[1].m, quarter);
+    // A bone the skeleton lacks.
+    let missing = SkinBinding {
+        bones: vec!["Tail".into()],
+        ..binding
+    };
+    assert!(skeleton.bind_posed(&missing, &pose).is_none());
+    assert!(skeleton.bind(&missing).is_none());
 }

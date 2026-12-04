@@ -57,6 +57,11 @@ pub mod slot {
     pub const HAT: u32 = 1 << 10;
 }
 
+/// The standing idle every character is posed in for now: the game's
+/// default animation when an actor has nothing else to do. (Which idle an
+/// actor plays comes with AI packages and `IDLE` records.)
+pub const IDLE: &str = "meshes\\characters\\_male\\locomotion\\mtidle.kf";
+
 /// The bone unskinned head parts hang from.
 pub const HEAD_BONE: &str = "Bip01 Head";
 
@@ -206,28 +211,37 @@ pub fn root_rotation(nif: &fnv_nif::Nif) -> fnv_nif::Xf {
     }
 }
 
-/// Where a head part's flattened, unskinned geometry goes at rest, given
-/// the head bone's rest transform and the part's root rotation (see the
-/// module notes): at the bone's position, in the model's axes. Geometry
+/// Where a head part's flattened, unskinned geometry goes, given the
+/// head bone's rest and current transforms and the part's root rotation
+/// (see the module notes): at rest, at the bone's position in the model's
+/// axes; posed, turned further by the bone's turn from rest. Geometry
 /// exported under the bone (its root undoes the bone's rotation) is
-/// already in those axes once flattened; other geometry still needs its
-/// root's rotation.
-pub fn head_frame(bone: &fnv_nif::Xf, root: &fnv_nif::Xf) -> fnv_nif::Xf {
-    let under_bone = root.then(bone);
+/// already in the model's axes once flattened; other geometry still needs
+/// its root's rotation.
+pub fn head_frame(rest: &fnv_nif::Xf, now: &fnv_nif::Xf, root: &fnv_nif::Xf) -> fnv_nif::Xf {
+    let under_bone = root.then(rest);
     let identity = under_bone
         .m
         .iter()
         .flatten()
         .zip(fnv_nif::Xf::IDENTITY.m.iter().flatten())
         .all(|(a, b)| (a - b).abs() < 0.01);
-    fnv_nif::Xf {
+    let own = fnv_nif::Xf {
         m: if identity {
             fnv_nif::Xf::IDENTITY.m
         } else {
             root.m
         },
-        t: bone.t,
-    }
+        t: [0.0; 3],
+    };
+    // The bone's turn since rest: now ∘ rest⁻¹ (rotation only).
+    let turn = fnv_nif::Xf {
+        t: [0.0; 3],
+        ..now.then(&rest.inverse())
+    };
+    let mut frame = turn.then(&own);
+    frame.t = now.t;
+    frame
 }
 
 fn head(path: String) -> Part {

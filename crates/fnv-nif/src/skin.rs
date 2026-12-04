@@ -291,41 +291,89 @@ pub fn node_rest(nif: &Nif) -> Vec<Option<Xf>> {
 }
 
 /// A skeleton: its bone nodes by name with their transforms in the
-/// model's space at rest (`characters\_male\skeleton.nif` for people).
+/// model's space at rest (`characters\_male\skeleton.nif` for people),
+/// and its hierarchy, so it can be posed by an animation.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Skeleton {
-    /// (lowercase name, rest transform), sorted by name.
-    bones: Vec<(String, Xf)>,
+    /// (lowercase name, index into `nodes`), sorted by name.
+    names: Vec<(String, usize)>,
+    /// Named nodes, parents before children.
+    nodes: Vec<SkeletonNode>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SkeletonNode {
+    /// As the file spells it (clips name nodes this way).
+    name: String,
+    parent: Option<usize>,
+    local: Transform,
+    rest: Xf,
 }
 
 impl Skeleton {
-    /// Every named node of a skeleton file.
+    /// Every named node of a skeleton file reachable from a root (the
+    /// root's own transform ignored, as when the model is placed).
     pub fn new(nif: &Nif) -> Self {
-        let rest = node_rest(nif);
-        let mut bones: Vec<(String, Xf)> = nif
-            .blocks
+        let mut nodes: Vec<SkeletonNode> = Vec::new();
+        let mut seen = vec![false; nif.blocks.len()];
+        // (block, parent node index, parent's model-space transform, root)
+        let mut queue: std::collections::VecDeque<(u32, Option<usize>, Xf, bool)> = nif
+            .roots
             .iter()
-            .zip(&rest)
-            .filter_map(|(b, xf)| match (b, xf) {
-                (Block::Node(n), Some(xf)) => {
-                    let name = nif.string(n.av.net.name)?;
-                    (!name.is_empty()).then(|| (name.to_ascii_lowercase(), *xf))
-                }
-                _ => None,
-            })
+            .map(|&r| (r, None, Xf::IDENTITY, true))
             .collect();
-        bones.sort_by(|a, b| a.0.cmp(&b.0));
-        bones.dedup_by(|a, b| a.0 == b.0);
-        Self { bones }
+        while let Some((index, parent, above, root)) = queue.pop_front() {
+            let Some(Block::Node(n)) = nif.block(index) else {
+                continue;
+            };
+            match seen.get_mut(index as usize) {
+                Some(s) if !*s => *s = true,
+                _ => continue,
+            }
+            let local = if root {
+                Transform {
+                    translation: [0.0; 3],
+                    rotation: Xf::IDENTITY.m,
+                    scale: 1.0,
+                }
+            } else {
+                n.av.transform
+            };
+            let rest = above.then_local(&local);
+            let name = nif.string(n.av.net.name).unwrap_or_default().to_string();
+            let me = nodes.len();
+            nodes.push(SkeletonNode {
+                name,
+                parent,
+                local,
+                rest,
+            });
+            for &c in &n.children {
+                queue.push_back((c, Some(me), rest, false));
+            }
+        }
+        let mut names: Vec<(String, usize)> = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| !n.name.is_empty())
+            .map(|(i, n)| (n.name.to_ascii_lowercase(), i))
+            .collect();
+        names.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        names.dedup_by(|a, b| a.0 == b.0);
+        Self { names, nodes }
+    }
+
+    fn index(&self, name: &str) -> Option<usize> {
+        let name = name.to_ascii_lowercase();
+        self.names
+            .binary_search_by(|b| b.0.as_str().cmp(&name))
+            .ok()
+            .map(|i| self.names[i].1)
     }
 
     /// A bone's rest transform, by name (case ignored).
     pub fn bone(&self, name: &str) -> Option<Xf> {
-        let name = name.to_ascii_lowercase();
-        self.bones
-            .binary_search_by(|b| b.0.as_str().cmp(&name))
-            .ok()
-            .map(|i| self.bones[i].1)
+        self.index(name).map(|i| self.nodes[i].rest)
     }
 
     /// The rest transforms of a binding's bones, in its order; `None` if
@@ -334,13 +382,57 @@ impl Skeleton {
         binding.bones.iter().map(|b| self.bone(b)).collect()
     }
 
+    /// Every node's transform in the model's space with the local
+    /// transforms `pose` gives (by node name, as clips name them; parts
+    /// it leaves out, or nodes it does not name, stay at rest).
+    pub fn pose(&self, pose: &dyn Fn(&str) -> Option<crate::anim::Pose>) -> SkeletonPose {
+        let mut world: Vec<Xf> = Vec::with_capacity(self.nodes.len());
+        for n in &self.nodes {
+            let local = match pose(&n.name) {
+                Some(p) => Transform {
+                    translation: p.translation.unwrap_or(n.local.translation),
+                    rotation: p.rotation.unwrap_or(n.local.rotation),
+                    scale: p.scale.unwrap_or(n.local.scale),
+                },
+                None => n.local,
+            };
+            let above = n
+                .parent
+                .and_then(|p| world.get(p).copied())
+                .unwrap_or(Xf::IDENTITY);
+            world.push(above.then_local(&local));
+        }
+        SkeletonPose { world }
+    }
+
+    /// The posed transforms of a binding's bones, in its order; `None`
+    /// if the skeleton lacks one.
+    pub fn bind_posed(&self, binding: &SkinBinding, pose: &SkeletonPose) -> Option<Vec<Xf>> {
+        binding
+            .bones
+            .iter()
+            .map(|b| self.index(b).and_then(|i| pose.world.get(i).copied()))
+            .collect()
+    }
+
+    /// A node's transform in a pose, by name.
+    pub fn posed_bone(&self, name: &str, pose: &SkeletonPose) -> Option<Xf> {
+        self.index(name).and_then(|i| pose.world.get(i).copied())
+    }
+
     pub fn len(&self) -> usize {
-        self.bones.len()
+        self.names.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bones.is_empty()
+        self.names.is_empty()
     }
+}
+
+/// A skeleton's nodes in the model's space at one moment.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SkeletonPose {
+    world: Vec<Xf>,
 }
 
 /// A skinned batch posed on the CPU: `bones` are the transforms of its

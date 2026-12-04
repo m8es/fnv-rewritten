@@ -4,7 +4,7 @@ use crate::animated::AnimatedMesh;
 use crate::transform::Placement;
 use crate::CellIndex;
 use fnv_esm::{GlobalFormId, LoadOrder, RecordType};
-use fnv_nif::skin::Skeleton;
+use fnv_nif::skin::{Skeleton, SkeletonPose};
 use fnv_nif::Batch;
 use fnv_records::{BaseObject, Placed};
 use fnv_vfs::Vfs;
@@ -95,6 +95,8 @@ pub struct MeshCache {
     skeletons: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Skeleton>>>>,
     /// Skinned meshes posed at rest on a skeleton, by "mesh|skeleton".
     posed: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Vec<Batch>>>>>,
+    /// Skeletons posed by the standing idle, by skeleton path.
+    idles: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<SkeletonPose>>>>,
 }
 
 impl MeshCache {
@@ -161,12 +163,63 @@ impl MeshCache {
         lock().entry(key).or_insert(loaded).clone()
     }
 
-    /// A character's part posed at rest on the skeleton at `skeleton`:
-    /// skinned batches by their bones, a head part's unskinned batches
-    /// hung from the head bone (see [`crate::actor`]), and of a hair
-    /// model's two versions the one for `hat`. Batches that name a bone
-    /// the skeleton lacks stay as stored. The same for every character on
-    /// that skeleton, so they share it.
+    /// The skeleton at `skeleton` in the first moment of the standing idle
+    /// ([`crate::actor::IDLE`]); at rest if the animation is missing or
+    /// broken.
+    pub fn idle_pose(&self, vfs: &Vfs, skeleton: &str) -> Option<std::sync::Arc<SkeletonPose>> {
+        let key = skeleton.to_ascii_lowercase();
+        let lock = || self.idles.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(hit) = lock().get(&key) {
+            return hit.clone();
+        }
+        let bones = self.skeleton(vfs, skeleton)?;
+        let clip_file = vfs
+            .read(crate::actor::IDLE)
+            .ok()
+            .flatten()
+            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok());
+        let pose = match &clip_file {
+            Some(nif) => {
+                let clips = nif.clips();
+                let tracks: HashMap<String, fnv_nif::anim::Interpolator<'_>> = clips
+                    .first()
+                    .map(|c| {
+                        c.tracks
+                            .iter()
+                            .map(|(node, i)| (node.to_ascii_lowercase(), *i))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let start = clips.first().map_or(0.0, |c| c.start);
+                let accum = clips
+                    .first()
+                    .and_then(|c| c.accum_root)
+                    .map(str::to_ascii_lowercase);
+                bones.pose(&|node| {
+                    let node = node.to_ascii_lowercase();
+                    if accum.as_ref() == Some(&node) {
+                        // Its motion moves the character, not the body.
+                        return Some(fnv_nif::anim::Pose {
+                            translation: Some([0.0; 3]),
+                            rotation: Some(fnv_nif::Xf::IDENTITY.m),
+                            scale: Some(1.0),
+                        });
+                    }
+                    tracks.get(&node).map(|i| nif.sample(*i, start))
+                })
+            }
+            None => bones.pose(&|_| None),
+        };
+        let loaded = Some(std::sync::Arc::new(pose));
+        lock().entry(key).or_insert(loaded).clone()
+    }
+
+    /// A character's part posed on the skeleton at `skeleton` in the
+    /// first moment of the standing idle: skinned batches by their bones,
+    /// a head part's unskinned batches hung from the head bone (see
+    /// [`crate::actor`]), and of a hair model's two versions the one for
+    /// `hat`. Batches that name a bone the skeleton lacks stay as stored.
+    /// The same for every character on that skeleton, so they share it.
     pub fn get_posed(
         &self,
         vfs: &Vfs,
@@ -183,16 +236,22 @@ impl MeshCache {
         }
         let mesh = self.get(vfs, &part.path, stats)?;
         let bones = self.skeleton(vfs, skeleton);
+        let pose = self.idle_pose(vfs, skeleton);
         let root = part
             .on_head
             .then(|| vfs.read(&part.path).ok().flatten())
             .flatten()
             .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
             .map(|nif| crate::actor::root_rotation(&nif));
-        let head = bones
-            .as_ref()
-            .and_then(|s| s.bone(crate::actor::HEAD_BONE))
-            .map(|bone| crate::actor::head_frame(&bone, &root.unwrap_or(fnv_nif::Xf::IDENTITY)));
+        let head = bones.as_ref().zip(pose.as_ref()).and_then(|(s, pose)| {
+            let rest = s.bone(crate::actor::HEAD_BONE)?;
+            let now = s.posed_bone(crate::actor::HEAD_BONE, pose)?;
+            Some(crate::actor::head_frame(
+                &rest,
+                &now,
+                &root.unwrap_or(fnv_nif::Xf::IDENTITY),
+            ))
+        });
         let unwanted = if hat { "nohat" } else { "hat" };
         let loaded = std::sync::Arc::new(
             mesh.iter()
@@ -200,8 +259,9 @@ impl MeshCache {
                 .map(|b| match (&b.skin, head) {
                     (Some(skin), _) => bones
                         .as_ref()
-                        .and_then(|s| s.bind(skin))
-                        .and_then(|rest| fnv_nif::skin::posed(b, &rest))
+                        .zip(pose.as_ref())
+                        .and_then(|(s, pose)| s.bind_posed(skin, pose))
+                        .and_then(|bound| fnv_nif::skin::posed(b, &bound))
                         .unwrap_or_else(|| b.clone()),
                     (None, Some(head)) if part.on_head => fnv_nif::skin::moved(b, &head),
                     (None, _) => b.clone(),

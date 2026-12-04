@@ -186,6 +186,7 @@ fn every_animation_clip_samples() {
         return;
     };
     let (mut clips, mut tracks, mut door_meshes, mut door_open) = (0usize, 0usize, 0usize, 0usize);
+    let (mut kf_files, mut kf_broken, mut spline_tracks) = (0usize, 0usize, 0usize);
     let (mut open_clips, mut moving_open) = (0usize, 0usize);
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut names: BTreeMap<String, usize> = BTreeMap::new();
@@ -195,11 +196,21 @@ fn every_animation_clip_samples() {
             continue;
         }
         let a = fnv_bsa::Archive::open(&p).unwrap();
-        for entry in a.entries().iter().filter(|e| e.path.ends_with(".nif")) {
+        for entry in a
+            .entries()
+            .iter()
+            .filter(|e| e.path.ends_with(".nif") || e.path.ends_with(".kf"))
+        {
+            let kf = entry.path.ends_with(".kf");
+            kf_files += kf as usize;
             let Ok(nif) = Nif::parse(&a.read(entry).unwrap()) else {
+                kf_broken += kf as usize;
                 continue;
             };
             for b in &nif.blocks {
+                if matches!(b, Block::SplineInterpolator(_)) {
+                    spline_tracks += 1;
+                }
                 if let Block::Keyframes(k) = b {
                     let rotation = match &k.rotation {
                         RotationKeys::None => None,
@@ -243,7 +254,7 @@ fn every_animation_clip_samples() {
                     tracks += 1;
                     for step in 0..=8 {
                         let t = clip.start + (clip.stop - clip.start) * step as f32 / 8.0;
-                        let pose = nif.sample(i, t);
+                        let pose = nif.sample(*i, t);
                         if let Some(m) = pose.rotation {
                             for (r, row) in m.iter().enumerate() {
                                 let len: f32 = row.iter().map(|v| v * v).sum();
@@ -268,6 +279,11 @@ fn every_animation_clip_samples() {
     eprintln!("{clips} clips, {tracks} tracks; door meshes with clips {door_meshes}, with Open {door_open}");
     eprintln!("{moving_open} of {open_clips} Open clips move drawable geometry");
     eprintln!("key kinds: {kinds:?}");
+    eprintln!(
+        "{kf_files} animation files ({kf_broken} do not parse), {spline_tracks} B-spline tracks"
+    );
+    assert_eq!(kf_broken, 0, "every animation file parses");
+    assert!(spline_tracks > 10_000);
     eprintln!("clip names (top 20): {:?}", &names[..names.len().min(20)]);
     assert!(clips > 0 && door_open > 0);
 }

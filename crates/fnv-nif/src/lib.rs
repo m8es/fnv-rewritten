@@ -17,6 +17,7 @@ pub mod anim;
 mod blocks;
 pub mod mesh;
 pub mod skin;
+pub mod spline;
 pub use blocks::*;
 pub use mesh::{flatten, split, Batch, MaterialInfo, MovingPart, Parts, Xf};
 
