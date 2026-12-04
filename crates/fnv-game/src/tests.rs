@@ -1539,7 +1539,10 @@ fn activation_world() -> LoadOrder {
         OFF_TICKER,
         &off_ticker,
     ));
-    refs.extend(place(GATE, 0xB0F, &sub(b"XLOC", &xloc)));
+    let mut gate = sub(b"XLOC", &xloc);
+    // Placed open (`XACT` open flag).
+    gate.extend(sub(b"XACT", &4u32.to_le_bytes()));
+    refs.extend(place(GATE, 0xB0F, &gate));
     let mut off = sub(b"NAME", &0xB08u32.to_le_bytes());
     off.extend(sub(b"DATA", &[0; 24]));
     refs.extend(flagged(

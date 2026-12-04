@@ -1101,3 +1101,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   from a counter (benchmark `jobs/frame_pool_300_items`: 0.017 ms of overhead for 300 items).
 - 2026-12-04: MO2 entries restored with MO2 closed (its INI keeps `customExecutables` as `N\\key=`
   lines with `size=`; a backup sits beside it); latest nightly unpacked into the tools folder.
+- 2026-12-04: `GetOpenState`/`SetOpenState`: references start open from `REFR` `XACT` (flags 1 use
+  default, 2 activate, 4 open, 8 open by default; the game keeps the low byte). The shipped
+  masters have 427,869 references with no flags and 255 with 13 (placed open).

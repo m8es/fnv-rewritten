@@ -53,6 +53,7 @@
 //! | `ref.SetAngle axis degrees` | sets the rotation around one axis |
 //! | `ref.SetRestrained flag` / `ref.SetUnconscious flag` | see [`crate::actors`]; conditions `GetRestrained`, `GetUnconscious` |
 //! | `AddNote note` / `GetHasNote note` | the player's notes |
+//! | `ref.GetOpenState` / `ref.SetOpenState flag` | open (1) or closed (3); see [`crate::references`] |
 //! | `SetEssential base flag` | the essential flag of an actor base (flag > 0 sets it) |
 //!
 //! The faction and perk commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
@@ -78,7 +79,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 83] {
+fn table<'a>() -> [Command<'a>; 85] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -126,6 +127,12 @@ fn table<'a>() -> [Command<'a>; 83] {
             Some(|g, on, _| actor_flag(g, on.reference, |a| a.unconscious)),
         ),
         ("AddNote", add_note, None),
+        (
+            "GetOpenState",
+            get_open_state,
+            Some(|g, on, _| on.reference.map_or(0.0, |id| g.open_state(id) as u8 as f64)),
+        ),
+        ("SetOpenState", set_open_state, None),
         ("GetHasNote", get_has_note, Some(c_get_has_note)),
         ("MoveToMarker", move_to, None),
         ("GetSelf", get_self, None),
@@ -1057,6 +1064,19 @@ fn set_unconscious(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
 fn get_unconscious(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let id = g.target(call.on);
     Some(actor_flag(g, id, |a| a.unconscious))
+}
+
+fn get_open_state(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    Some(id.map_or(0.0, |id| g.open_state(id) as u8 as f64))
+}
+
+fn set_open_state(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let open = flag_arg(g, call)?;
+    if let Some(id) = g.target(call.on) {
+        g.set_open_state(id, open);
+    }
+    Some(0.0)
 }
 
 fn add_note(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {

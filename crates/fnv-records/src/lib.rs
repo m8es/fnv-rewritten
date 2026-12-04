@@ -141,6 +141,9 @@ pub struct Placed {
     pub linked: Option<GlobalFormId>,
     /// Where this door leads (`XTEL`).
     pub teleport: Option<Teleport>,
+    /// Action flags (`XACT`, a 32-bit field of which the game keeps the
+    /// low byte): 1 use default, 2 activate, 4 open, 8 open by default.
+    pub action_flags: u8,
     pub editor_id: Option<String>,
 }
 
@@ -185,6 +188,7 @@ impl Placed {
             lock: None,
             linked: None,
             teleport: None,
+            action_flags: 0,
             deleted: rec.is_deleted(),
             editor_id: None,
         };
@@ -199,6 +203,7 @@ impl Placed {
                 }
                 b"XSCL" => p.scale = sized(&s, "XSCL", 4)?.f32()?,
                 b"XLKR" => p.linked = form(owner, &s, "XLKR")?,
+                b"XACT" => p.action_flags = sized(&s, "XACT", 4)?.u8()?,
                 b"XTEL" => {
                     let mut r = sized(&s, "XTEL", 32)?;
                     let door = resolve(owner, r.u32()?);

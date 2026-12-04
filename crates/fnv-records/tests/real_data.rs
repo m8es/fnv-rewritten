@@ -39,6 +39,7 @@ fn parses_all_render_records() {
     let (mut lights, mut spot_lights) = (0usize, 0usize);
     let mut base_without_model = 0usize;
     let (mut locks, mut leveled_locks, mut keyed_locks) = (0usize, 0usize, 0usize);
+    let mut action_flags: BTreeMap<u8, usize> = BTreeMap::new();
     for owner in lo.plugins() {
         owner
             .plugin
@@ -76,6 +77,7 @@ fn parses_all_render_records() {
                         locks += p.lock.is_some() as usize;
                         leveled_locks += p.lock.is_some_and(|l| l.leveled) as usize;
                         keyed_locks += p.lock.is_some_and(|l| l.key.is_some()) as usize;
+                        *action_flags.entry(p.action_flags).or_insert(0usize) += 1;
                     }
                     Cell => {
                         let c = ok!(fnv_records::Cell::parse(r, owner));
@@ -128,6 +130,11 @@ fn parses_all_render_records() {
     eprintln!("{exterior_cells} exterior cells, {land_with_heights} with terrain heights {min_h}..{max_h}; {base_without_model} STAT/MSTT/DOOR without a model");
     eprintln!("{locks} locked references, {keyed_locks} with a key, {leveled_locks} leveled");
     assert!(locks > 600 && leveled_locks > 20 && keyed_locks > 100 && keyed_locks < locks);
+    eprintln!("XACT action flags (value: references): {action_flags:?}");
+    assert!(
+        action_flags.keys().all(|f| *f < 16),
+        "only the four known flags"
+    );
     assert!(land_with_heights > 20_000);
     assert!(min_h > -100_000.0 && max_h < 100_000.0);
     let _ = (Cell::default(), Land::default());

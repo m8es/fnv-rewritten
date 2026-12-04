@@ -24,6 +24,16 @@
 //! The player's reference (form 0x14, placing the NPC 0x7) has no record;
 //! it always exists.
 //!
+//! * Open state: doors, containers, terminals and activators are open or
+//!   closed; a reference starts open when its record's `XACT` has the open
+//!   flag (4). `GetOpenState` is 1 open, 3 closed, 0 for anything else (2
+//!   and 4, opening and closing, need the animations to take time).
+//!   `SetOpenState flag` opens (non-zero) or closes; the original also
+//!   activates the reference when it was not already in that state and
+//!   plays the open or close sequence, which is not done here yet. In the
+//!   shipped masters the 255 references placed open have `XACT` 13 (open
+//!   by default, open, use default), so the open flag alone decides.
+//!
 //! Terminals, which the original treats as lockable without lock data, are
 //! not handled yet.
 
@@ -88,6 +98,9 @@ pub struct RefState {
     pub(crate) activate_pending: bool,
     /// Activations skip the script and do what the object does itself.
     pub(crate) use_default: bool,
+    /// Open (a door, container, terminal or activator that opens): the
+    /// record's `XACT` open flag, then what scripts set.
+    pub open: bool,
 }
 
 impl RefState {
@@ -108,6 +121,7 @@ impl RefState {
             action_ref: None,
             activate_pending: false,
             use_default: false,
+            open: false,
         }
     }
 
@@ -133,8 +147,31 @@ impl RefState {
             action_ref: None,
             activate_pending: false,
             use_default: false,
+            open: p.action_flags & ACTION_OPEN != 0,
         }
     }
+}
+
+/// The `XACT` flag of an open reference.
+const ACTION_OPEN: u8 = 4;
+
+/// What `GetOpenState` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenState {
+    /// Not something that opens (or no reference).
+    None = 0,
+    Open = 1,
+    Opening = 2,
+    Closed = 3,
+    Closing = 4,
+}
+
+/// Whether objects of this type open and close.
+fn opens(kind: RecordType) -> bool {
+    matches!(
+        kind,
+        RecordType::Acti | RecordType::Term | RecordType::Cont | RecordType::Door
+    )
 }
 
 impl Game<'_> {
@@ -175,6 +212,34 @@ impl Game<'_> {
             None => false,
         };
         (!item).then_some(id)
+    }
+
+    /// `GetOpenState`. Opening and closing take no time yet (the door
+    /// animations are the renderer's), so the answer is open or closed.
+    pub fn open_state(&mut self, id: GlobalFormId) -> OpenState {
+        let Some(base) = self.reference(id).and_then(|r| r.base) else {
+            return OpenState::None;
+        };
+        let opening = self
+            .lo
+            .get(base)
+            .ok()
+            .flatten()
+            .is_some_and(|(_, rec)| opens(rec.record_type()));
+        match (opening, self.reference(id).is_some_and(|r| r.open)) {
+            (false, _) => OpenState::None,
+            (true, true) => OpenState::Open,
+            (true, false) => OpenState::Closed,
+        }
+    }
+
+    /// `SetOpenState`: open or close a reference that opens. False if it
+    /// does not open.
+    pub fn set_open_state(&mut self, id: GlobalFormId, open: bool) -> bool {
+        if self.open_state(id) == OpenState::None {
+            return false;
+        }
+        self.reference(id).map(|r| r.open = open).is_some()
     }
 
     /// Number of references whose state has been read or changed.
