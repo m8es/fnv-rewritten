@@ -41,6 +41,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod actors;
 pub mod doors;
 pub mod portals;
 mod set;
@@ -181,6 +182,14 @@ impl Streamer {
     pub fn errors(&self) -> &[(Grid, String)] {
         self.set.errors()
     }
+}
+
+/// What a cell's loader attaches to the cell's model besides its
+/// geometry: the doors that swing and the characters that move.
+#[derive(Debug, Default)]
+pub struct CellPayload {
+    pub doors: doors::CellDoors,
+    pub actors: actors::CellActors,
 }
 
 #[cfg(test)]

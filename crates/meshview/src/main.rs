@@ -65,6 +65,7 @@ use fnv_render::{
     png, Camera, CloudLayer, Extra, FlyCamera, Fog, Gpu, Lighting, MeshInstances, Model,
     OrbitCamera, PreparedModel, Renderer, Sky, Target,
 };
+use fnv_stream::actors::ActorMotion;
 use fnv_stream::doors::DoorMotion;
 use fnv_stream::travel::{Limits, Travel};
 use fnv_stream::world::GameWorld;
@@ -301,8 +302,10 @@ struct Source {
     /// The weather's cloud layer textures.
     cloud_textures: [Option<String>; 4],
     files: Files,
-    /// For an exterior: where streaming starts and how far it reaches.
+    /// For a streamed scene: where streaming starts and how far it
+    /// reaches (exteriors), and the space it starts in.
     stream: Option<(Grid, i32)>,
+    space: Option<Space>,
     /// The lights placed in the cells that are loaded as one model.
     lights: Vec<fnv_render::PointLight>,
     /// The game's executable, if it was found: its command tables let
@@ -359,6 +362,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
             cloud_textures: Default::default(),
             files: Files::Own(vfs),
             stream: None,
+            space: None,
             lights: Vec::new(),
             exe: None,
         });
@@ -430,6 +434,28 @@ fn load_source(args: &Args) -> Result<Source, String> {
             cloud_textures,
             files: Files::World(Arc::new(world)),
             stream: Some(((*x, *y), *radius)),
+            space: None,
+            lights: Vec::new(),
+            exe: install.exe.clone(),
+        });
+    }
+    // An interior is loaded the way the game world loads it, characters
+    // and swinging doors included, and its doors lead on.
+    if let ([(cell, None)], Some(light)) = (cells.as_slice(), interior_light) {
+        let edids = lo.editor_id_index().map_err(|e| e.to_string())?;
+        let outside = edids.get("wastelandnv").copied().unwrap_or(*cell);
+        let cell = *cell;
+        log!("indexed the load order in {:.2?}", t.elapsed());
+        let world = GameWorld::new(lo, index, vfs, outside, install.ini.land_uv_per_vertex());
+        return Ok(Source {
+            batches: Vec::new(),
+            instanced: Vec::new(),
+            sky: Some(fnv_world::sky::SkyState::from_cell(&light)),
+            open_sky: false,
+            cloud_textures: Default::default(),
+            files: Files::World(Arc::new(world)),
+            stream: Some(((0, 0), 1)),
+            space: Some(Space::Interior(cell)),
             lights: Vec::new(),
             exe: install.exe.clone(),
         });
@@ -504,6 +530,7 @@ fn load_source(args: &Args) -> Result<Source, String> {
         sky,
         files: Files::Own(vfs),
         stream: None,
+        space: None,
         lights,
         exe: None,
     })
@@ -638,7 +665,7 @@ fn streamer(r: &Renderer, src: &Source) -> Option<(Travel, Grid)> {
     let travel = Travel::new(
         Box::new(world.clone()),
         Arc::new(JobSystem::with_default_threads()),
-        Space::World(world.worldspace()),
+        src.space.unwrap_or(Space::World(world.worldspace())),
         Limits {
             radius,
             arrival_radius: radius.min(2),
@@ -893,6 +920,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             light = interior_lighting(world, cell);
         }
         let target = r.offscreen(args.size.0, args.size.1);
+        ActorMotion::default().apply(&r, &travel.models());
         r.render_scene_offscreen(&target, &travel.models(), eye, &light);
         log!(
             "crossed (ready: {}); first frame on the other side after {:.2?}",
@@ -934,6 +962,8 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             }
         );
     }
+    // Characters stand as their animation has them at its start.
+    ActorMotion::default().apply(&r, &scene.models());
     let (lo, hi) = scene.bounds();
     let orbit = OrbitCamera::framing(lo, hi);
     let cam: &dyn Camera = match &eye {
@@ -1150,6 +1180,8 @@ struct App {
     instant: Option<fnv_stream::travel::Crossing>,
     /// Doors swinging open or closed.
     doors: DoorMotion,
+    /// Characters playing their animations.
+    actors: ActorMotion,
     /// When a door was gone through, until the next frame is shown.
     crossed: Option<Instant>,
     /// The game running beside the picture, when the executable was found.
@@ -1358,6 +1390,8 @@ impl App {
             // Cells that arrived start with their doors closed.
             self.doors.refresh();
             self.doors.apply(&models);
+            self.actors.advance(self.frame_seconds);
+            self.actors.apply(&l.renderer, &models);
             // Walking through the open doorway: the camera goes on into the
             // far side, carried by the door's link, with no cut.
             let mut walked = None;
@@ -1695,6 +1729,7 @@ fn run() -> Result<(), String> {
         open_door: None,
         instant: None,
         doors: DoorMotion::default(),
+        actors: ActorMotion::default(),
         crossed: None,
         sim: None,
         frame_seconds: 0.0,

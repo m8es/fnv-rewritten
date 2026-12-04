@@ -4,7 +4,7 @@ use crate::animated::AnimatedMesh;
 use crate::transform::Placement;
 use crate::CellIndex;
 use fnv_esm::{GlobalFormId, LoadOrder, RecordType};
-use fnv_nif::skin::{Skeleton, SkeletonPose};
+use fnv_nif::skin::Skeleton;
 use fnv_nif::Batch;
 use fnv_records::{BaseObject, Placed};
 use fnv_vfs::Vfs;
@@ -93,10 +93,22 @@ pub struct MeshCache {
     animated: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<AnimatedMesh>>>>,
     /// Skeletons by path.
     skeletons: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Skeleton>>>>,
-    /// Skinned meshes posed at rest on a skeleton, by "mesh|skeleton".
-    posed: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Vec<Batch>>>>>,
-    /// Skeletons posed by the standing idle, by skeleton path.
-    idles: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<SkeletonPose>>>>,
+    /// Animation files by path.
+    animations: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<fnv_nif::Nif>>>>,
+    /// Characters' meshes split for drawing, by "mesh|on head|hat".
+    character_parts: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<CharacterPart>>>>,
+}
+
+/// A character's mesh split for drawing: what each character draws as its
+/// own (skinned shapes, posed every frame, and other shapes), and the
+/// unskinned shapes that hang from the head bone, shared by everyone
+/// wearing it.
+#[derive(Debug)]
+pub struct CharacterPart {
+    pub body: std::sync::Arc<Vec<Batch>>,
+    pub head: std::sync::Arc<Vec<Batch>>,
+    /// The mesh's root rotation (see [`crate::actor::head_frame`]).
+    pub root: fnv_nif::Xf,
 }
 
 impl MeshCache {
@@ -163,111 +175,60 @@ impl MeshCache {
         lock().entry(key).or_insert(loaded).clone()
     }
 
-    /// The skeleton at `skeleton` in the first moment of the standing idle
-    /// ([`crate::actor::IDLE`]); at rest if the animation is missing or
-    /// broken.
-    pub fn idle_pose(&self, vfs: &Vfs, skeleton: &str) -> Option<std::sync::Arc<SkeletonPose>> {
-        let key = skeleton.to_ascii_lowercase();
-        let lock = || self.idles.lock().unwrap_or_else(|p| p.into_inner());
+    /// The animation file at `path`; `None` if missing or broken.
+    pub fn animation(&self, vfs: &Vfs, path: &str) -> Option<std::sync::Arc<fnv_nif::Nif>> {
+        let key = path.to_ascii_lowercase();
+        let lock = || self.animations.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(hit) = lock().get(&key) {
             return hit.clone();
         }
-        let bones = self.skeleton(vfs, skeleton)?;
-        let clip_file = vfs
-            .read(crate::actor::IDLE)
+        let loaded = vfs
+            .read(&key)
             .ok()
             .flatten()
-            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok());
-        let pose = match &clip_file {
-            Some(nif) => {
-                let clips = nif.clips();
-                let tracks: HashMap<String, fnv_nif::anim::Interpolator<'_>> = clips
-                    .first()
-                    .map(|c| {
-                        c.tracks
-                            .iter()
-                            .map(|(node, i)| (node.to_ascii_lowercase(), *i))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let start = clips.first().map_or(0.0, |c| c.start);
-                let accum = clips
-                    .first()
-                    .and_then(|c| c.accum_root)
-                    .map(str::to_ascii_lowercase);
-                bones.pose(&|node| {
-                    let node = node.to_ascii_lowercase();
-                    if accum.as_ref() == Some(&node) {
-                        // Its motion moves the character, not the body.
-                        return Some(fnv_nif::anim::Pose {
-                            translation: Some([0.0; 3]),
-                            rotation: Some(fnv_nif::Xf::IDENTITY.m),
-                            scale: Some(1.0),
-                        });
-                    }
-                    tracks.get(&node).map(|i| nif.sample(*i, start))
-                })
-            }
-            None => bones.pose(&|_| None),
-        };
-        let loaded = Some(std::sync::Arc::new(pose));
+            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
+            .map(std::sync::Arc::new);
         lock().entry(key).or_insert(loaded).clone()
     }
 
-    /// A character's part posed on the skeleton at `skeleton` in the
-    /// first moment of the standing idle: skinned batches by their bones,
-    /// a head part's unskinned batches hung from the head bone (see
-    /// [`crate::actor`]), and of a hair model's two versions the one for
-    /// `hat`. Batches that name a bone the skeleton lacks stay as stored.
-    /// The same for every character on that skeleton, so they share it.
-    pub fn get_posed(
+    /// A character's part split for drawing ([`CharacterPart`]), with of a
+    /// hair model's two versions the one for `hat`.
+    pub fn character_part(
         &self,
         vfs: &Vfs,
         part: &crate::actor::Part,
-        skeleton: &str,
         hat: bool,
         stats: &mut AssemblyStats,
-    ) -> Option<std::sync::Arc<Vec<Batch>>> {
-        let key =
-            format!("{}|{}|{}|{}", part.path, skeleton, part.on_head, hat).to_ascii_lowercase();
-        let lock = || self.posed.lock().unwrap_or_else(|p| p.into_inner());
+    ) -> Option<std::sync::Arc<CharacterPart>> {
+        let key = format!("{}|{}|{}", part.path, part.on_head, hat).to_ascii_lowercase();
+        let lock = || {
+            self.character_parts
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+        };
         if let Some(hit) = lock().get(&key) {
             return hit.clone();
         }
         let mesh = self.get(vfs, &part.path, stats)?;
-        let bones = self.skeleton(vfs, skeleton);
-        let pose = self.idle_pose(vfs, skeleton);
+        let unwanted = if hat { "nohat" } else { "hat" };
+        let (head, body): (Vec<Batch>, Vec<Batch>) = mesh
+            .iter()
+            .filter(|b| !(part.on_head && b.name.eq_ignore_ascii_case(unwanted)))
+            .cloned()
+            .partition(|b| part.on_head && b.skin.is_none());
         let root = part
             .on_head
             .then(|| vfs.read(&part.path).ok().flatten())
             .flatten()
             .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
-            .map(|nif| crate::actor::root_rotation(&nif));
-        let head = bones.as_ref().zip(pose.as_ref()).and_then(|(s, pose)| {
-            let rest = s.bone(crate::actor::HEAD_BONE)?;
-            let now = s.posed_bone(crate::actor::HEAD_BONE, pose)?;
-            Some(crate::actor::head_frame(
-                &rest,
-                &now,
-                &root.unwrap_or(fnv_nif::Xf::IDENTITY),
-            ))
+            .map_or(fnv_nif::Xf::IDENTITY, |nif| {
+                crate::actor::root_rotation(&nif)
+            });
+        let loaded = std::sync::Arc::new(CharacterPart {
+            body: std::sync::Arc::new(body),
+            head: std::sync::Arc::new(head),
+            root,
         });
-        let unwanted = if hat { "nohat" } else { "hat" };
-        let loaded = std::sync::Arc::new(
-            mesh.iter()
-                .filter(|b| !(part.on_head && b.name.eq_ignore_ascii_case(unwanted)))
-                .map(|b| match (&b.skin, head) {
-                    (Some(skin), _) => bones
-                        .as_ref()
-                        .zip(pose.as_ref())
-                        .and_then(|(s, pose)| s.bind_posed(skin, pose))
-                        .and_then(|bound| fnv_nif::skin::posed(b, &bound))
-                        .unwrap_or_else(|| b.clone()),
-                    (None, Some(head)) if part.on_head => fnv_nif::skin::moved(b, &head),
-                    (None, _) => b.clone(),
-                })
-                .collect::<Vec<_>>(),
-        );
         lock().entry(key).or_insert(Some(loaded)).clone()
     }
 }
@@ -320,7 +281,45 @@ pub struct Animated {
 pub struct CellScene {
     pub groups: Vec<Instanced>,
     pub animated: Vec<Animated>,
+    pub characters: Vec<Character>,
     pub stats: AssemblyStats,
+}
+
+/// A placed character, drawn from groups of its cell's scene: its own
+/// groups of skinned (and other) shapes, which are posed by moving their
+/// vertices (each has one placement, the character's), and placements in
+/// shared groups for the shapes that hang from its head bone, which move
+/// with the head.
+#[derive(Debug, Clone)]
+pub struct Character {
+    pub reference: GlobalFormId,
+    pub placement: Placement,
+    pub skeleton: std::sync::Arc<Skeleton>,
+    /// The animation it plays (the standing idle for now).
+    pub animation: Option<std::sync::Arc<fnv_nif::Nif>>,
+    /// Its own groups: (index into [`CellScene::groups`], the batches).
+    pub body: Vec<(usize, std::sync::Arc<Vec<Batch>>)>,
+    /// Head-bone shapes: (group, placement index in it, mesh root
+    /// rotation).
+    pub head: Vec<(usize, usize, fnv_nif::Xf)>,
+}
+
+impl Character {
+    /// Where its head-bone shapes go, in the world, with the skeleton in
+    /// `pose`: one transform per entry of [`Character::head`].
+    pub fn head_placements(&self, pose: &fnv_nif::skin::SkeletonPose) -> Vec<Placement> {
+        let rest = self.skeleton.bone(crate::actor::HEAD_BONE);
+        let now = self.skeleton.posed_bone(crate::actor::HEAD_BONE, pose);
+        self.head
+            .iter()
+            .map(|(_, _, root)| match rest.zip(now) {
+                Some((rest, now)) => self
+                    .placement
+                    .then(&crate::actor::head_frame(&rest, &now, root)),
+                None => self.placement.then(&fnv_nif::Xf::IDENTITY),
+            })
+            .collect()
+    }
 }
 
 /// As [`assemble_instanced`], and doors whose meshes have an `Open` clip
@@ -338,6 +337,7 @@ pub fn assemble_cell(
     let mut stats = AssemblyStats::default();
     // (reference, mesh, placement, (group key, placement index) per part)
     let mut animated = Vec::new();
+    let mut characters = Vec::new();
     let mut add = |key: String, path: &str, batches, placement| {
         let group = groups.entry(key).or_insert_with(|| Instanced {
             path: path.to_ascii_lowercase(),
@@ -350,14 +350,32 @@ pub fn assemble_cell(
     for &(reference, loc) in index.refs(cell) {
         stats.references += 1;
         if let Some((look, placement)) = resolve_actor(lo, loc, &mut stats)? {
-            let skeleton = look.skeleton.to_ascii_lowercase();
+            let Some(skeleton) = cache.skeleton(vfs, &look.skeleton) else {
+                stats
+                    .missing_meshes
+                    .push(look.skeleton.to_ascii_lowercase());
+                continue;
+            };
+            let animation = cache.animation(vfs, crate::actor::IDLE);
+            let mut body = Vec::new();
+            let mut head = Vec::new();
             for part in &look.parts {
                 let path = part.path.to_ascii_lowercase();
-                if let Some(mesh) = cache.get_posed(vfs, part, &skeleton, look.hat(), &mut stats) {
-                    let key = format!("{path}|{skeleton}|{}|{}", part.on_head, look.hat());
-                    add(key, &path, mesh, placement);
+                let Some(split) = cache.character_part(vfs, part, look.hat(), &mut stats) else {
+                    continue;
+                };
+                if !split.body.is_empty() {
+                    let key = format!("{path}|{}|{reference:?}", look.hat());
+                    add(key.clone(), &path, split.body.clone(), placement);
+                    body.push((key, split.body.clone()));
+                }
+                if !split.head.is_empty() {
+                    let key = format!("{path}|{}|head", look.hat());
+                    let at = add(key.clone(), &path, split.head.clone(), placement);
+                    head.push((key, at, split.root));
                 }
             }
+            characters.push((reference, placement, skeleton, animation, body, head));
             stats.actors += 1;
             continue;
         }
@@ -415,9 +433,46 @@ pub fn assemble_cell(
             parts: parts.iter().map(|(k, at)| (group_of(k), *at)).collect(),
         })
         .collect();
+    let mut head_start = Vec::new();
+    let characters: Vec<Character> = characters
+        .into_iter()
+        .map(|(reference, placement, skeleton, animation, body, head)| {
+            let character = Character {
+                reference,
+                placement,
+                skeleton,
+                animation,
+                body: body
+                    .into_iter()
+                    .map(|(k, batches)| (group_of(&k), batches))
+                    .collect(),
+                head: head
+                    .into_iter()
+                    .map(|(k, at, root)| (group_of(&k), at, root))
+                    .collect(),
+            };
+            // Head shapes start where the animation's first moment
+            // puts the head.
+            let pose = match &character.animation {
+                Some(a) => crate::actor::pose_at(&character.skeleton, a, 0.0),
+                None => character.skeleton.pose(&|_| None),
+            };
+            for (&(g, at, _), xf) in character.head.iter().zip(character.head_placements(&pose)) {
+                head_start.push((g, at, xf));
+            }
+            character
+        })
+        .collect();
+    let mut groups: Vec<Instanced> = groups.into_values().collect();
+    for (g, at, xf) in head_start {
+        if let Some(slot) = groups.get_mut(g).and_then(|g| g.placements.get_mut(at)) {
+            *slot = xf;
+        }
+    }
     Ok(CellScene {
-        groups: groups.into_values().collect(),
+        groups,
         animated,
+        characters,
         stats,
     })
 }

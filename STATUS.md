@@ -293,9 +293,14 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          the first moment of `mtidle.kf` (the accumulation root `Bip01` left out, its `NonAccum`
          child carrying the body), head parts turning with the head. Game data: all 5,014 `.kf`
          files parse except 5 idles in file version 20.0.0.4 (string palettes; to add), 105,269
-         B-spline tracks, every track samples finite. Next: play it over time on
-         the GPU path (`Renderer::pose` per frame, poses sampled on worker threads), which idle
-         each actor plays (AI packages, `IDLE` records), then movement.
+         B-spline tracks, every track samples finite. Playing over time: each character draws
+         its own skinned shapes, posed on the GPU every frame (`fnv_stream::actors`), each from
+         its own point in the loop; head-bone shapes (and hats, glasses...) move with the head.
+         `meshview --cell` loads interiors like the game world (characters and doors live).
+         Next: sample poses on worker threads without per-frame allocation (clip lookups and
+         pose vectors are allocated per actor per frame now) and batch every actor's skinning
+         into one dispatch, which idle each actor plays (AI packages, `IDLE` records), then
+         movement.
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.

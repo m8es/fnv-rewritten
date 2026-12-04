@@ -722,7 +722,7 @@ fn characters_are_drawn_from_race_hair_and_worn_armour() {
         paths(&woman.parts),
         [
             part("meshes\\FemaleBody.nif", false),
-            part("meshes\\Armor\\FemaleHelmet.nif", false)
+            part("meshes\\Armor\\FemaleHelmet.nif", true)
         ]
     );
 

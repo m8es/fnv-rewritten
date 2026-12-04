@@ -377,6 +377,22 @@ fn indexes_the_game_and_assembles_cells() {
         saloon_scene.stats.actors
     );
     assert!(saloon_scene.stats.actors >= 2);
+    assert_eq!(saloon_scene.characters.len(), saloon_scene.stats.actors);
+    for c in &saloon_scene.characters {
+        assert!(c.animation.is_some(), "the standing idle loads");
+        let pose = fnv_world::actor::pose_at(&c.skeleton, c.animation.as_ref().unwrap(), 1.0);
+        for (group, batches) in &c.body {
+            assert_eq!(
+                saloon_scene.groups[*group].placements.len(),
+                1,
+                "its own group"
+            );
+            for skin in batches.iter().filter_map(|b| b.skin.as_ref()) {
+                assert!(c.skeleton.bind_posed(skin, &pose).is_some());
+            }
+        }
+        assert_eq!(c.head_placements(&pose).len(), c.head.len());
+    }
     for &(_, loc) in idx.refs(saloon) {
         let (owner, rec) = lo.record_at(loc).unwrap();
         if rec.record_type() != fnv_esm::RecordType::Achr {

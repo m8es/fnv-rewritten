@@ -586,12 +586,15 @@ fn doors_swing_open_and_closed_in_their_cell_model() {
             }],
             &mut |_| None,
         )
-        .with_payload(CellDoors(vec![DoorSlot {
-            reference: GlobalFormId(0x42),
-            mesh: door.clone(),
-            placement,
-            parts: vec![(0, 0)],
-        }])),
+        .with_payload(crate::CellPayload {
+            actors: Default::default(),
+            doors: CellDoors(vec![DoorSlot {
+                reference: GlobalFormId(0x42),
+                mesh: door.clone(),
+                placement,
+                parts: vec![(0, 0)],
+            }]),
+        }),
     );
     // Looking down on the hinge: the closed leaf is at +Y, the open one at -X.
     let cam = fnv_render::FlyCamera {
@@ -651,12 +654,15 @@ fn a_swinging_doors_opening_is_its_leaf_at_rest() {
             }],
             &mut |_| None,
         )
-        .with_payload(CellDoors(vec![DoorSlot {
-            reference: GlobalFormId(7),
-            mesh: door.clone(),
-            placement,
-            parts: vec![(0, 0)],
-        }])),
+        .with_payload(crate::CellPayload {
+            actors: Default::default(),
+            doors: CellDoors(vec![DoorSlot {
+                reference: GlobalFormId(7),
+                mesh: door.clone(),
+                placement,
+                parts: vec![(0, 0)],
+            }]),
+        }),
     );
     let (corners, plane) = opening(&[&model], GlobalFormId(7), [-900.0, 1000.0, 0.0]).unwrap();
     // Across the slab's middle (x = 100), 500..1500 along Y, -500..500 up.

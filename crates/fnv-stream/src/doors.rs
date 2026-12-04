@@ -1,7 +1,8 @@
 //! Doors that swing: which placements of a loaded cell are a door's moving
 //! leaf, and playing their `Open` and `Close` clips.
 //!
-//! A cell's loader attaches [`CellDoors`] to the cell's model (see
+//! A cell's loader lists [`CellDoors`] with the cell's model
+//! ([`crate::CellPayload`]; see
 //! `fnv_world::scene::assemble_cell`). [`DoorMotion`] keeps which doors
 //! are playing a clip and, each frame, moves those doors' leaves in
 //! whichever loaded model holds them. A door that is not loaded at the
@@ -49,7 +50,7 @@ pub struct DoorMotion {
 
 fn find<'a>(models: &[&'a Model], door: GlobalFormId) -> Option<(&'a Model, &'a DoorSlot)> {
     models.iter().find_map(|m| {
-        let doors = m.payload::<CellDoors>()?;
+        let doors = &m.payload::<crate::CellPayload>()?.doors;
         doors
             .0
             .iter()

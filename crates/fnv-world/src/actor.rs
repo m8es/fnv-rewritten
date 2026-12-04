@@ -55,6 +55,11 @@ pub mod slot {
     pub const LEFT_HAND: u32 = 1 << 3;
     pub const RIGHT_HAND: u32 = 1 << 4;
     pub const HAT: u32 = 1 << 10;
+    /// Head, hair, headband, hat, glasses, nose ring, earrings, mask and
+    /// mouth: what is worn there hangs from the head bone where it is not
+    /// skinned.
+    pub const WORN_ON_HEAD: u32 =
+        HEAD | HAIR | 1 << 9 | HAT | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 16;
 }
 
 /// The standing idle every character is posed in for now: the game's
@@ -70,7 +75,8 @@ pub const HEAD_BONE: &str = "Bip01 Head";
 pub struct Part {
     /// VFS path (`meshes\...`).
     pub path: String,
-    /// A head part or hair: its unskinned shapes hang from the head bone.
+    /// A head part, hair or something worn on the head: its unskinned
+    /// shapes hang from the head bone.
     pub on_head: bool,
 }
 
@@ -244,6 +250,42 @@ pub fn head_frame(rest: &fnv_nif::Xf, now: &fnv_nif::Xf, root: &fnv_nif::Xf) -> 
     frame
 }
 
+/// A skeleton posed by the first clip of an animation file at `seconds`
+/// into it (looping over the clip's length). The clip's accumulation root
+/// stays at the identity: its motion moves the character, not the body
+/// (see [`fnv_nif::anim::Clip::accum_root`]). Nodes the clip does not
+/// move stay at rest.
+pub fn pose_at(
+    skeleton: &fnv_nif::skin::Skeleton,
+    animation: &fnv_nif::Nif,
+    seconds: f32,
+) -> fnv_nif::skin::SkeletonPose {
+    let clips = animation.clips();
+    let Some(clip) = clips.first() else {
+        return skeleton.pose(&|_| None);
+    };
+    let length = clip.stop - clip.start;
+    let time = if length > 0.0 && seconds.is_finite() {
+        clip.start + seconds.rem_euclid(length)
+    } else {
+        clip.start
+    };
+    let accum = clip.accum_root;
+    skeleton.pose(&|node| {
+        if accum.is_some_and(|a| a.eq_ignore_ascii_case(node)) {
+            return Some(fnv_nif::anim::Pose {
+                translation: Some([0.0; 3]),
+                rotation: Some(fnv_nif::Xf::IDENTITY.m),
+                scale: Some(1.0),
+            });
+        }
+        clip.tracks
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(node))
+            .map(|(_, i)| animation.sample(*i, time))
+    })
+}
+
 fn head(path: String) -> Part {
     Part {
         path,
@@ -292,7 +334,7 @@ pub fn appearance(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<Ap
             covered |= slots;
             worn.push(Part {
                 path,
-                on_head: false,
+                on_head: slots & slot::WORN_ON_HEAD != 0,
             });
         }
     }
