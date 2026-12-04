@@ -143,8 +143,11 @@ to reach them.
       not) or `content/<id>/`; active sets join the load order and the Data folder's layers;
       `fnvtool sets`, `--content`, `--no-set`; sets shipped for the four mods, all four found
       complete on the owner's install; each set plugin's masters are read from its header alone
-      (`Plugin::read_header`) and a set whose masters would not load stays off. Next: extender plugins a set needs
-      (both The Frontier and New California carry `nvse` folders); the menu screen; saves
+      (`Plugin::read_header`) and a set whose masters would not load stays off. Sets name the extender DLLs
+      their mods bring (`extender =`; The Frontier: `TheFrontier.dll`, Long 15:
+      `BookMenuRestored.dll`), reported as work the engine does not do yet. Next: learn what
+      those two DLLs add (commands, menus) and do it in the engine; xNVSE's script runner
+      (`nvse\plugins\scripts\gr_*.txt`, which Long 15 uses) as an engine feature; the menu screen; saves
       recording sets; per-set integration rules for clashes between sets; hashes beside sizes.
 - [ ] Skinned mesh physics (owner asked: New Vegas Skinned Mesh Physics, the SMP/FSMP framework;
       design in docs/physics.md). Steps: 1. read the format (started: `fnv-physics::xml`, a small

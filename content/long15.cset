@@ -5,3 +5,4 @@ plugin = Long15Reloaded.esm
 archive = Long15Reloaded - Main.bsa
 archive = Long15Reloaded - Sound.bsa
 after = frontier
+extender = BookMenuRestored.dll

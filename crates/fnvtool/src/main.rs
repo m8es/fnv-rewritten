@@ -139,6 +139,9 @@ fn cmd_sets(opts: &Opts) -> Result<(), String> {
         for m in &s.presence.missing_optional {
             println!("  optional {m} (not found)");
         }
+        for e in &s.presence.unsupported_extenders {
+            println!("  extender {e}: the engine does not do its work yet");
+        }
         for (plugin, master) in &s.missing_masters {
             println!("  master   {master} (needed by {plugin}) does not load");
         }

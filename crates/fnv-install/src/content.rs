@@ -16,6 +16,7 @@
 //! plugin = The Frontier.esm
 //! plugin = Some Patch.esp | optional
 //! archive = Frontier - Main.bsa | size=123456
+//! extender = Frontier.dll
 //! requires = other-set
 //! after = another-set
 //! ```
@@ -26,6 +27,10 @@
 //!   After `|`, `optional` marks a file the set works without and `size=N`
 //!   the expected size in bytes (a different size is reported as another
 //!   version of the mod, not refused).
+//! * `extender`: a script-extender plugin (a DLL in `nvse\plugins`) the
+//!   mod brings. The original's DLLs are 32-bit and never loaded; the engine
+//!   provides what they do itself, so these are reported, not required:
+//!   [`ENGINE_EXTENDERS`] lists the ones the engine stands in for.
 //! * `requires`: a set that must be present too; `after`: a set this one
 //!   loads after when both are on.
 //! * `name`, `version`, `url`, `description`: what the player sees.
@@ -38,6 +43,10 @@
 //! the folder its plugins were found in becomes a layer of the Data folder.
 
 use std::path::{Path, PathBuf};
+
+/// Script-extender plugins whose work the engine does itself (none yet: the
+/// extender's own commands come first; see `STATUS.md`).
+pub const ENGINE_EXTENDERS: &[&str] = &[];
 
 /// The most lines a set file may have; sets are a few dozen lines.
 const MAX_LINES: usize = 4096;
@@ -63,6 +72,8 @@ pub struct ContentSet {
     /// Plugins in load order.
     pub plugins: Vec<SetFile>,
     pub archives: Vec<SetFile>,
+    /// Script-extender plugins the mod brings (file names in `nvse\plugins`).
+    pub extenders: Vec<String>,
     pub requires: Vec<String>,
     pub after: Vec<String>,
 }
@@ -86,6 +97,9 @@ pub struct Presence {
     pub missing: Vec<String>,
     /// Optional files found nowhere.
     pub missing_optional: Vec<String>,
+    /// Extender plugins the mod brings that the engine does not stand in
+    /// for yet; what they add to the game will be missing.
+    pub unsupported_extenders: Vec<String>,
 }
 
 impl Presence {
@@ -217,6 +231,13 @@ impl ContentSet {
                     set.plugins.push(file);
                 }
                 "archive" => set.archives.push(parse_file(value, line)?),
+                "extender" => {
+                    let file = parse_file(value, line)?;
+                    if !file.name.to_ascii_lowercase().ends_with(".dll") {
+                        return Err(err(format!("{:?} is not a DLL", file.name)));
+                    }
+                    set.extenders.push(file.name);
+                }
                 "requires" => set.requires.push(set_id(value)?),
                 "after" => set.after.push(set_id(value)?),
                 other => return Err(err(format!("unknown key {other:?}"))),
@@ -266,6 +287,12 @@ impl ContentSet {
                 None => presence.missing.push(file.name.clone()),
             }
         }
+        presence.unsupported_extenders = self
+            .extenders
+            .iter()
+            .filter(|e| !ENGINE_EXTENDERS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+            .cloned()
+            .collect();
         presence
     }
 }
@@ -340,6 +367,7 @@ mod tests {
         plugin = Big.esm\n\
         PLUGIN = Big Patch.esp | optional\n\
         archive = Big - Main.bsa | size=4\n\
+        extender = Big.dll\n\
         requires = base_set\n\
         after = other\n";
 
@@ -365,6 +393,7 @@ mod tests {
             ]
         );
         assert_eq!(set.archives[0].size, Some(4));
+        assert_eq!(set.extenders, vec!["Big.dll"]);
         assert_eq!(set.requires, vec!["base_set"]);
         assert_eq!(set.after, vec!["other"]);
     }
@@ -384,6 +413,7 @@ mod tests {
             ("id = a\nplugin = A.bsa\n", "not a plugin"),
             ("id = a\nplugin = A.esm | size=x\n", "bad size"),
             ("id = a\nplugin = A.esm | fast\n", "unknown option"),
+            ("id = a\nplugin = A.esm\nextender = A.so\n", "not a DLL"),
             ("id = a\nplugin = A.esm\ncolour = red\n", "unknown key"),
             ("id = a\nplugin A.esm\n", "no equals"),
         ] {
@@ -415,6 +445,7 @@ mod tests {
         assert!(p.found[1].other_version, "5 bytes, set expects 4");
         assert_eq!(p.missing_optional, vec!["Big Patch.esp"]);
         assert_eq!(p.folders(), vec![high.clone(), low.clone()]);
+        assert_eq!(p.unsupported_extenders, vec!["Big.dll"]);
         let p = set.locate(&[high]);
         assert_eq!(p.missing, vec!["Big - Main.bsa"]);
     }

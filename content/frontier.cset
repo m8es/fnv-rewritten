@@ -3,3 +3,4 @@
 id = frontier
 name = The Frontier
 plugin = The Frontier.esm
+extender = TheFrontier.dll
