@@ -48,6 +48,19 @@ How, without breaking quests:
   levels, collision, navmesh), prioritised by distance and by where the player is heading, and kept
   inside a memory budget. Activating the door then only swaps which cell is active: the door-opening
   animation and a short camera transition cover a swap that is already prepared.
+- **Interiors look like part of the world** (owner, 2026-12-04: "doors swing open to the
+  interiors... a part of the world while not breaking any quests and without any npcs missing").
+  The door swings open with the game's own animation (the door mesh's `Open`/`Close` keyframe
+  sequences), and through the open doorway the interior is already there: it is drawn as a
+  *portal*, placed by the transform that maps its door onto the outside door, with its own
+  lighting and fog, and visible only through the opening. The player walks through without a cut;
+  looking back from inside shows the street the same way. Because the interior is seen through a
+  portal and not built into the exterior, an interior larger than its building (most of them)
+  never pokes through the walls, and no reference moves. Logically nothing changes: the player
+  changes cell when crossing the door, with the same activation, `OnActivate` script blocks, locks,
+  keys and events as the original, so a scripted or locked door behaves exactly as before (it does
+  not open, or its script decides). People inside are drawn and simulated as the original does
+  for a cell the player is about to enter, so nobody is missing when the door opens.
 - **Exterior worldspaces linked by doors** (the Strip, Freeside, and the other walled-off
   worldspaces) are handled the same way: the far side of the gate is pre-streamed.
 - **If a destination is not ready** (teleported by a script to somewhere far away, or a fast

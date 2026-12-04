@@ -169,6 +169,21 @@ to reach them.
 
 ## Next up
 
+Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No loading screens"):
+
+- [ ] Door animation: read the door meshes' keyframe sequences (`NiControllerManager`,
+      `NiControllerSequence`, `NiTransformInterpolator`, `NiTransformData`, text keys) and play
+      `Open`/`Close` on placed doors when they are used; the viewer opens a door with Enter and goes
+      through once it is open.
+- [ ] Door-to-door transform: where an interior sits relative to the outside door (its door's
+      position and rotation mapped onto the outside door, facing back), checked on real doors.
+- [ ] Portal: draw the interior through the open doorway with its own lighting and fog, clipped to
+      the opening; and the street through the door when looking out from inside.
+- [ ] Walk through: crossing the door plane changes the player's cell with the original's activation
+      and events (no camera cut); locked and scripted doors keep their rules.
+- [ ] People: actors drawn (skinned bodies, heads, equipment) and placed as the original places them
+      when their cell is about to be entered; followers and AI going through doors.
+
 - [x] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
       `cargo build --release` on `ubuntu-latest` and `windows-latest`.
 - [x] `fnv-esm`: typed subrecord readers (little-endian structs, lstring/zstring, form-ID arrays) and
