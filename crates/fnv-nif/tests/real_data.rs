@@ -340,3 +340,54 @@ fn skinned_meshes_rest_where_they_are_drawn() {
     eprintln!("some that do not: {worst:?}");
     assert!(shapes > 0 && matched * 10 >= (shapes - unnamed) * 9);
 }
+
+/// Body parts are skinned to the people's skeleton: posed at rest with
+/// `characters\_male\skeleton.nif`, the male upper body stands where its
+/// own file draws it.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn bodies_rest_on_the_skeleton() {
+    let Some(dir) = std::env::var_os("FNV_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let archives: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("bsa")))
+        .map(|p| fnv_bsa::Archive::open(p).unwrap())
+        .collect();
+    let read = |path: &str| {
+        archives
+            .iter()
+            .find_map(|a| a.read_path(path).ok().flatten())
+            .and_then(|d| Nif::parse(&d).ok())
+            .unwrap_or_else(|| panic!("{path}"))
+    };
+    let skeleton = fnv_nif::skin::Skeleton::new(&read("meshes\\characters\\_male\\skeleton.nif"));
+    eprintln!("{} bones in the skeleton", skeleton.len());
+    for part in [
+        "meshes\\characters\\_male\\upperbody.nif",
+        "meshes\\characters\\_male\\femaleupperbody.nif",
+    ] {
+        for b in fnv_nif::flatten(&read(part)) {
+            let Some(skin) = &b.skin else { continue };
+            let bones = skeleton.bind(skin).expect("every bone is in the skeleton");
+            let mut err = 0.0f32;
+            for (v, p) in b.positions.iter().enumerate() {
+                let mut out = [0.0f32; 3];
+                for k in 0..4 {
+                    let (i, w) = (skin.indices[v][k] as usize, skin.weights[v][k]);
+                    let q = bones[i].then(&skin.offsets[i]).point(*p);
+                    for (o, x) in out.iter_mut().zip(q) {
+                        *o += w * x;
+                    }
+                }
+                err = err.max((0..3).map(|k| (out[k] - p[k]).abs()).fold(0.0, f32::max));
+            }
+            eprintln!("{part} {}: {} bones, worst {err}", b.name, skin.bones.len());
+            assert!(err < 2.0, "{part}");
+        }
+    }
+}

@@ -274,3 +274,56 @@ pub fn node_rest(nif: &Nif) -> Vec<Option<Xf>> {
     }
     out
 }
+
+/// A skeleton: its bone nodes by name with their transforms in the
+/// model's space at rest (`characters\_male\skeleton.nif` for people).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Skeleton {
+    /// (lowercase name, rest transform), sorted by name.
+    bones: Vec<(String, Xf)>,
+}
+
+impl Skeleton {
+    /// Every named node of a skeleton file.
+    pub fn new(nif: &Nif) -> Self {
+        let rest = node_rest(nif);
+        let mut bones: Vec<(String, Xf)> = nif
+            .blocks
+            .iter()
+            .zip(&rest)
+            .filter_map(|(b, xf)| match (b, xf) {
+                (Block::Node(n), Some(xf)) => {
+                    let name = nif.string(n.av.net.name)?;
+                    (!name.is_empty()).then(|| (name.to_ascii_lowercase(), *xf))
+                }
+                _ => None,
+            })
+            .collect();
+        bones.sort_by(|a, b| a.0.cmp(&b.0));
+        bones.dedup_by(|a, b| a.0 == b.0);
+        Self { bones }
+    }
+
+    /// A bone's rest transform, by name (case ignored).
+    pub fn bone(&self, name: &str) -> Option<Xf> {
+        let name = name.to_ascii_lowercase();
+        self.bones
+            .binary_search_by(|b| b.0.as_str().cmp(&name))
+            .ok()
+            .map(|i| self.bones[i].1)
+    }
+
+    /// The rest transforms of a binding's bones, in its order; `None` if
+    /// the skeleton lacks one.
+    pub fn bind(&self, binding: &SkinBinding) -> Option<Vec<Xf>> {
+        binding.bones.iter().map(|b| self.bone(b)).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.bones.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bones.is_empty()
+    }
+}

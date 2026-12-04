@@ -228,9 +228,9 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       2. Half done: skinned batches carry a `SkinBinding` (bones by name, offsets from the batch's
          space into each bone's, the four heaviest weights per vertex) and `skin::node_rest` gives
          every node's rest transform; 5,102 of 5,396 skinned shapes in the game land where their own
-         bone nodes put them at rest (the rest within ~10 units). Next: the skeleton
-         (`characters/_male/skeleton.nif`, creature skeletons from `CREA` models) as the bone source
-         for separate body, head and armour meshes.
+         bone nodes put them at rest (the rest within ~10 units). `skin::Skeleton` gives bones by
+         name from a skeleton file (`characters/_male/skeleton.nif`: 66 bones); the male and female
+         upper bodies rest on it within 0.3 units. Next: creature skeletons from `CREA` models.
       3. GPU skinning in the renderer (bone matrices per instance, up to 4 weights per vertex).
       4. What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
