@@ -18,6 +18,13 @@
 //! `'r'` ref index followed by a local token of that reference's script, or
 //! `'X'` a nested call (u16 opcode, u16 size, then its own arguments).
 //!
+//! A command the executable does not define (a script extender's: NVSE
+//! and its plugins add commands from opcode 0x1400 up) cannot have its
+//! arguments decoded without its parameter list, but its bytes are known:
+//! a statement's payload, or a nested call's size. They are kept whole as
+//! [`Arg::Unparsed`], so the rest of the script still decodes and the
+//! engine's own definition of the command can read them.
+//!
 //! Commands whose text supports `%g`-style substitutions (ShowWarning,
 //! ShowMessage) are compiled by a custom parser that appends a `u16` count
 //! and that many value tokens after the declared arguments. ShowMessage's
@@ -56,6 +63,9 @@ pub enum Arg {
     FormatVars(Vec<Value>),
     /// ShowMessage's display duration.
     Duration(i32),
+    /// The arguments of a command the executable does not define, as
+    /// stored (starting with their count when there are any).
+    Unparsed(Vec<u8>),
 }
 
 /// Original-game addresses of the custom parsers whose extra data the
@@ -157,9 +167,9 @@ impl Cursor<'_> {
 
 /// Decode a command statement's payload. The whole payload must be used.
 pub fn decode_call(tables: &ExeTables, opcode: u16, payload: &[u8]) -> Result<Vec<Arg>, ArgError> {
-    let cmd = tables
-        .command(opcode)
-        .ok_or(ArgError::UnknownCommand(opcode))?;
+    let Some(cmd) = tables.command(opcode) else {
+        return Ok(unparsed(payload));
+    };
     if cmd.params.is_empty() && payload.is_empty() {
         return Ok(Vec::new());
     }
@@ -207,6 +217,15 @@ pub fn decode_with_params(
         });
     }
     Ok(args)
+}
+
+/// The arguments of a command the executable does not define.
+fn unparsed(bytes: &[u8]) -> Vec<Arg> {
+    if bytes.is_empty() {
+        Vec::new()
+    } else {
+        vec![Arg::Unparsed(bytes.to_vec())]
+    }
 }
 
 fn decode_args(tables: &ExeTables, opcode: u16, c: &mut Cursor) -> Result<Vec<Arg>, ArgError> {
@@ -286,10 +305,14 @@ fn decode_value(tables: &ExeTables, c: &mut Cursor) -> Result<Value, ArgError> {
 
 fn decode_nested(tables: &ExeTables, c: &mut Cursor, on: Option<u16>) -> Result<Call, ArgError> {
     let opcode = c.u16()?;
-    let _size = c.u16()?;
-    let cmd = tables
-        .command(opcode)
-        .ok_or(ArgError::UnknownCommand(opcode))?;
+    let size = c.u16()?;
+    let Some(cmd) = tables.command(opcode) else {
+        return Ok(Call {
+            opcode,
+            on,
+            args: unparsed(c.bytes(size as usize)?),
+        });
+    };
     let args = if cmd.params.is_empty() {
         Vec::new()
     } else {
@@ -459,5 +482,37 @@ mod tests {
             Err(ArgError::BadValueTag { .. })
         ));
         assert_eq!(decode_call(&t, 0x1000, &[]).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn keeps_script_extender_calls_whole() {
+        let t = tables();
+        // A statement calling a command the executable lacks.
+        assert_eq!(
+            decode_call(&t, 0x1600, &[1, 0, b'n', 5, 0, 0, 0]).unwrap(),
+            vec![Arg::Unparsed(vec![1, 0, b'n', 5, 0, 0, 0])]
+        );
+        assert_eq!(decode_call(&t, 0x1600, &[]).unwrap(), vec![]);
+        // Nested in a known command's argument: its size says where it
+        // ends, so the argument after it still decodes.
+        let mut p = le16(1).to_vec();
+        p.push(b'X');
+        p.extend_from_slice(&le16(0x2903));
+        p.extend_from_slice(&le16(3));
+        p.extend_from_slice(&[1, 0, 0xEE]);
+        assert_eq!(
+            decode_call(&t, 0x1012, &p).unwrap(),
+            vec![Arg::Value(Value::Call(Box::new(Call {
+                opcode: 0x2903,
+                on: None,
+                args: vec![Arg::Unparsed(vec![1, 0, 0xEE])],
+            })))]
+        );
+        // A size past the end is an error, not a panic.
+        p.truncate(p.len() - 1);
+        assert!(matches!(
+            decode_call(&t, 0x1012, &p),
+            Err(ArgError::Truncated { .. })
+        ));
     }
 }

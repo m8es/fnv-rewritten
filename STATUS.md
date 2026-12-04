@@ -148,8 +148,13 @@ to reach them.
       enabled mods over Data by `modlist.txt` priority, then `overwrite`, with its `plugins.txt` as
       the load order (`Vfs::for_layers`); on the owner's PC: 26 plugins, 34 archives, 116,134 loose
       files from mods. `fnvtool commands` over that order: 36,644 scripts, 379 commands in 149,569
-      calls, 70 implemented covering 66.5%; 1,081 scripts do not decode yet (next: why — likely
-      extender opcodes, which `commands` must name and count).
+      calls, 70 implemented covering 66.5%. Script extender calls now decode as whole, unparsed
+      calls (`Arg::Unparsed`, a statement's payload or a nested call's size), so only 88 scripts
+      fail (86 argument errors in The Frontier, Unofficial Patch NVSE Plus and d20 fixes: next to
+      look at; likely NVSE's compiler-override expressions). Measured: 743 commands in 183,240
+      calls, 351 of them extender commands with 6,313 calls (The Frontier 5,063, Long 15 801,
+      Unofficial Patch NVSE Plus 236, d20 fixes 120, Dry Wells 53, New California 40). Next: their
+      names from public documentation, then implement by use.
 - [ ] Workshop mode (docs/workshop.md), after the base game plays: run-time references (PlaceAtMe,
       MarkForDelete, saved changes) are its first building block and are needed by the base game anyway.
       Needs from the owner: which locations, and how much settlement simulation beyond building.
@@ -959,3 +964,5 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   Wells: every plugin and archive opens, 1.7 M forms indexed in 3.5 s on their PC.
 - 2026-12-04: Mod Organizer 2 profiles without MO2's VFS (`--mo2`): mods layered by `modlist.txt`
   (first line highest priority; `+` enabled, `-` disabled, `*` not MO2's), `overwrite` on top.
+- 2026-12-04: A nested call's size field (after its opcode) is the length of its argument bytes,
+  count included: skipping by it decodes 993 more of the quest mods' scripts with no new errors.

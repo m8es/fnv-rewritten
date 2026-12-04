@@ -117,6 +117,7 @@ impl Printer<'_> {
                 Arg::Byte(b) => b.to_string(),
                 Arg::Code(c) => c.to_string(),
                 Arg::Duration(d) => d.to_string(),
+                Arg::Unparsed(bytes) => format!("<{} bytes>", bytes.len()),
                 Arg::FormatVars(vars) => vars
                     .iter()
                     .map(|v| self.value(v))

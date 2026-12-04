@@ -271,8 +271,12 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
     // Opcode to (calls, scripts using it).
     let mut uses: BTreeMap<u16, (u64, u64)> = BTreeMap::new();
     let (mut scripts, mut undecoded) = (0u64, 0u64);
+    // Per plugin: scripts, those that do not decode, and calls to commands
+    // the executable lacks (script extender commands).
+    let mut by_plugin: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
+    let mut failures: BTreeMap<String, u64> = BTreeMap::new();
     for id in game.lo.form_ids() {
-        let Some((_, rec)) = game.lo.get(id).map_err(|e| e.to_string())? else {
+        let Some((owner, rec)) = game.lo.get(id).map_err(|e| e.to_string())? else {
             continue;
         };
         let Ok(subs) = rec.subrecords() else { continue };
@@ -281,12 +285,24 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
         };
         for script in found.iter().filter(|s| !s.bytecode.is_empty()) {
             scripts += 1;
-            let Ok(program) = Program::compile(&tables, script) else {
-                undecoded += 1;
-                continue;
+            let tally = by_plugin.entry(owner.name.clone()).or_default();
+            tally.0 += 1;
+            let program = match Program::compile(&tables, script) {
+                Ok(p) => p,
+                Err(e) => {
+                    undecoded += 1;
+                    tally.1 += 1;
+                    let kind = format!("{e:?}");
+                    let kind = kind.split([' ', '(', '{']).next().unwrap_or("").to_string();
+                    *failures.entry(kind).or_default() += 1;
+                    continue;
+                }
             };
             let mut seen = BTreeSet::new();
             program.for_each_call(&mut |opcode, _| {
+                if tables.command(opcode).is_none() {
+                    tally.2 += 1;
+                }
                 uses.entry(opcode).or_default().0 += 1;
                 seen.insert(opcode);
             });
@@ -295,7 +311,11 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
             }
         }
     }
-    let name = |opcode: u16| tables.command(opcode).map_or("?", |c| c.name.as_str());
+    let name = |opcode: u16| {
+        tables
+            .command(opcode)
+            .map_or("(script extender)", |c| c.name.as_str())
+    };
     let has = |opcode: u16| {
         implemented
             .iter()
@@ -316,6 +336,16 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
         uses.keys().filter(|op| has(**op)).count(),
         100.0 * covered as f64 / total.max(1) as f64
     );
+    println!("by plugin: scripts, not decoded, calls to script extender commands");
+    for (plugin, (all, bad, extender)) in &by_plugin {
+        println!("  {all:6} {bad:5} {extender:6} {plugin}");
+    }
+    println!("not decoded, by reason: {failures:?}");
+    let extender = uses
+        .keys()
+        .filter(|op| tables.command(**op).is_none())
+        .count();
+    println!("{extender} script extender commands used (named by opcode below)");
     let mut rows: Vec<_> = uses.into_iter().collect();
     rows.sort_by_key(|(opcode, (calls, _))| (std::cmp::Reverse(*calls), *opcode));
     // Written through a handle so a closed pipe (`| head`) ends the
