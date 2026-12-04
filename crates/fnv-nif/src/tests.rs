@@ -431,3 +431,94 @@ fn older_meshes_store_node_flags_in_two_bytes() {
     // The same bytes in a current file are a decoding error.
     assert!(Nif::parse(&file(&[("NiNode", node(&[1, 0]))], &["Box"])).is_err());
 }
+
+/// A root with a still "Frame" triangle and a "Door" node (moved 10 along
+/// X) holding a "Leaf" triangle 5 along Y in the door's space.
+fn door_scene() -> Nif {
+    let tri = Block::GeometryData(GeometryData {
+        vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        triangles: vec![[0, 1, 2]],
+        ..Default::default()
+    });
+    let named = |name: u32, translation: [f32; 3]| AvObject {
+        net: ObjectNet {
+            name: Some(name),
+            ..Default::default()
+        },
+        transform: Transform {
+            translation,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let geometry = |name: u32, translation: [f32; 3]| {
+        Block::Geometry(Geometry {
+            strips: false,
+            av: named(name, translation),
+            data: Some(3),
+            skin: None,
+        })
+    };
+    let node = |name: u32, translation: [f32; 3], children: Vec<u32>| {
+        Block::Node(Node {
+            kind: "NiNode".into(),
+            av: named(name, translation),
+            children,
+            effects: Vec::new(),
+            extra: Vec::new(),
+        })
+    };
+    Nif {
+        header: Header {
+            version: VERSION_20_2_0_7,
+            user_version: 11,
+            bs_version: 34,
+            author: String::new(),
+            process_script: String::new(),
+            export_script: String::new(),
+            block_types: Vec::new(),
+            strings: ["Root", "Frame", "Door", "Leaf"].map(String::from).to_vec(),
+        },
+        blocks: vec![
+            node(0, [100.0, 0.0, 0.0], vec![1, 2]),
+            geometry(1, [0.0, 0.0, 0.0]),
+            node(2, [10.0, 0.0, 0.0], vec![4]),
+            tri,
+            geometry(3, [0.0, 5.0, 0.0]),
+        ],
+        roots: vec![0],
+    }
+}
+
+#[test]
+fn meshes_split_into_still_and_moving_parts() {
+    let nif = door_scene();
+    // Without moving nodes everything is still, in mesh space.
+    let all = crate::flatten(&nif);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1].positions[0], [10.0, 5.0, 0.0]);
+
+    let parts = crate::split(&nif, &["door"]);
+    assert_eq!(parts.still.len(), 1);
+    assert_eq!(parts.still[0].name, "Frame");
+    assert_eq!(parts.moving.len(), 1);
+    let door = &parts.moving[0];
+    assert_eq!((door.node.as_str(), door.parent), ("Door", None));
+    assert_eq!(
+        door.batches[0].positions[0],
+        [0.0, 5.0, 0.0],
+        "in the door's space"
+    );
+
+    // At rest the door sits where flattening put it.
+    let rest = door.place(&crate::anim::Pose::default());
+    assert_eq!(rest.point(door.batches[0].positions[0]), [10.0, 5.0, 0.0]);
+    // Turned a quarter about Z, its corner (1, 5) swings to (-5, 1) + 10.
+    let pose = crate::anim::Pose {
+        rotation: Some([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+        ..Default::default()
+    };
+    assert_eq!(door.place(&pose).point([1.0, 5.0, 0.0]), [5.0, 1.0, 0.0]);
+    // The root never moves, even if named.
+    assert!(crate::split(&nif, &["Root"]).moving.is_empty());
+}

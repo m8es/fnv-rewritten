@@ -174,8 +174,10 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
 - [x] Door animation, step 1: read and sample the meshes' keyframe clips (`fnv_nif::anim`:
       `NiControllerSequence`, `NiTransformInterpolator`, `NiTransformData`, text keys). All 2,424 clips in
       the game's meshes sample to proper rotations; 94 door meshes have an `Open` clip.
-- [ ] Door animation, step 2: split a mesh into its still part and the nodes a clip moves (each part
-      in its node's space with the static chain above it).
+- [x] Door animation, step 2: `fnv_nif::split` divides a mesh into still geometry and the nodes a clip
+      moves (`MovingPart`: geometry in the node's space, the fixed chain above it, its rest transform);
+      `MovingPart::place` gives its transform for a pose. 166 of 173 `Open` clips in the game move
+      drawable geometry (the rest move only collision or nothing visible).
 - [ ] Door animation, step 3: moving instances in the renderer (per-frame transforms without
       re-uploading, with per-object motion vectors).
 - [ ] Door animation, step 4: placed doors play `Open`/`Close` when used; the viewer opens a door
@@ -846,3 +848,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   carry ambient and diffuse first and no emissive multiplier, lighting shaders lack refraction
   (stream 14) and parallax (before 25), unlit shaders lack falloff (before 27). One collision box is
   file version 20.0.0.4 and is still not read. Every other mesh parses: 20,745 of 20,746.
+- 2026-12-04: Meshes split into still and moving parts by the nodes their clips drive. The Goodsprings
+  house door's `Open` clip turns its leaf node -105 degrees about Z over one second (`Close`: back over
+  0.97 s).

@@ -186,6 +186,7 @@ fn every_animation_clip_samples() {
         return;
     };
     let (mut clips, mut tracks, mut door_meshes, mut door_open) = (0usize, 0usize, 0usize, 0usize);
+    let (mut open_clips, mut moving_open) = (0usize, 0usize);
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut names: BTreeMap<String, usize> = BTreeMap::new();
     for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -221,8 +222,15 @@ fn every_animation_clip_samples() {
             let found = nif.clips();
             let is_door = entry.path.contains("door");
             door_meshes += (is_door && !found.is_empty()) as usize;
-            door_open +=
-                (is_door && found.iter().any(|c| c.name.eq_ignore_ascii_case("open"))) as usize;
+            if let Some(open) = found.iter().find(|c| c.name.eq_ignore_ascii_case("open")) {
+                door_open += is_door as usize;
+                // What the clip moves can be split off and drawn.
+                let nodes: Vec<&str> = open.tracks.iter().map(|t| t.0).collect();
+                let parts = fnv_nif::split(&nif, &nodes);
+                let moving: usize = parts.moving.iter().map(|p| p.batches.len()).sum();
+                moving_open += (moving > 0) as usize;
+                open_clips += 1;
+            }
             for clip in &found {
                 clips += 1;
                 *names.entry(clip.name.to_ascii_lowercase()).or_default() += 1;
@@ -258,6 +266,7 @@ fn every_animation_clip_samples() {
     let mut names: Vec<_> = names.into_iter().collect();
     names.sort_by_key(|n| std::cmp::Reverse(n.1));
     eprintln!("{clips} clips, {tracks} tracks; door meshes with clips {door_meshes}, with Open {door_open}");
+    eprintln!("{moving_open} of {open_clips} Open clips move drawable geometry");
     eprintln!("key kinds: {kinds:?}");
     eprintln!("clip names (top 20): {:?}", &names[..names.len().min(20)]);
     assert!(clips > 0 && door_open > 0);
