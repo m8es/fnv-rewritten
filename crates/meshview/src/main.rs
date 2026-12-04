@@ -1361,6 +1361,8 @@ impl App {
 
     fn redraw(&mut self) {
         self.update_fly();
+        // The frame's time runs from here: the world's update, then drawing.
+        self.profiler.begin_frame();
         let Some(l) = &mut self.live else { return };
         // Keep the cells around the camera loaded; frame the orbit camera
         // once something (for a streamed scene, everything) is there.
@@ -1370,7 +1372,9 @@ impl App {
                 Some(fly) => fly.position.to_array(),
                 None => cell_centre(self.centre),
             };
+            let started = Instant::now();
             let update = travel.update(&l.renderer, position, UPLOAD_BUDGET);
+            self.profiler.record("stream", started.elapsed());
             settled = update.cells.pending == 0;
             self.streaming = update.pending();
             // In fly mode a door close by can be gone through with Enter.
@@ -1380,7 +1384,9 @@ impl App {
                 .and_then(|_| travel.crossing(position, DOOR_DISTANCE));
             // The game's scripts run for the cells that are loaded.
             if let Some(sim) = &mut self.sim {
+                let started = Instant::now();
                 self.scripts_ran = sim.frame(&travel.loaded_cells(), self.frame_seconds);
+                self.profiler.record("scripts", started.elapsed());
             }
             let wants_door = std::mem::take(&mut self.use_door);
             // With the game running, the door has its say first.
@@ -1430,6 +1436,7 @@ impl App {
                 }
             }
             // Doors the scripts opened or closed swing.
+            let started = Instant::now();
             if let Some(sim) = &mut self.sim {
                 for (door, open) in sim.take_swings() {
                     if open {
@@ -1453,8 +1460,11 @@ impl App {
                 Some(sim) => sim.is_disabled(reference).unwrap_or(starts),
                 None => starts,
             });
+            self.profiler.record("world", started.elapsed());
+            let started = Instant::now();
             self.actors.advance(self.frame_seconds);
             self.actors.apply(&l.renderer, &models);
+            self.profiler.record("actors", started.elapsed());
             // Walking through the open doorway: the camera goes on into the
             // far side, carried by the door's link, with no cut.
             let mut walked = None;
@@ -1553,7 +1563,6 @@ impl App {
             l.framed = true;
         }
         let Some(l) = &mut self.live else { return };
-        self.profiler.begin_frame();
         let frame = match l.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -1670,6 +1679,11 @@ impl App {
                 s.p95,
                 l.renderer.gpu.adapter_name()
             );
+            // CPU time per system, medians.
+            stats.push_str("\nCPU:");
+            for (system, summary) in self.profiler.scope_summaries() {
+                stats.push_str(&format!(" {system} {:.2}", summary.p50));
+            }
             // GPU time per pass, where the device measures it.
             l.renderer.gpu_times(|times| {
                 if !times.is_empty() {

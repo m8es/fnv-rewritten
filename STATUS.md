@@ -24,14 +24,15 @@ to reach them.
       flight at 1920x1080, 2.46 M triangles in the scene, 0.80 M in view: mean 0.86 ms, p99 1.21, max 1.68
       per frame (CPU share 0.49 ms); 49 cells streamed in 336 ms; doors crossed with the other side loaded,
       first frame after 3-4 ms.
-- [ ] In-window timing overlay (CPU and GPU time per pass); on-screen text for prompts (the door prompt is
+- [x] In-window timing overlay (CPU and GPU time per pass); on-screen text for prompts (the door prompt is
       only in the window title, which the owner did not notice). Done: on-screen text
       (`fnv_render::text`, the engine's own 5x7 font, whole-number scale by window height, shadowed),
       the viewer shows the prompt (door, loading, streaming, scripts) and frame times top left; F1
       hides it. GPU time per pass (`fnv_render::timing`: timestamp queries between marks, read
       three frames late without waiting; scene, resolve, text) is shown under the frame times where
-      the device has timestamp queries. Next: CPU time per system (animation, physics, streaming,
-      scripts) in it.
+      the device has timestamp queries; CPU time per system (stream, scripts, world: doors and
+      visibility, actors: animation and physics, draw), medians over the last 240 frames, on the
+      line above. The frame time now runs from the start of the world's update, not just drawing.
 - [x] Put the MO2 entries back (MO2 rewrote its settings on exit and dropped them; edit with MO2 closed):
       "FNV Rewritten - Goodsprings / Prospector Saloon / Benchmark" run `meshview.exe` from
       `tools\fnv-rewritten` inside MO2's virtual Data folder (nightly c46ae97 installed there).
