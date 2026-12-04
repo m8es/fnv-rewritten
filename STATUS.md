@@ -139,8 +139,14 @@ to reach them.
       (names for NVSE/JIP LN/JohnnyGuitar/ShowOff opcodes from their public documentation), so the missing
       commands of TTW, The Frontier and New California are measured; NVSE language features (`while`,
       `foreach`, arrays, strings, user-defined functions, event handlers) in fnv-script; lift fixed limits
-      (archives, open files, loaded cells); TTW start-up checks. Needs from the owner: are TTW, The
-      Frontier and New California installed in MO2 (and Fallout 3 GOTY for TTW)?
+      (archives, open files, loaded cells); TTW start-up checks. The owner's MO2 profile now has The
+      Frontier, New California, Long 15 Reloaded and Dry Wells Reloaded (20 plugins, 34 archives):
+      the whole order loads in 3.5 s (1,716,474 forms). Quest mods need no per-mod code: the engine
+      runs whatever the profile's load order holds, so every quest mod rides on the general
+      systems (records, scripts + NVSE commands, dialogue, AI packages, quest stages, worldspaces
+      and travel). Next: run the engine from the MO2 profile directly (`--mo2 <instance>` reading
+      `modlist.txt` priority and `plugins.txt`, for when it isn't started through MO2's VFS), and
+      measure each quest mod's scripts and NVSE command use.
 - [ ] Workshop mode (docs/workshop.md), after the base game plays: run-time references (PlaceAtMe,
       MarkForDelete, saved changes) are its first building block and are needed by the base game anyway.
       Needs from the owner: which locations, and how much settlement simulation beyond building.
@@ -946,3 +952,5 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   at rest. Characters made from levelled lists name `marker_creature.nif` as their own skeleton:
   their appearance comes from the list's characters. Biped slot numbering confirmed (0 head, 1 hair,
   2 upper body, 3/4 hands ... 19). Many placed characters start disabled (the saloon: 2 of 8 shown).
+- 2026-12-04: Measured the owner's full MO2 order with The Frontier, New California, Long 15 and Dry
+  Wells: every plugin and archive opens, 1.7 M forms indexed in 3.5 s on their PC.
