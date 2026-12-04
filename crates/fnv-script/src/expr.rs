@@ -183,6 +183,31 @@ impl fmt::Display for ExprError {
 
 impl std::error::Error for ExprError {}
 
+/// The longest leading part of `token` that reads as a number: digits,
+/// then optionally a point and digits, then optionally an exponent with
+/// digits. Empty when it does not start with one.
+fn number_prefix(token: &[u8]) -> &str {
+    let digits = |from: usize| {
+        token[from.min(token.len())..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let mut end = digits(0);
+    if token.get(end) == Some(&b'.') {
+        end += 1 + digits(end + 1);
+    }
+    if matches!(token.get(end), Some(b'e' | b'E')) {
+        let sign = matches!(token.get(end + 1), Some(b'+' | b'-')) as usize;
+        let exponent = digits(end + 1 + sign);
+        if exponent > 0 {
+            end += 1 + sign + exponent;
+        }
+    }
+    // Only ASCII digits, points, signs and letters e were taken.
+    std::str::from_utf8(&token[..end]).unwrap_or("")
+}
+
 /// Decode one postfix expression occupying all of `bytes`.
 pub fn decode_expr(tables: &ExeTables, bytes: &[u8]) -> Result<Expr, ExprError> {
     let mut tokens = Vec::new();
@@ -203,9 +228,12 @@ pub fn decode_expr(tables: &ExeTables, bytes: &[u8]) -> Result<Expr, ExprError> 
                 .iter()
                 .position(|&b| b == b' ')
                 .map_or(bytes.len(), |i| p + i);
-            let text = std::str::from_utf8(&bytes[p..end])
-                .map_err(|_| ExprError::BadNumber { at: start })?;
             p = end;
+            // The number is what its longest leading run of number text
+            // says, as the C library's conversions read it: the GECK
+            // compiles a token like `1,` (a comma typed between
+            // conditions) and such scripts run in the game.
+            let text = number_prefix(&bytes[start..end]);
             if text.bytes().all(|b| b.is_ascii_digit()) {
                 // Longer digit runs than fit saturate, as the C library's
                 // text-to-long conversion does.
@@ -542,6 +570,31 @@ mod tests {
             panic!()
         };
         assert!(matches!(&expr.tokens[0], Token::Value(Value::Call(c)) if c.opcode == 0x1069));
+    }
+
+    #[test]
+    fn numbers_read_as_far_as_they_go() {
+        let t = tables();
+        // `1, 2.5x 3e2 4e` (commas and stray letters left by the GECK).
+        let e = decode_expr(&t, b" 1, 2.5x 3e2 4e").unwrap();
+        assert_eq!(
+            e.tokens,
+            vec![
+                Token::Integer(1),
+                Token::Number(2.5),
+                Token::Number(300.0),
+                Token::Integer(4)
+            ]
+        );
+        assert!(e.stack_error, "four values and no operator");
+        for (text, want) in [
+            (".5", ".5"),
+            ("1.", "1."),
+            ("12ab", "12"),
+            ("7e+1,", "7e+1"),
+        ] {
+            assert_eq!(number_prefix(text.as_bytes()), want);
+        }
     }
 
     #[test]

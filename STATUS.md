@@ -1118,3 +1118,8 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
 - 2026-12-04: `SetGhost`, `SetAlly`, `SetEnemy`. Faction combat reactions are 0 neutral, 1 enemy,
   2 ally, 3 friend; changing one keeps a record relation's disposition modifier, and a neutral
   reaction is never added as a new relation (as the original's `SetFightReaction`).
+- 2026-12-04: Expression numbers read as far as their number text goes (C conversion rules): the
+  GECK compiles a comma typed between conditions into tokens like `1,`, and The Frontier ships
+  two such scripts, which now decode. Over the owner's load order with the quest mods: 1 of
+  36,644 scripts left undecoded (an xNVSE-only form in Unofficial Patch NVSE Plus); 88 of 791
+  used commands implemented, covering 69.3% of calls.
