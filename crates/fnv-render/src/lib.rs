@@ -18,6 +18,7 @@ pub mod resolve;
 pub mod skinning;
 pub mod text;
 pub mod texture;
+pub mod timing;
 
 pub use camera::{Camera, FlyCamera, OrbitCamera};
 pub use gpu::{Gpu, GpuError};

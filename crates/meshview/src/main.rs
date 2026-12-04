@@ -1595,6 +1595,7 @@ impl App {
         };
         let (hud, hud_shown) = (&self.hud, self.hud_shown);
         self.profiler.scope("draw", || {
+            l.renderer.gpu_begin_frame();
             l.renderer.draw_scene_through(
                 &mut encoder,
                 &target,
@@ -1613,7 +1614,9 @@ impl App {
                 if !hud.0.is_empty() {
                     y = l.text.line(&hud.0, margin, y, scale, [1.0, 0.75, 0.2, 1.0]);
                 }
-                l.text.line(&hud.1, margin, y, scale, [0.8, 0.8, 0.8, 1.0]);
+                for line in hud.1.lines() {
+                    y = l.text.line(line, margin, y, scale, [0.8, 0.8, 0.8, 1.0]);
+                }
                 l.text.draw(
                     &l.renderer.gpu.device,
                     &l.renderer.gpu.queue,
@@ -1622,8 +1625,11 @@ impl App {
                     (l.config.width, l.config.height),
                     scale,
                 );
+                l.renderer.gpu_mark(&mut encoder, "text");
             }
+            l.renderer.gpu_end_frame(&mut encoder);
             l.renderer.gpu.queue.submit([encoder.finish()]);
+            l.renderer.gpu_submitted();
         });
         l.window.pre_present_notify();
         l.renderer.gpu.queue.present(frame);
@@ -1658,16 +1664,27 @@ impl App {
             } else {
                 String::new()
             };
-            let stats = format!(
+            let mut stats = format!(
                 "{:.2} ms median, {:.2} ms p95 - {}",
                 s.p50,
                 s.p95,
                 l.renderer.gpu.adapter_name()
             );
+            // GPU time per pass, where the device measures it.
+            l.renderer.gpu_times(|times| {
+                if !times.is_empty() {
+                    let total: f32 = times.iter().map(|t| t.1).sum();
+                    stats.push_str(&format!("\nGPU {total:.2} ms:"));
+                    for (pass, ms) in times {
+                        stats.push_str(&format!(" {pass} {ms:.2}"));
+                    }
+                }
+            });
+            let flat = stats.replace('\n', " - ");
             l.window.set_title(&if prompt.is_empty() {
-                format!("{} - {stats}", self.title)
+                format!("{} - {flat}", self.title)
             } else {
-                format!("{prompt} - {} - {stats}", self.title)
+                format!("{prompt} - {} - {flat}", self.title)
             });
             self.hud = (prompt, stats);
         }

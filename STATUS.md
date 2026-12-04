@@ -28,7 +28,10 @@ to reach them.
       only in the window title, which the owner did not notice). Done: on-screen text
       (`fnv_render::text`, the engine's own 5x7 font, whole-number scale by window height, shadowed),
       the viewer shows the prompt (door, loading, streaming, scripts) and frame times top left; F1
-      hides it. Next: GPU time per pass (timestamp queries) and CPU time per system in it.
+      hides it. GPU time per pass (`fnv_render::timing`: timestamp queries between marks, read
+      three frames late without waiting; scene, resolve, text) is shown under the frame times where
+      the device has timestamp queries. Next: CPU time per system (animation, physics, streaming,
+      scripts) in it.
 - [x] Put the MO2 entries back (MO2 rewrote its settings on exit and dropped them; edit with MO2 closed):
       "FNV Rewritten - Goodsprings / Prospector Saloon / Benchmark" run `meshview.exe` from
       `tools\fnv-rewritten` inside MO2's virtual Data folder (nightly c46ae97 installed there).

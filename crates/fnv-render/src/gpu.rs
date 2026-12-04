@@ -128,6 +128,13 @@ impl Gpu {
             required_features |= gpu_driven_features();
             required_limits.max_binding_array_elements_per_shader_stage = size;
         }
+        // GPU time per pass, where the device can measure it.
+        if adapter
+            .features()
+            .contains(crate::timing::GpuTimer::FEATURES)
+        {
+            required_features |= crate::timing::GpuTimer::FEATURES;
+        }
         let depth_format = if adapter
             .features()
             .contains(wgpu::Features::DEPTH32FLOAT_STENCIL8)

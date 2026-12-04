@@ -381,6 +381,18 @@ pub struct Offscreen {
     height: u32,
 }
 
+impl Offscreen {
+    /// This target, cleared to `clear`, to draw into.
+    pub fn target(&self, clear: wgpu::Color) -> Target<'_> {
+        Target {
+            color: &self.view,
+            depth: &self.depth,
+            size: (self.width, self.height),
+            clear,
+        }
+    }
+}
+
 /// Looks up a texture by its path from a texture set (relative to `textures\`
 /// or already prefixed); returns DDS file bytes.
 pub type TextureSource<'a> = dyn FnMut(&str) -> Option<Vec<u8>> + 'a;
@@ -428,6 +440,8 @@ pub struct Renderer {
     prev_jitter: Cell<[f32; 2]>,
     /// The target the scene is drawn in, remade when the size changes.
     scene_target: RefCell<Option<SceneTarget>>,
+    /// GPU time per pass, where the device can measure it.
+    timer: RefCell<Option<crate::timing::GpuTimer>>,
     sky: wgpu::RenderPipeline,
     frame_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -1024,6 +1038,7 @@ impl Renderer {
         let resolve = Resolve::new(device, color_format);
         let background_motion =
             crate::resolve::background_motion(device, &frame_layout, gpu.depth_format);
+        let timer = crate::timing::GpuTimer::new(device, &gpu.queue);
         Self {
             gpu,
             opaque,
@@ -1046,6 +1061,7 @@ impl Renderer {
             jitter: Cell::new(None),
             prev_jitter: Cell::new([0.0; 2]),
             scene_target: RefCell::new(None),
+            timer: RefCell::new(timer),
             sky,
             frame_layout,
             material_layout,
@@ -1834,6 +1850,7 @@ impl Renderer {
                 },
             })
         };
+        self.gpu_mark(encoder, "start");
         let size = (target.size.0.max(1), target.size.1.max(1));
         let (aspect, clear) = (size.0 as f32 / size.1 as f32, target.clear);
         let (output, depth) = (target.color, target.depth);
@@ -1965,7 +1982,9 @@ impl Renderer {
             }
         }
         drop(pass);
+        self.gpu_mark(encoder, "scene");
         self.resolve.draw(encoder, scene, output);
+        self.gpu_mark(encoder, "resolve");
     }
 
     /// Bring the scene's texture array up to date with the pool, if a
@@ -2353,6 +2372,46 @@ impl Renderer {
         }
         readback.unmap();
         out
+    }
+
+    /// Start measuring a frame's GPU time (see [`crate::timing`]): the
+    /// scene's passes are marked as they are recorded; the caller may add
+    /// marks of its own and must end and submit the frame.
+    pub fn gpu_begin_frame(&self) {
+        if let Some(t) = self.timer.borrow_mut().as_mut() {
+            t.begin_frame();
+        }
+    }
+
+    /// Mark the GPU's progress through `encoder` (see
+    /// [`crate::timing::GpuTimer::mark`]).
+    pub fn gpu_mark(&self, encoder: &mut wgpu::CommandEncoder, label: &'static str) {
+        if let Some(t) = self.timer.borrow_mut().as_mut() {
+            t.mark(encoder, label);
+        }
+    }
+
+    /// Finish the measured frame before `encoder` is submitted.
+    pub fn gpu_end_frame(&self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(t) = self.timer.borrow_mut().as_mut() {
+            t.end_frame(encoder);
+        }
+    }
+
+    /// The measured frame was submitted.
+    pub fn gpu_submitted(&self) {
+        if let Some(t) = self.timer.borrow_mut().as_mut() {
+            t.submitted();
+        }
+    }
+
+    /// Hand the last measured frame's GPU times (pass name, milliseconds)
+    /// to `f`; empty without a timer or before a frame came back.
+    pub fn gpu_times<R>(&self, f: impl FnOnce(&[(&'static str, f32)]) -> R) -> R {
+        match self.timer.borrow().as_ref() {
+            Some(t) => f(t.times()),
+            None => f(&[]),
+        }
     }
 
     pub fn frame_layout(&self) -> &wgpu::BindGroupLayout {

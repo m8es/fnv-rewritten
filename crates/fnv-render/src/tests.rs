@@ -1626,3 +1626,46 @@ fn text_is_drawn_where_its_glyphs_are_lit() {
     // Nothing from the cleared line; the background elsewhere.
     assert_eq!(px(60, 14), [0, 0, 255]);
 }
+
+#[test]
+fn gpu_time_is_measured_per_pass() {
+    let Some(r) = renderer() else { return };
+    if !r
+        .gpu
+        .device
+        .features()
+        .contains(crate::timing::GpuTimer::FEATURES)
+    {
+        eprintln!("no timestamp queries, skipping");
+        return;
+    }
+    let model = r.load_model(&[cube()], &mut |_| None);
+    let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let offscreen = r.offscreen(32, 32);
+    for _ in 0..6 {
+        r.gpu_begin_frame();
+        let mut encoder = r.gpu.device.create_command_encoder(&Default::default());
+        r.draw(
+            &mut encoder,
+            &offscreen.target(wgpu::Color::BLACK),
+            &model,
+            &cam,
+            &Lighting::default(),
+        );
+        r.gpu_mark(&mut encoder, "after");
+        r.gpu_end_frame(&mut encoder);
+        r.gpu.queue.submit([encoder.finish()]);
+        r.gpu_submitted();
+        let _ = r.gpu.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+    }
+    let times: Vec<(&str, f32)> = r.gpu_times(|t| t.to_vec());
+    let labels: Vec<&str> = times.iter().map(|t| t.0).collect();
+    assert_eq!(labels, ["scene", "resolve", "after"]);
+    assert!(
+        times.iter().all(|t| t.1 >= 0.0 && t.1 < 1000.0),
+        "{times:?}"
+    );
+}
