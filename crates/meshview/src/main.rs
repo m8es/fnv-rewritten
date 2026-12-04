@@ -932,6 +932,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             light = interior_lighting(world, cell);
         }
         let target = r.offscreen(args.size.0, args.size.1);
+        fnv_stream::visibility::apply(&travel.models(), &mut |_, starts| starts);
         actor_motion(src).apply(&r, &travel.models());
         r.render_scene_offscreen(&target, &travel.models(), eye, &light);
         log!(
@@ -974,7 +975,9 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             }
         );
     }
-    // Characters stand as their animation has them at its start.
+    // References that start disabled are not shown; characters stand as
+    // their animation has them at its start.
+    fnv_stream::visibility::apply(&scene.models(), &mut |_, starts| starts);
     actor_motion(src).apply(&r, &scene.models());
     let (lo, hi) = scene.bounds();
     let orbit = OrbitCamera::framing(lo, hi);
@@ -1403,6 +1406,11 @@ impl App {
             // Cells that arrived start with their doors closed.
             self.doors.refresh();
             self.doors.apply(&models);
+            // References scripts enabled or disabled show or hide.
+            fnv_stream::visibility::apply(&models, &mut |reference, starts| match &mut self.sim {
+                Some(sim) => sim.is_disabled(reference).unwrap_or(starts),
+                None => starts,
+            });
             self.actors.advance(self.frame_seconds);
             self.actors.apply(&l.renderer, &models);
             // Walking through the open doorway: the camera goes on into the

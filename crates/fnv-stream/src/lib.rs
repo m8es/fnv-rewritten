@@ -46,6 +46,7 @@ pub mod doors;
 pub mod portals;
 mod set;
 pub mod travel;
+pub mod visibility;
 pub mod world;
 
 use fnv_jobs::JobSystem;
@@ -185,11 +186,14 @@ impl Streamer {
 }
 
 /// What a cell's loader attaches to the cell's model besides its
-/// geometry: the doors that swing and the characters that move.
+/// geometry: the doors that swing, the characters that move and where
+/// each reference is drawn.
 #[derive(Debug, Default)]
 pub struct CellPayload {
     pub doors: doors::CellDoors,
     pub actors: actors::CellActors,
+    /// Every drawn reference's placements, to show and hide.
+    pub references: Vec<visibility::RefSlot>,
 }
 
 #[cfg(test)]

@@ -121,6 +121,16 @@ impl GameWorld {
         let scene = scene::assemble_cell(&self.lo, &self.index, &self.vfs, &self.meshes, cell)
             .map_err(|e| format!("cell {cell}: {e}"))?;
         let groups = scene.groups;
+        let references = scene
+            .references
+            .into_iter()
+            .map(|mut p| {
+                for (g, _) in &mut p.instances {
+                    *g += 1;
+                }
+                crate::visibility::RefSlot::new(p)
+            })
+            .collect::<Vec<_>>();
         // Group indices shift by one: the model's first mesh is the terrain.
         let actors = crate::actors::CellActors(
             scene
@@ -135,7 +145,7 @@ impl GameWorld {
                     }
                     crate::actors::ActorSlot::new(c)
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         );
         // The model's meshes are the terrain, then the groups in order.
         let doors = CellDoors(
@@ -205,11 +215,21 @@ impl GameWorld {
             &mut |path| read_texture(&self.vfs, path),
             self.pooled.get().cloned(),
         );
-        Ok(Some(
-            model
-                .with_lights(lights)
-                .with_payload(crate::CellPayload { doors, actors }),
-        ))
+        let mut actors = actors;
+        for slot in &mut actors.0 {
+            slot.reference_slot = references
+                .iter()
+                .position(|r: &crate::visibility::RefSlot| {
+                    r.placements.reference == slot.character.reference
+                });
+        }
+        Ok(Some(model.with_lights(lights).with_payload(
+            crate::CellPayload {
+                doors,
+                actors,
+                references,
+            },
+        )))
     }
 
     /// This world's interiors as a loader for [`crate::portals::Portals`].

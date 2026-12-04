@@ -288,6 +288,13 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       world_models`, sky drawn per doorway pass). Enter again closes; walking away closes it. Doors
       that do not swing still go through at once. `--enter-door --look-back --open-door S` pictures
       the street through the door from inside.
+- [x] References scripts enable or disable show or hide (owner: "without any npcs missing"): cells
+      now draw references that start disabled too, hidden (`fnv_world::scene::Placements`,
+      `fnv_stream::visibility`, `Model::set_instance_hidden`); each frame the viewer asks the game
+      state (`Game::is_disabled`, which follows enable parents) or, without it, the record's flag,
+      and shows or hides what changed; hidden characters are not animated. The saloon shows Sunny
+      and the settler and keeps Trudy, Joe Cobb and the Powder Gangers hidden until a quest
+      enables them. Without the game running, enable parents are not followed yet.
 - [ ] The game's side of walking through: run the door's activation (OnActivate, locks, keys,
       `sim.use_door`) when it is opened rather than when crossed, and change the player's cell with
       the original's events when the doorway is crossed; locked and scripted doors keep their rules.

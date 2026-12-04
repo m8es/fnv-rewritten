@@ -80,6 +80,12 @@ impl Sim {
         }
     }
 
+    /// Whether the game has `reference` disabled now (following enable
+    /// parents); `None` if it is not a placed reference.
+    pub fn is_disabled(&mut self, reference: GlobalFormId) -> Option<bool> {
+        self.game.is_disabled(reference)
+    }
+
     /// Scripted references in the loaded cells.
     pub fn scripted(&self) -> usize {
         self.game.active_reference_count()

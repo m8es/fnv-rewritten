@@ -36,6 +36,9 @@ pub struct ActorSlot {
     gpu: OnceLock<Vec<(usize, usize, Skinned)>>,
     /// Its physics, once built.
     rigs: Mutex<Option<Vec<Rig>>>,
+    /// Its entry in the model's references ([`crate::visibility`]): a
+    /// hidden (disabled) character is not animated.
+    pub reference_slot: Option<usize>,
 }
 
 impl std::fmt::Debug for ActorSlot {
@@ -53,6 +56,7 @@ impl ActorSlot {
             character,
             gpu: OnceLock::new(),
             rigs: Mutex::new(None),
+            reference_slot: None,
         }
     }
 }
@@ -131,8 +135,19 @@ impl ActorMotion {
     pub fn apply(&self, renderer: &Renderer, models: &[&Model]) {
         let slots: Vec<(&Model, &ActorSlot)> = models
             .iter()
-            .filter_map(|m| Some((*m, &m.payload::<crate::CellPayload>()?.actors)))
-            .flat_map(|(m, actors)| actors.0.iter().map(move |s| (m, s)))
+            .filter_map(|m| Some((*m, m.payload::<crate::CellPayload>()?)))
+            .flat_map(|(m, payload)| {
+                payload
+                    .actors
+                    .0
+                    .iter()
+                    .filter(|s| {
+                        !s.reference_slot
+                            .and_then(|i| payload.references.get(i))
+                            .is_some_and(|r| r.is_hidden())
+                    })
+                    .map(move |s| (m, s))
+            })
             .collect();
         if slots.is_empty() {
             return;

@@ -741,6 +741,16 @@ fn placements_move_between_frames() {
         assert!(model.move_instance(1, 1, at(900.0)));
         assert_eq!(shot(&model), shot(&fresh(900.0)));
         assert_eq!(model.drawn().instances, 2);
+        // Hidden: not drawn, even when moved; shown again where it is.
+        assert!(model.set_instance_hidden(1, 1, true));
+        assert_eq!(shot(&model), shot(&fresh(-5000.0)));
+        assert_eq!(model.drawn().instances, 1);
+        assert!(model.move_instance(1, 1, at(400.0)));
+        assert_eq!(model.drawn().instances, 1);
+        assert!(model.set_instance_hidden(1, 1, false));
+        assert_eq!(shot(&model), shot(&fresh(400.0)));
+        assert_eq!(model.drawn().instances, 2);
+        assert!(!model.set_instance_hidden(1, 2, true), "no third placement");
         assert!(!model.move_instance(0, 0, at(0.0)), "placed nowhere");
         assert!(!model.move_instance(1, 2, at(0.0)), "no third placement");
         assert!(!model.move_instance(5, 0, at(0.0)), "no such mesh");

@@ -171,6 +171,8 @@ struct InstanceSet {
     spheres: RefCell<Vec<[f32; 4]>>,
     /// The mesh's own bounding sphere (centre, radius), for placing it.
     local: [f32; 4],
+    /// Instances not drawn (a disabled reference); empty while none is.
+    hidden: RefCell<Vec<bool>>,
     /// Where this mesh's instances in view start in the frame's list.
     first_visible: Cell<u32>,
     /// Instances in view this frame; on the per-draw path they are the
@@ -265,8 +267,42 @@ impl Model {
             return false;
         };
         *slot = transform.to_cols_array();
-        set.spheres.borrow_mut()[instance] = place_sphere(&transform, set.local);
+        let hidden = set.hidden.borrow().get(instance).copied().unwrap_or(false);
+        set.spheres.borrow_mut()[instance] = if hidden {
+            HIDDEN
+        } else {
+            place_sphere(&transform, set.local)
+        };
         // The per-draw path must send its instances again.
+        set.holds_all.set(false);
+        true
+    }
+
+    /// Stop drawing one placement of a mesh, or draw it again (a
+    /// reference a script disabled or enabled). Moving it while hidden
+    /// keeps it hidden. Returns `false` if there is no such placement.
+    pub fn set_instance_hidden(&self, mesh: usize, instance: usize, hidden: bool) -> bool {
+        let Some(set) = self.mesh_sets.get(mesh).copied().flatten() else {
+            return false;
+        };
+        let set = &self.sets[set];
+        let matrices = set.matrices.borrow();
+        let Some(matrix) = matrices.get(instance) else {
+            return false;
+        };
+        let mut flags = set.hidden.borrow_mut();
+        if flags.len() < matrices.len() {
+            flags.resize(matrices.len(), false);
+        }
+        if flags[instance] == hidden {
+            return true;
+        }
+        flags[instance] = hidden;
+        set.spheres.borrow_mut()[instance] = if hidden {
+            HIDDEN
+        } else {
+            place_sphere(&glam::Mat4::from_cols_array(matrix), set.local)
+        };
         set.holds_all.set(false);
         true
     }
@@ -492,6 +528,9 @@ struct PreparedSet {
 
 /// A mesh's bounding sphere (`local`: centre and radius in mesh space)
 /// where `t` places it.
+/// The bounding sphere of a hidden instance: no frustum holds it.
+const HIDDEN: [f32; 4] = [0.0, 0.0, 0.0, f32::NEG_INFINITY];
+
 fn place_sphere(t: &glam::Mat4, local: [f32; 4]) -> [f32; 4] {
     let c = t.transform_point3(Vec3::new(local[0], local[1], local[2]));
     let scale = t
@@ -1133,6 +1172,7 @@ impl Renderer {
                 matrices: RefCell::new(set.matrices),
                 spheres: RefCell::new(set.spheres),
                 local: set.local,
+                hidden: RefCell::new(Vec::new()),
             })
             .collect();
         let prepared = model.batches;

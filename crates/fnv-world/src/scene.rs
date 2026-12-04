@@ -327,7 +327,20 @@ pub struct CellScene {
     pub groups: Vec<Instanced>,
     pub animated: Vec<Animated>,
     pub characters: Vec<Character>,
+    /// Where every drawn reference is: for enabling and disabling.
+    pub references: Vec<Placements>,
     pub stats: AssemblyStats,
+}
+
+/// The placements that draw one reference, so a script enabling or
+/// disabling it can show or hide it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placements {
+    pub reference: GlobalFormId,
+    /// (index into [`CellScene::groups`], placement index in it).
+    pub instances: Vec<(usize, usize)>,
+    /// It starts disabled: drawn only once a script enables it.
+    pub disabled: bool,
 }
 
 /// A placed character, drawn from groups of its cell's scene: its own
@@ -386,18 +399,28 @@ pub fn assemble_cell(
     // (reference, mesh, placement, (group key, placement index) per part)
     let mut animated = Vec::new();
     let mut characters = Vec::new();
-    let mut add = |key: String, path: &str, batches, placement| {
-        let group = groups.entry(key).or_insert_with(|| Instanced {
-            path: path.to_ascii_lowercase(),
-            batches,
-            placements: Vec::new(),
-        });
-        group.placements.push(placement);
-        group.placements.len() - 1
-    };
+    // Per reference: the placements it was given, and whether it starts
+    // disabled.
+    let mut placed_refs: Vec<(GlobalFormId, Vec<GroupSlot>, bool)> = Vec::new();
+    let mut parts_of: Vec<(String, usize)> = Vec::new();
+    let mut add =
+        |key: String, path: &str, batches, placement, parts: &mut Vec<(String, usize)>| {
+            let group = groups.entry(key.clone()).or_insert_with(|| Instanced {
+                path: path.to_ascii_lowercase(),
+                batches,
+                placements: Vec::new(),
+            });
+            group.placements.push(placement);
+            let at = group.placements.len() - 1;
+            parts.push((key, at));
+            at
+        };
     for &(reference, loc) in index.refs(cell) {
         stats.references += 1;
-        if let Some((look, placement)) = resolve_actor(lo, loc, &mut stats)? {
+        if !parts_of.is_empty() {
+            parts_of.clear();
+        }
+        if let Some((look, placement, disabled)) = resolve_actor(lo, loc, &mut stats)? {
             let Some(mut skeleton) = cache.skeleton(vfs, &look.skeleton) else {
                 stats
                     .missing_meshes
@@ -420,18 +443,31 @@ pub fn assemble_cell(
                 }
                 if !split.body.is_empty() {
                     let key = format!("{path}|{}|{reference:?}", look.hat());
-                    add(key.clone(), &path, split.body.clone(), placement);
+                    add(
+                        key.clone(),
+                        &path,
+                        split.body.clone(),
+                        placement,
+                        &mut parts_of,
+                    );
                     body.push((key, split.body.clone()));
                 }
                 if !split.head.is_empty() {
                     let key = format!("{path}|{}|head", look.hat());
-                    let at = add(key.clone(), &path, split.head.clone(), placement);
+                    let at = add(
+                        key.clone(),
+                        &path,
+                        split.head.clone(),
+                        placement,
+                        &mut parts_of,
+                    );
                     head.push((key, at, split.root));
                 }
             }
             characters.push((
                 reference, placement, skeleton, animation, body, head, physics,
             ));
+            placed_refs.push((reference, std::mem::take(&mut parts_of), disabled));
             stats.actors += 1;
             continue;
         }
@@ -450,6 +486,7 @@ pub fn assemble_cell(
                 &path,
                 mesh.still.clone(),
                 found.placement,
+                &mut parts_of,
             );
             let rest = mesh.pose(None, 0.0);
             let parts = mesh
@@ -464,18 +501,21 @@ pub fn assemble_cell(
                         &path,
                         batches.clone(),
                         found.placement.then(xf),
+                        &mut parts_of,
                     );
                     (key, at)
                 })
                 .collect::<Vec<_>>();
             animated.push((reference, mesh, found.placement, parts));
+            placed_refs.push((reference, std::mem::take(&mut parts_of), found.disabled));
             stats.placed += 1;
             continue;
         }
         let Some(mesh) = cache.get(vfs, &path, &mut stats) else {
             continue;
         };
-        add(path.clone(), &path, mesh, found.placement);
+        add(path.clone(), &path, mesh, found.placement, &mut parts_of);
+        placed_refs.push((reference, std::mem::take(&mut parts_of), found.disabled));
         stats.placed += 1;
     }
     let keys: Vec<&String> = groups.keys().collect();
@@ -527,6 +567,14 @@ pub fn assemble_cell(
             },
         )
         .collect();
+    let references = placed_refs
+        .into_iter()
+        .map(|(reference, parts, disabled)| Placements {
+            reference,
+            instances: parts.iter().map(|(k, at)| (group_of(k), *at)).collect(),
+            disabled,
+        })
+        .collect::<Vec<_>>();
     let mut groups: Vec<Instanced> = groups.into_values().collect();
     for (g, at, xf) in head_start {
         if let Some(slot) = groups.get_mut(g).and_then(|g| g.placements.get_mut(at)) {
@@ -537,9 +585,13 @@ pub fn assemble_cell(
         groups,
         animated,
         characters,
+        references,
         stats,
     })
 }
+
+/// A placement in a group being built: (group key, placement index).
+type GroupSlot = (String, usize);
 
 /// What a reference draws.
 struct Resolved {
@@ -547,6 +599,8 @@ struct Resolved {
     placement: Placement,
     /// The base object's record type.
     kind: RecordType,
+    /// It starts disabled (a script may enable it).
+    disabled: bool,
 }
 
 /// A reference's mesh path and placement, or `None` if it draws nothing.
@@ -557,8 +611,7 @@ fn resolve(
 ) -> fnv_esm::Result<Option<Resolved>> {
     let (owner, rec) = lo.record_at(loc)?;
     let placed = Placed::parse(&rec, owner)?;
-    if placed.deleted || placed.initially_disabled {
-        stats.skipped_disabled += 1;
+    if placed.deleted {
         return Ok(None);
     }
     let Some(base_id) = placed.base else {
@@ -581,21 +634,23 @@ fn resolve(
         return Ok(None);
     };
     let actor = matches!(rec.record_type(), RecordType::Achr | RecordType::Acre);
+    stats.skipped_disabled += placed.initially_disabled as usize;
     Ok(Some(Resolved {
         path,
         placement: Placement::new(placed.position, placed.rotation, placed.scale, actor),
         kind: base.record_type(),
+        disabled: placed.initially_disabled,
     }))
 }
 
-/// A placed character's appearance and placement (its height on top of
-/// the reference's scale), or `None` if the reference is not a placed
-/// character (`ACHR`) or draws nothing.
+/// A placed character's appearance, placement (its height on top of the
+/// reference's scale) and whether it starts disabled, or `None` if the
+/// reference is not a placed character (`ACHR`) or draws nothing.
 fn resolve_actor(
     lo: &LoadOrder,
     loc: fnv_esm::load_order::RecordLocation,
     stats: &mut AssemblyStats,
-) -> fnv_esm::Result<Option<(crate::actor::Appearance, Placement)>> {
+) -> fnv_esm::Result<Option<(crate::actor::Appearance, Placement, bool)>> {
     let (owner, rec) = lo.record_at(loc)?;
     if rec.record_type() != RecordType::Achr {
         return Ok(None);
@@ -604,20 +659,20 @@ fn resolve_actor(
     let Some(base) = placed.base else {
         return Ok(None);
     };
-    if placed.deleted || placed.initially_disabled {
-        stats.skipped_disabled += 1;
+    if placed.deleted {
         return Ok(None);
     }
     let Some(look) = crate::actor::appearance(lo, base)? else {
         return Ok(None);
     };
+    stats.skipped_disabled += placed.initially_disabled as usize;
     let placement = Placement::new(
         placed.position,
         placed.rotation,
         placed.scale * look.height,
         true,
     );
-    Ok(Some((look, placement)))
+    Ok(Some((look, placement, placed.initially_disabled)))
 }
 
 /// A light placed in a cell.
@@ -687,7 +742,7 @@ pub fn assemble(
     let mut stats = AssemblyStats::default();
     for &(_, loc) in index.refs(cell) {
         stats.references += 1;
-        let Some(found) = resolve(lo, loc, &mut stats)? else {
+        let Some(found) = resolve(lo, loc, &mut stats)?.filter(|f| !f.disabled) else {
             continue;
         };
         let Some(mesh) = cache.get(vfs, &found.path, &mut stats) else {

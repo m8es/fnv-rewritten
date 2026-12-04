@@ -588,6 +588,7 @@ fn doors_swing_open_and_closed_in_their_cell_model() {
         )
         .with_payload(crate::CellPayload {
             actors: Default::default(),
+            references: Vec::new(),
             doors: CellDoors(vec![DoorSlot {
                 reference: GlobalFormId(0x42),
                 mesh: door.clone(),
@@ -656,6 +657,7 @@ fn a_swinging_doors_opening_is_its_leaf_at_rest() {
         )
         .with_payload(crate::CellPayload {
             actors: Default::default(),
+            references: Vec::new(),
             doors: CellDoors(vec![DoorSlot {
                 reference: GlobalFormId(7),
                 mesh: door.clone(),
@@ -681,4 +683,53 @@ fn a_swinging_doors_opening_is_its_leaf_at_rest() {
     assert!(side(glam::Vec3::new(100.0 + DOORWAY_DEPTH + 1.0, 1000.0, 0.0)) > 0.0);
     assert!(side(glam::Vec3::new(100.0 + DOORWAY_DEPTH - 1.0, 1000.0, 0.0)) < 0.0);
     assert!(opening(&[&model], GlobalFormId(8), [0.0; 3]).is_none());
+}
+
+#[test]
+fn disabled_references_are_hidden_until_enabled() {
+    use crate::visibility::{apply, RefSlot};
+    use fnv_esm::GlobalFormId;
+    use fnv_render::camera::Mat4;
+    use fnv_world::scene::Placements;
+    let Some(r) = renderer() else { return };
+    let door = swinging_door();
+    let at = |x: f32| Mat4::from_translation(fnv_render::camera::Vec3::new(x, 0.0, 0.0));
+    let slot = |id: u32, at: usize, disabled| {
+        RefSlot::new(Placements {
+            reference: GlobalFormId(id),
+            instances: vec![(0, at)],
+            disabled,
+        })
+    };
+    let model = r.upload(
+        fnv_render::prepare(
+            &[MeshInstances {
+                batches: &door.parts[0],
+                transforms: &[at(0.0), at(50.0)],
+            }],
+            &mut |_| None,
+        )
+        .with_payload(crate::CellPayload {
+            actors: Default::default(),
+            doors: Default::default(),
+            references: vec![slot(0x10, 0, false), slot(0x11, 1, true)],
+        }),
+    );
+    let cam = fnv_render::OrbitCamera::framing([-100.0; 3].into(), [150.0, 100.0, 100.0].into());
+    let light = fnv_render::Lighting::default();
+    let drawn = |m: &fnv_render::Model| {
+        r.render_to_rgba(m, &cam, 32, 24, &light);
+        m.drawn().instances
+    };
+    assert_eq!(drawn(&model), 2, "everything until visibility is applied");
+    // Without a game: as the records start.
+    apply(&[&model], &mut |_, starts| starts);
+    assert_eq!(drawn(&model), 1);
+    // A script enables the second and disables the first.
+    apply(&[&model], &mut |id, _| id == GlobalFormId(0x10));
+    assert_eq!(drawn(&model), 1);
+    let payload = model.payload::<crate::CellPayload>().unwrap();
+    assert!(payload.references[0].is_hidden() && !payload.references[1].is_hidden());
+    apply(&[&model], &mut |_, _| false);
+    assert_eq!(drawn(&model), 2);
 }
