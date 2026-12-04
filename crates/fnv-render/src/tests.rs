@@ -1511,3 +1511,118 @@ fn skinned_batches_follow_their_pose() {
         );
     }
 }
+
+#[test]
+fn text_is_drawn_where_its_glyphs_are_lit() {
+    use crate::text::{TextOverlay, CELL, FONT};
+    let Some(r) = renderer() else { return };
+    let (device, queue) = (&r.gpu.device, &r.gpu.queue);
+    let (w, h) = (64u32, 16u32);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer::COLOR_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let mut text = TextOverlay::new(device, queue, renderer::COLOR_FORMAT);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: None,
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 1.0,
+                    a: 1.0,
+                }),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    // `T` then `.` in white at scale 1 from (2, 2); a line laid out and
+    // cleared away draws nothing.
+    text.line("lost", 0.0, 0.0, 1, [1.0, 0.0, 0.0, 1.0]);
+    text.clear();
+    let below = text.line("T.", 2.0, 2.0, 1, [1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(below, 2.0 + CELL.1 as f32 + 1.0);
+    text.draw(device, queue, &mut encoder, &view, (w, h), 1);
+    let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
+    let data = slice.get_mapped_range().unwrap().to_vec();
+    let px = |x: u32, y: u32| {
+        let at = (y * row + x * 4) as usize;
+        [data[at], data[at + 1], data[at + 2]]
+    };
+    let t = FONT[(b'T' - b' ') as usize];
+    for y in 0..7u32 {
+        for x in 0..5u32 {
+            let lit = t[y as usize] & (0x10 >> x) != 0;
+            let p = px(2 + x, 2 + y);
+            if lit {
+                assert_eq!(p, [255, 255, 255], "T at {x},{y}");
+            } else {
+                // Off texels show the background or the shadow.
+                assert!(p[0] < 64, "T gap at {x},{y}: {p:?}");
+            }
+        }
+    }
+    // The shadow (black at 80%): under the top bar's right end, one
+    // pixel down and right, darkening the blue.
+    let shade = px(7, 3);
+    assert!(
+        shade[0] == 0 && shade[1] == 0 && shade[2] < 160,
+        "{shade:?}"
+    );
+    // Nothing from the cleared line; the background elsewhere.
+    assert_eq!(px(60, 14), [0, 0, 255]);
+}

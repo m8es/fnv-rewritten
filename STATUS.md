@@ -25,7 +25,10 @@ to reach them.
       per frame (CPU share 0.49 ms); 49 cells streamed in 336 ms; doors crossed with the other side loaded,
       first frame after 3-4 ms.
 - [ ] In-window timing overlay (CPU and GPU time per pass); on-screen text for prompts (the door prompt is
-      only in the window title, which the owner did not notice).
+      only in the window title, which the owner did not notice). Done: on-screen text
+      (`fnv_render::text`, the engine's own 5x7 font, whole-number scale by window height, shadowed),
+      the viewer shows the prompt (door, loading, streaming, scripts) and frame times top left; F1
+      hides it. Next: GPU time per pass (timestamp queries) and CPU time per system in it.
 - [x] Put the MO2 entries back (MO2 rewrote its settings on exit and dropped them; edit with MO2 closed):
       "FNV Rewritten - Goodsprings / Prospector Saloon / Benchmark" run `meshview.exe` from
       `tools\fnv-rewritten` inside MO2's virtual Data folder (nightly c46ae97 installed there).
@@ -1133,3 +1136,5 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   flagged 0x100 (AI attributes) are never damaged, restoring stops at the base, health at zero
   kills. Not yet: the original's difficulty scaling of health damage, the per-call limit for
   values flagged 0x20, and death being decided in the actor's own update rather than at once.
+- 2026-12-04: On-screen text: prompts and frame times drawn over the picture with the engine's own
+  bitmap font (no font files or crates); nothing allocated per frame once the glyph buffer has grown.

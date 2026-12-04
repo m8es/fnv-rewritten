@@ -46,9 +46,10 @@
 //! Orbit mode (default): left-drag orbits, wheel zooms, R resets.
 //! F toggles fly mode: W/A/S/D move, Q/E down/up, Shift is faster,
 //! left-drag looks around, wheel changes speed. Esc quits.
-//! In fly mode, close to a door that leads somewhere, the title starts with it
-//! and Enter swings it open and goes through once it is open: no loading
-//! screen, the other side was loaded while you approached.
+//! In fly mode, close to a door that leads somewhere, a prompt appears at the
+//! top left (and in the title) and Enter swings it open and goes through
+//! once it is open: no loading screen, the other side was loaded while you
+//! approached. Below the prompt, frame times and the GPU; F1 hides the text.
 //! ```
 //!
 //! Messages also go to `meshview.log` next to the executable, so a run
@@ -1160,6 +1161,8 @@ struct Live {
     /// The orbit camera has been framed on the loaded scene.
     framed: bool,
     depth: wgpu::TextureView,
+    /// Prompts and timings drawn over the picture.
+    text: fnv_render::text::TextOverlay,
 }
 
 /// An open door near the camera.
@@ -1194,6 +1197,10 @@ struct App {
     last_cursor: Option<(f64, f64)>,
     profiler: Profiler,
     last_title: Instant,
+    /// What the text overlay shows: the prompt (what can be done now) and
+    /// the timings, refreshed with the title; and whether it is shown.
+    hud: (String, String),
+    hud_shown: bool,
     error: Option<String>,
     /// Where a streamed exterior is centred while in orbit mode.
     centre: Grid,
@@ -1255,8 +1262,14 @@ impl App {
         let renderer = Renderer::new(gpu, config.format);
         let model = renderer.load_model(&[], &mut |_| None);
         let depth = renderer.depth_target(config.width, config.height);
+        let text = fnv_render::text::TextOverlay::new(
+            &renderer.gpu.device,
+            &renderer.gpu.queue,
+            config.format,
+        );
         window.set_title(&format!("{} - loading...", self.title));
         self.live = Some(Live {
+            text,
             window,
             surface,
             config,
@@ -1539,7 +1552,7 @@ impl App {
             self.camera = self.home;
             l.framed = true;
         }
-        let Some(l) = &self.live else { return };
+        let Some(l) = &mut self.live else { return };
         self.profiler.begin_frame();
         let frame = match l.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
@@ -1580,6 +1593,7 @@ impl App {
             (Scene::Streamed(travel), Some(open)) => door_portal(travel, open.door, open.far_light),
             _ => None,
         };
+        let (hud, hud_shown) = (&self.hud, self.hud_shown);
         self.profiler.scope("draw", || {
             l.renderer.draw_scene_through(
                 &mut encoder,
@@ -1589,6 +1603,26 @@ impl App {
                 &self.light,
                 portal.as_slice(),
             );
+            if hud_shown {
+                // The prompt in amber, the timings in grey, from the top
+                // left corner.
+                let scale = fnv_render::text::scale_for(l.config.height);
+                let margin = (8 * scale) as f32;
+                l.text.clear();
+                let mut y = margin;
+                if !hud.0.is_empty() {
+                    y = l.text.line(&hud.0, margin, y, scale, [1.0, 0.75, 0.2, 1.0]);
+                }
+                l.text.line(&hud.1, margin, y, scale, [0.8, 0.8, 0.8, 1.0]);
+                l.text.draw(
+                    &l.renderer.gpu.device,
+                    &l.renderer.gpu.queue,
+                    &mut encoder,
+                    &view,
+                    (l.config.width, l.config.height),
+                    scale,
+                );
+            }
             l.renderer.gpu.queue.submit([encoder.finish()]);
         });
         l.window.pre_present_notify();
@@ -1603,34 +1637,39 @@ impl App {
             let s = self.profiler.frame_summary();
             // What can be done right now comes first: a long title is cut
             // off at the end.
-            l.window.set_title(&format!(
-                "{}{} - {} - {:.2} ms median, {:.2} ms p95",
-                if self.loading.is_some() {
-                    "loading... - ".to_string()
-                } else if self.open_door.is_some() {
-                    "DOOR open: walk through, Enter closes - ".to_string()
-                } else if let Some(door) = &self.door {
-                    format!(
-                        "DOOR ({}): press Enter - ",
-                        if door.ready { "ready" } else { "loading" }
-                    )
-                } else if self.streaming > 0 {
-                    format!("streaming {} cells - ", self.streaming)
-                } else if let Some(sim) = &self.sim {
-                    format!(
-                        "{} scripted objects, {} scripts/frame, {} halted - ",
-                        sim.scripted(),
-                        self.scripts_ran,
-                        sim.halts()
-                    )
-                } else {
-                    String::new()
-                },
-                self.title,
-                l.renderer.gpu.adapter_name(),
+            let prompt = if self.loading.is_some() {
+                "loading...".to_string()
+            } else if self.open_door.is_some() {
+                "DOOR open: walk through, Enter closes".to_string()
+            } else if let Some(door) = &self.door {
+                format!(
+                    "DOOR ({}): press Enter",
+                    if door.ready { "ready" } else { "loading" }
+                )
+            } else if self.streaming > 0 {
+                format!("streaming {} cells", self.streaming)
+            } else if let Some(sim) = &self.sim {
+                format!(
+                    "{} scripted objects, {} scripts/frame, {} halted",
+                    sim.scripted(),
+                    self.scripts_ran,
+                    sim.halts()
+                )
+            } else {
+                String::new()
+            };
+            let stats = format!(
+                "{:.2} ms median, {:.2} ms p95 - {}",
                 s.p50,
-                s.p95
-            ));
+                s.p95,
+                l.renderer.gpu.adapter_name()
+            );
+            l.window.set_title(&if prompt.is_empty() {
+                format!("{} - {stats}", self.title)
+            } else {
+                format!("{prompt} - {} - {stats}", self.title)
+            });
+            self.hud = (prompt, stats);
         }
     }
 }
@@ -1660,6 +1699,7 @@ impl ApplicationHandler for App {
                     match event.logical_key {
                         Key::Named(NamedKey::Escape) => el.exit(),
                         Key::Named(NamedKey::Enter) => self.use_door = true,
+                        Key::Named(NamedKey::F1) => self.hud_shown = !self.hud_shown,
                         Key::Character(c) if c.eq_ignore_ascii_case("r") => {
                             self.camera = self.home;
                             self.fly = None;
@@ -1771,6 +1811,8 @@ fn run() -> Result<(), String> {
         last_cursor: None,
         profiler: Profiler::new(240),
         last_title: Instant::now(),
+        hud: (String::new(), String::new()),
+        hud_shown: true,
         error: None,
         centre: (0, 0),
         streaming: 0,

@@ -16,6 +16,7 @@ pub mod portal;
 pub mod renderer;
 pub mod resolve;
 pub mod skinning;
+pub mod text;
 pub mod texture;
 
 pub use camera::{Camera, FlyCamera, OrbitCamera};
