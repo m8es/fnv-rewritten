@@ -89,8 +89,11 @@ impl CellIndex {
         // Reference -> (cell, location, door): later plugins overwrite
         // earlier ones.
         type Leads = Option<([f32; 3], fnv_records::Teleport)>;
-        let mut placed: HashMap<GlobalFormId, (GlobalFormId, RecordLocation, Leads)> =
-            HashMap::new();
+        // The position is kept for references of a worldspace's persistent
+        // cell, which are shown with the grid cell they stand in.
+        type Entry = (GlobalFormId, RecordLocation, Leads, Option<[f32; 3]>);
+        let mut placed: HashMap<GlobalFormId, Entry> = HashMap::new();
+        let mut persistent_cells = std::collections::HashSet::new();
         let mut index = CellIndex::default();
         let mut interiors = std::collections::HashSet::new();
         for owner in lo.plugins() {
@@ -111,7 +114,13 @@ impl CellIndex {
                         Some(world) => {
                             index.cell_world.insert(cell, world);
                             let c = fnv_records::Cell::parse(r, owner)?;
-                            if let Some((x, y)) = c.grid {
+                            // The worldspace's persistent cell is the one
+                            // directly among its children, outside the
+                            // blocks of grid cells. It stores a grid
+                            // position (0, 0) that is not its place.
+                            if matches!(stack.last(), Some(GroupKind::WorldChildren(_))) {
+                                persistent_cells.insert(cell);
+                            } else if let Some((x, y)) = c.grid {
                                 index.exterior.insert(GridKey { world, x, y }, cell);
                             }
                         }
@@ -128,13 +137,19 @@ impl CellIndex {
                 let Some(cell) = cell else { return Ok(()) };
                 if is_reference(t) {
                     // Only objects can be doors.
-                    let leads = if t == RecordType::Refr {
+                    let roams = persistent_cells.contains(&cell);
+                    let (leads, position) = if t == RecordType::Refr || roams {
                         let p = fnv_records::Placed::parse(r, owner)?;
-                        p.teleport.filter(|_| !p.deleted).map(|t| (p.position, t))
+                        (
+                            p.teleport
+                                .filter(|_| t == RecordType::Refr && !p.deleted)
+                                .map(|t| (p.position, t)),
+                            roams.then_some(p.position),
+                        )
                     } else {
-                        None
+                        (None, None)
                     };
-                    placed.insert(owner.resolve(r.form_id), (cell, loc, leads));
+                    placed.insert(owner.resolve(r.form_id), (cell, loc, leads, position));
                 } else if t == RecordType::Land {
                     index.land.insert(cell, loc);
                 }
@@ -143,8 +158,19 @@ impl CellIndex {
         }
         index.interiors = interiors.into_iter().collect();
         index.interiors.sort_unstable();
-        for (id, (cell, loc, leads)) in placed {
-            index.refs.entry(cell).or_default().push((id, loc));
+        for (id, (cell, loc, leads, position)) in placed {
+            // A reference of a worldspace's persistent cell is listed with
+            // the grid cell under it (where there is one), so it is drawn
+            // and run with that cell; it still belongs to the persistent
+            // cell.
+            let shown_in = position
+                .zip(index.cell_world.get(&cell))
+                .and_then(|(p, world)| {
+                    let grid = |v: f32| (v / terrain::CELL_SIZE).floor() as i32;
+                    index.exterior(*world, grid(p[0]), grid(p[1]))
+                })
+                .unwrap_or(cell);
+            index.refs.entry(shown_in).or_default().push((id, loc));
             index.cell_of.insert(id, cell);
             if let (Some((position, teleport)), Some(space)) = (leads, index.space_of(cell)) {
                 index.doors.entry(space).or_default().push(Door {
@@ -166,6 +192,9 @@ impl CellIndex {
     }
 
     /// References in `cell`, with the location of their winning version.
+    /// An exterior grid cell also lists the references of its worldspace's
+    /// persistent cell that stand in it (doors that lead somewhere, for
+    /// one); the persistent cell lists only those over no grid cell.
     pub fn refs(&self, cell: GlobalFormId) -> &[(GlobalFormId, RecordLocation)] {
         self.refs.get(&cell).map(Vec::as_slice).unwrap_or(&[])
     }

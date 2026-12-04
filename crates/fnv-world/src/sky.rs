@@ -62,6 +62,9 @@ pub struct SkyState {
     pub light_direction: [f32; 3],
     pub fog_near: f32,
     pub fog_far: f32,
+    /// Exponent of the fog curve between the two distances (see the
+    /// renderer's fog); 1 is a straight line.
+    pub fog_power: f32,
 }
 
 pub(crate) fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
@@ -73,6 +76,16 @@ pub(crate) fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
             ((x + 0.055) / 1.055).powf(2.4)
         }
     })
+}
+
+/// A fog exponent as the renderer wants it: records without one (zero)
+/// get the straight line.
+fn positive_or_one(power: f32) -> f32 {
+    if power > 0.0 {
+        power
+    } else {
+        1.0
+    }
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -154,6 +167,7 @@ impl SkyState {
         let night = wt[0];
         let fog_near = w.fog[0] + (w.fog[2] - w.fog[0]) * night;
         let fog_far = w.fog[1] + (w.fog[3] - w.fog[1]) * night;
+        let fog_power = w.fog[4] + (w.fog[5] - w.fog[4]) * night;
         Self {
             sky_upper: blend(SkyColor::SkyUpper),
             sky_lower: blend(SkyColor::SkyLower),
@@ -168,6 +182,7 @@ impl SkyState {
             light_direction: to_light.map(|v| -v),
             fog_near,
             fog_far: fog_far.max(fog_near + 1.0),
+            fog_power: positive_or_one(fog_power),
         }
     }
 
@@ -197,6 +212,7 @@ impl SkyState {
             light_direction: dir.map(|v| v / len),
             fog_near: l.fog_near,
             fog_far: l.fog_far.max(l.fog_near + 1.0),
+            fog_power: positive_or_one(l.fog_power),
         }
     }
 
@@ -216,6 +232,7 @@ impl SkyState {
             light_direction: other.light_direction,
             fog_near: self.fog_near + (other.fog_near - self.fog_near) * t,
             fog_far: self.fog_far + (other.fog_far - self.fog_far) * t,
+            fog_power: self.fog_power + (other.fog_power - self.fog_power) * t,
         }
     }
 }
@@ -250,7 +267,7 @@ mod tests {
             w.colors[SkyColor::Sunlight as usize][t] = [255, 240, 200];
         }
         w.colors[SkyColor::SkyUpper as usize][TimeOfDay::Night as usize] = [5, 5, 20];
-        w.fog = [500.0, 20_000.0, 200.0, 8_000.0, 1.0, 1.0];
+        w.fog = [500.0, 20_000.0, 200.0, 8_000.0, 0.6, 0.5];
         w
     }
 
@@ -270,6 +287,7 @@ mod tests {
         let night = SkyState::from_weather(&weather(), SUN, 1.0);
         assert!(night.sky_upper.iter().sum::<f32>() < noon.sky_upper.iter().sum::<f32>());
         assert_eq!((night.fog_near, night.fog_far), (200.0, 8_000.0));
+        assert_eq!((noon.fog_power, night.fog_power), (0.6, 0.5));
         let len = noon
             .light_direction
             .iter()

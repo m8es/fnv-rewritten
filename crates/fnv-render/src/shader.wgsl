@@ -159,7 +159,9 @@ fn fs_main(i: VsOut) -> FsOut {
     }
     if (frame.fog_color.a > 0.5 && material.uv.z < 0.5) {
         let d = distance(i.world, frame.camera_pos.xyz);
-        let f = clamp((d - frame.fog_params.x) / max(frame.fog_params.y - frame.fog_params.x, 1.0), 0.0, 1.0);
+        let straight = clamp((d - frame.fog_params.x) / max(frame.fog_params.y - frame.fog_params.x, 1.0), 0.0, 1.0);
+        // The game's curve; pow is not defined at 0 on every GPU.
+        let f = select(0.0, pow(straight, frame.fog_params.z), straight > 0.0);
         let fog_target = select(frame.fog_color.rgb, vec3<f32>(0.0), material.params.w > 0.5);
         lit = mix(lit, fog_target, f);
     }

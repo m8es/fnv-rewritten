@@ -34,6 +34,67 @@ fn refr(id: u32, base: u32) -> Vec<u8> {
     record(b"REFR", id, &body)
 }
 
+/// A placed object at a world position.
+fn refr_at(id: u32, base: u32, x: f32, y: f32) -> Vec<u8> {
+    let mut data = Vec::new();
+    for v in [x, y, 0.0, 0.0, 0.0, 0.0] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut body = sub(b"NAME", &base.to_le_bytes());
+    body.extend(sub(b"DATA", &data));
+    record(b"REFR", id, &body)
+}
+
+/// A worldspace 0x20 whose persistent cell 0x30 holds 0x31 (standing in
+/// grid cell 0x21 at (3, -2)) and 0x32 (over no cell).
+fn world_with_persistent_references() -> Plugin {
+    let mut f = header(&[]);
+    // As in the game's files: it carries a grid position of (0, 0).
+    let mut at_origin = sub(b"DATA", &[2]);
+    at_origin.extend(sub(b"XCLC", &[0; 12]));
+    let mut persistent = record(b"CELL", 0x30, &at_origin);
+    let mut kids = refr_at(0x31, 0x100, 3.5 * 4096.0, -1.5 * 4096.0);
+    kids.extend(refr_at(0x32, 0x100, 90.0 * 4096.0, 0.0));
+    persistent.extend(group(0x30, 6, &group(0x30, 8, &kids)));
+
+    let mut xclc = 3i32.to_le_bytes().to_vec();
+    xclc.extend_from_slice(&(-2i32).to_le_bytes());
+    xclc.extend_from_slice(&[0; 4]);
+    let mut cell_body = sub(b"DATA", &[2]);
+    cell_body.extend(sub(b"XCLC", &xclc));
+    let mut ext = record(b"CELL", 0x21, &cell_body);
+    ext.extend(group(0x21, 6, &group(0x21, 9, &refr(0x22, 0x100))));
+
+    let mut world = record(b"WRLD", 0x20, &sub(b"EDID", b"World\0"));
+    persistent.extend(group(0, 4, &group(0, 5, &ext)));
+    world.extend(group(0x20, 1, &persistent));
+    f.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
+    Plugin::from_bytes(f).unwrap()
+}
+
+#[test]
+fn persistent_references_of_a_worldspace_are_listed_with_their_grid_cell() {
+    let mut lo = LoadOrder::new();
+    lo.add("Base.esm", world_with_persistent_references())
+        .unwrap();
+    let idx = CellIndex::build(&lo).unwrap();
+    let ids = |c: u32| {
+        idx.refs(GlobalFormId(c))
+            .iter()
+            .map(|r| r.0 .0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(0x21), vec![0x22, 0x31], "drawn with the cell under it");
+    assert_eq!(ids(0x30), vec![0x32], "over no cell: stays where it is");
+    // It still belongs to the persistent cell.
+    assert_eq!(idx.cell_of(GlobalFormId(0x31)), Some(GlobalFormId(0x30)));
+    assert_eq!(idx.reference_count(), 3);
+    assert!(
+        idx.exterior(GlobalFormId(0x20), 0, 0).is_none(),
+        "the persistent cell is not a grid cell"
+    );
+}
+
 fn header(masters: &[&str]) -> Vec<u8> {
     let mut h = sub(b"HEDR", &[0; 12]);
     for m in masters {
@@ -68,7 +129,7 @@ fn base() -> Plugin {
     ext_kids.extend(record(b"LAND", 0x23, &sub(b"DATA", &0u32.to_le_bytes())));
     ext.extend(group(0x21, 6, &group(0x21, 9, &ext_kids)));
     let mut world = record(b"WRLD", 0x20, &sub(b"EDID", b"World\0"));
-    world.extend(group(0x20, 1, &ext));
+    world.extend(group(0x20, 1, &group(0, 4, &group(0, 5, &ext))));
     f.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
     Plugin::from_bytes(f).unwrap()
 }
@@ -79,7 +140,7 @@ fn moving_mod() -> Plugin {
     let mut cell = record(b"CELL", 0x21, &sub(b"DATA", &[2]));
     cell.extend(group(0x21, 6, &group(0x21, 9, &refr(0x12, 0x100))));
     let mut world = record(b"WRLD", 0x20, &[]);
-    world.extend(group(0x20, 1, &cell));
+    world.extend(group(0x20, 1, &group(0, 4, &group(0, 5, &cell))));
     f.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
     Plugin::from_bytes(f).unwrap()
 }
@@ -157,7 +218,7 @@ fn doors_mod() -> Plugin {
     let mut cell = record(b"CELL", 0x21, &sub(b"DATA", &[2]));
     cell.extend(group(0x21, 6, &group(0x21, 8, &kids)));
     let mut world = record(b"WRLD", 0x20, &[]);
-    world.extend(group(0x20, 1, &cell));
+    world.extend(group(0x20, 1, &group(0, 4, &group(0, 5, &cell))));
     f.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
     Plugin::from_bytes(f).unwrap()
 }

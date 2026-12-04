@@ -13,7 +13,7 @@ struct Frame {
     ambient: vec4<f32>,
     // rgb: fog colour, a: 1 when fog is on
     fog_color: vec4<f32>,
-    // x: fog start distance, y: full-fog distance
+    // x: fog start distance, y: full-fog distance, z: exponent of the curve between
     fog_params: vec4<f32>,
     camera_pos: vec4<f32>,
     sky_upper: vec4<f32>,

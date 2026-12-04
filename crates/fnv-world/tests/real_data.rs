@@ -112,6 +112,26 @@ fn indexes_the_game_and_assembles_cells() {
     assert!(idx.land(gs).is_some(), "Goodsprings has terrain");
     assert!(!idx.refs(gs).is_empty());
 
+    // Doors that lead somewhere are persistent, so they sit in the
+    // worldspace's persistent cell: they are listed with the grid cell
+    // under them (this one is a house door in Goodsprings at (-17, 1)).
+    let wasteland = edids["wastelandnv"];
+    let house_door = fnv_esm::GlobalFormId(0x0010_6372);
+    let under = idx.exterior(wasteland, -17, 1).expect("a cell at (-17, 1)");
+    assert!(idx.refs(under).iter().any(|(id, _)| *id == house_door));
+    let shown: usize = idx
+        .doors(fnv_world::Space::World(wasteland))
+        .iter()
+        .filter(|door| {
+            let grid = |v: f32| (v / 4096.0).floor() as i32;
+            idx.exterior(wasteland, grid(door.position[0]), grid(door.position[1]))
+                .is_some_and(|c| idx.refs(c).iter().any(|(id, _)| *id == door.reference))
+        })
+        .count();
+    let doors = idx.doors(fnv_world::Space::World(wasteland)).len();
+    eprintln!("{shown} of {doors} Mojave doors are listed with a grid cell");
+    assert!(shown * 10 >= doors * 9);
+
     // Terrain around Goodsprings: finite, unit normals, and neighbouring
     // cells agree exactly on their shared edges (no cracks).
     let world = lo

@@ -20,8 +20,13 @@ to reach them.
 
 - [x] Benchmark flight: `meshview --bench FRAMES [--to X Y Z]` times offscreen frames along a camera path
       (each waited for on the GPU) and reports mean/p50/p95/p99/max and whether 60 fps is met.
-- [ ] Get the first numbers from the owner's GPU (MO2 entry "FNV Rewritten - Benchmark"; the log names the
-      adapter); in-window timing overlay (CPU and GPU time per pass).
+- [x] First numbers from the owner's GPU (RTX 5090, Vulkan, `Benchmark.bat` next to the tools): Goodsprings
+      flight at 1920x1080, 2.46 M triangles in the scene, 0.80 M in view: mean 0.86 ms, p99 1.21, max 1.68
+      per frame (CPU share 0.49 ms); 49 cells streamed in 336 ms; doors crossed with the other side loaded,
+      first frame after 3-4 ms.
+- [ ] In-window timing overlay (CPU and GPU time per pass); on-screen text for prompts (the door prompt is
+      only in the window title, which the owner did not notice).
+- [ ] Put the MO2 entries back (MO2 rewrote its settings on exit and dropped them; edit with MO2 closed).
 - [x] Frustum culling per instance on the CPU: each mesh's instances in view are packed to the front of
       its instance buffer every frame (no per-frame allocation); meshes with nothing in view cost no draw.
 - [x] GPU-driven drawing, step 1: one vertex, index, material and instance buffer per model, textures in
@@ -782,3 +787,14 @@ to reach them.
   blown out. Interiors cannot be judged here (most interior meshes are not in the cloud copy).
 - 2026-12-04: Point-light attenuation confirmed from the game's shaders (`.sdp`: a list of named compiled
   DirectX 9 shaders, each with a constant table naming its inputs, e.g. PSLightPosition, PSLightColor).
+- 2026-12-04: First run on the owner's PC (numbers in the render track). Their report: doors were black
+  holes. Cause: references of a worldspace's persistent cell (every door that leads somewhere, and more)
+  were never drawn. That cell is the CELL directly among the worldspace's children, outside the blocks of
+  grid cells, and it stores a grid position of (0, 0) that is not its place (it was wrongly entered as the
+  cell at 0,0 until the real one replaced it). Its references are now listed with the grid cell under
+  them: 376 of 376 Mojave doors.
+- 2026-12-04: Fog follows the game's curve: share of fog = clamp((d - near) / (far - near), 0, 1) ^ power,
+  with the power from the weather (FNAM: day and night) or the cell (XCLL / template); the shaders get
+  (far, far - near, power) and mix the lit colour towards the fog colour. Powers in the data: cells mostly
+  1.0 (0.5 to 2.0), weathers mostly below 1 (0.35 to 0.6), which thickens the haze early. The original
+  measures the distance per vertex; here per pixel. A stored power of zero is taken as 1 (unverified).

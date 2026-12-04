@@ -282,7 +282,7 @@ fn doors_index() -> fnv_world::CellIndex {
     let mut cell = record(b"CELL", 0x21, &cell_body);
     cell.extend(group(0x21, 6, &group(0x21, 8, &kids)));
     let mut world = record(b"WRLD", 0x20, &[]);
-    world.extend(group(0x20, 1, &cell));
+    world.extend(group(0x20, 1, &group(0, 4, &group(0, 5, &cell))));
     f.extend(group(u32::from_le_bytes(*b"WRLD"), 0, &world));
     let mut lo = fnv_esm::LoadOrder::new();
     lo.add("Doors.esm", fnv_esm::Plugin::from_bytes(f).unwrap())

@@ -165,13 +165,63 @@ fn one_mesh_drawn_at_two_transforms() {
 }
 
 #[test]
+fn fog_amount_follows_the_power_curve() {
+    let fog = |power| Fog {
+        color: glam::Vec3::ONE,
+        near: 100.0,
+        far: 300.0,
+        power,
+    };
+    assert_eq!(fog(0.5).amount(50.0), 0.0);
+    assert_eq!(fog(0.5).amount(400.0), 1.0);
+    assert!((fog(1.0).amount(150.0) - 0.25).abs() < 1e-6);
+    assert!((fog(0.5).amount(150.0) - 0.5).abs() < 1e-6);
+    assert!((fog(2.0).amount(150.0) - 0.0625).abs() < 1e-6);
+    // Records without an exponent store zero: a straight line.
+    assert!((fog(0.0).amount(150.0) - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn a_lower_fog_power_thickens_the_fog_in_the_picture() {
+    let Some(r) = renderer() else { return };
+    let model = r.load_model(&[cube()], &mut |_| None);
+    let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
+    let centre_of = (model.bounds_min + model.bounds_max) * 0.5;
+    let far = cam.position().distance(centre_of) * 4.0;
+    let color = glam::Vec3::new(0.0, 0.0, 1.0);
+    let (w, h) = (64, 64);
+    // How far the middle pixel is from pure fog (blue), per power.
+    let away = |power: f32| {
+        let light = Lighting {
+            fog: Some(Fog {
+                color,
+                near: 0.0,
+                far,
+                power,
+            }),
+            ..Lighting::default()
+        };
+        let img = r.render_to_rgba(&model, &cam, w, h, &light);
+        let p = &img[((h / 2 * w + w / 2) * 4) as usize..][..4];
+        i32::from(p[0]) + i32::from(p[1]) + (255 - i32::from(p[2]))
+    };
+    let (thick, straight, thin) = (away(0.5), away(1.0), away(2.0));
+    assert!(
+        thick + 8 < straight && straight + 8 < thin,
+        "{thick} {straight} {thin}"
+    );
+    // Zero means no exponent stored: the straight line.
+    assert!((away(0.0) - straight).abs() <= 1);
+}
+
+#[test]
 fn distant_geometry_turns_into_fog() {
     let Some(r) = renderer() else { return };
     let model = r.load_model(&[cube()], &mut |_| None);
     let cam = OrbitCamera::framing(model.bounds_min, model.bounds_max);
     let fog = glam::Vec3::new(0.5, 0.25, 0.0); // linear; sRGB output ≈ (188, 137, 0)
     let light = Lighting {
-        fog: Some((fog, 1.0, 2.0)),
+        fog: Some(Fog::linear(fog, 1.0, 2.0)),
         ..Lighting::default()
     };
     let (w, h) = (64, 64);
@@ -352,7 +402,7 @@ fn cloud_layers_follow_the_camera_and_take_the_layer_colour() {
             clouds,
         }),
         // Fog right at the eye: clouds must ignore it.
-        fog: Some((glam::Vec3::ONE, 0.0, 1.0)),
+        fog: Some(Fog::linear(glam::Vec3::ONE, 0.0, 1.0)),
         ..Lighting::default()
     };
     let model = r.load_model(&[], &mut |_| None);

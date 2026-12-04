@@ -21,6 +21,42 @@ use wgpu::util::DeviceExt;
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// Distance fog as the game's shaders apply it: the share of fog at
+/// distance `d` is `clamp((d - near) / (far - near), 0, 1) ^ power`, and
+/// the lit colour is mixed towards the fog colour by that share.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fog {
+    /// Linear colour.
+    pub color: Vec3,
+    /// Distance where fog starts.
+    pub near: f32,
+    /// Distance where everything is fog.
+    pub far: f32,
+    /// Exponent of the curve between the two: below 1 the fog thickens
+    /// early, above 1 late. Values that are not positive count as 1.
+    pub power: f32,
+}
+
+impl Fog {
+    /// Fog with a straight-line curve (power 1).
+    pub fn linear(color: Vec3, near: f32, far: f32) -> Self {
+        Self {
+            color,
+            near,
+            far,
+            power: 1.0,
+        }
+    }
+
+    /// The share of fog (0..1) at a distance, as the shader computes it.
+    pub fn amount(&self, distance: f32) -> f32 {
+        let power = if self.power > 0.0 { self.power } else { 1.0 };
+        ((distance - self.near) / (self.far - self.near).max(1.0))
+            .clamp(0.0, 1.0)
+            .powf(power)
+    }
+}
+
 /// Per-frame lighting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lighting {
@@ -28,9 +64,8 @@ pub struct Lighting {
     pub direction: Vec3,
     pub color: Vec3,
     pub ambient: Vec3,
-    /// Distance fog: colour, and the distances where it starts and is full.
-    /// `None` disables fog.
-    pub fog: Option<(Vec3, f32, f32)>,
+    /// Distance fog; `None` disables it.
+    pub fog: Option<Fog>,
     /// Linear colour behind everything where no sky is drawn.
     pub background: Vec3,
     /// Sky dome behind the scene (exteriors); `None` leaves the background.
@@ -1300,9 +1335,10 @@ impl Renderer {
             .prev_view_proj
             .replace(Some(view_proj))
             .unwrap_or(view_proj);
-        let (fog_color, fog_near, fog_far, fog_on) = match light.fog {
-            Some((c, n, f)) => (c, n, f, 1.0),
-            None => (Vec3::ZERO, 0.0, 1.0, 0.0),
+        let (fog_color, fog_near, fog_far, fog_power, fog_on) = match light.fog {
+            Some(f) if f.power > 0.0 => (f.color, f.near, f.far, f.power, 1.0),
+            Some(f) => (f.color, f.near, f.far, 1.0, 1.0),
+            None => (Vec3::ZERO, 0.0, 1.0, 1.0, 0.0),
         };
         let (sky, sky_on) = match light.sky {
             Some(s) => (s, 1.0),
@@ -1323,7 +1359,7 @@ impl Renderer {
             light.color.extend(1.0),
             light.ambient.extend(1.0),
             fog_color.extend(fog_on),
-            glam::Vec4::new(fog_near, fog_far, 0.0, 0.0),
+            glam::Vec4::new(fog_near, fog_far, fog_power, 0.0),
             camera.position().extend(1.0),
             sky.upper.extend(1.0),
             sky.lower.extend(1.0),

@@ -36,7 +36,7 @@
 //! Orbit mode (default): left-drag orbits, wheel zooms, R resets.
 //! F toggles fly mode: W/A/S/D move, Q/E down/up, Shift is faster,
 //! left-drag looks around, wheel changes speed. Esc quits.
-//! In fly mode, close to a door that leads somewhere, the title says so
+//! In fly mode, close to a door that leads somewhere, the title starts with it
 //! and Enter goes through it: no loading screen, the other side was
 //! loaded while you approached.
 //! ```
@@ -54,8 +54,8 @@ use fnv_jobs::JobSystem;
 use fnv_profile::Profiler;
 use fnv_render::renderer::COLOR_FORMAT;
 use fnv_render::{
-    png, Camera, CloudLayer, Extra, FlyCamera, Gpu, Lighting, MeshInstances, Model, OrbitCamera,
-    PreparedModel, Renderer, Sky, Target,
+    png, Camera, CloudLayer, Extra, FlyCamera, Fog, Gpu, Lighting, MeshInstances, Model,
+    OrbitCamera, PreparedModel, Renderer, Sky, Target,
 };
 use fnv_stream::travel::{Limits, Travel};
 use fnv_stream::world::GameWorld;
@@ -718,7 +718,12 @@ fn lighting_of(sky: &fnv_world::sky::SkyState, open_sky: bool) -> Lighting {
         direction: v(sky.light_direction),
         color: v(sky.sunlight),
         ambient: v(sky.ambient),
-        fog: Some((v(sky.fog_color), sky.fog_near, sky.fog_far)),
+        fog: Some(Fog {
+            color: v(sky.fog_color),
+            near: sky.fog_near,
+            far: sky.fog_far,
+            power: sky.fog_power,
+        }),
         // Below the sky dome's faded lower edge the fog colour shows.
         background: v(if open_sky {
             sky.fog_color
@@ -1239,15 +1244,15 @@ impl App {
         if self.last_title.elapsed().as_secs_f32() > 0.5 {
             self.last_title = Instant::now();
             let s = self.profiler.frame_summary();
+            // What can be done right now comes first: a long title is cut
+            // off at the end.
             l.window.set_title(&format!(
-                "{} - {} - {}{:.2} ms median, {:.2} ms p95",
-                self.title,
-                l.renderer.gpu.adapter_name(),
+                "{}{} - {} - {:.2} ms median, {:.2} ms p95",
                 if self.loading.is_some() {
                     "loading... - ".to_string()
                 } else if let Some(door) = &self.door {
                     format!(
-                        "door ({}): Enter - ",
+                        "DOOR ({}): press Enter - ",
                         if door.ready { "ready" } else { "loading" }
                     )
                 } else if self.streaming > 0 {
@@ -1262,6 +1267,8 @@ impl App {
                 } else {
                     String::new()
                 },
+                self.title,
+                l.renderer.gpu.adapter_name(),
                 s.p50,
                 s.p95
             ));
