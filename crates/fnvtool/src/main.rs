@@ -14,6 +14,9 @@
 //!   --plugins FILE  plugins.txt (default: %LOCALAPPDATA%\FalloutNV\plugins.txt)
 //!   --ini FILE      Fallout.ini (default: Documents\My Games\FalloutNV\Fallout.ini,
 //!                   then Fallout_default.ini next to Data)
+//!   --mo2 DIR       a Mod Organizer 2 instance: its profile's enabled mods are layered
+//!                   over Data and its plugins.txt is the load order
+//!   --profile NAME  the MO2 profile (default: Default)
 //! ```
 
 #![forbid(unsafe_code)]
@@ -35,6 +38,8 @@ struct Opts {
     exe: Option<PathBuf>,
     plugins_txt: Option<PathBuf>,
     ini: Option<PathBuf>,
+    mo2: Option<PathBuf>,
+    profile: Option<String>,
     command: Vec<String>,
 }
 
@@ -43,6 +48,7 @@ fn parse_args() -> Result<Opts, String> {
     let mut data = std::env::var_os("FNV_DATA").map(PathBuf::from);
     let mut exe = std::env::var_os("FNV_EXE").map(PathBuf::from);
     let (mut plugins_txt, mut ini, mut command) = (None, None, Vec::new());
+    let (mut mo2, mut profile) = (None, None);
     while let Some(a) = args.next() {
         let mut value = || {
             args.next()
@@ -54,6 +60,8 @@ fn parse_args() -> Result<Opts, String> {
             "--exe" => exe = Some(value()?),
             "--plugins" => plugins_txt = Some(value()?),
             "--ini" => ini = Some(value()?),
+            "--mo2" => mo2 = Some(value()?),
+            "--profile" => profile = Some(value()?.to_string_lossy().into_owned()),
             _ => command.push(a),
         }
     }
@@ -66,6 +74,8 @@ fn parse_args() -> Result<Opts, String> {
         exe,
         plugins_txt,
         ini,
+        mo2,
+        profile,
         command,
     })
 }
@@ -81,6 +91,8 @@ fn install(opts: &Opts) -> Result<Install, String> {
         exe: opts.exe.clone(),
         plugins_txt: opts.plugins_txt.clone(),
         ini: opts.ini.clone(),
+        mo2: opts.mo2.clone(),
+        profile: opts.profile.clone(),
     })
 }
 
@@ -385,7 +397,7 @@ fn run(opts: &Opts) -> Result<(), String> {
             Ok(())
         }
         _ => Err(
-            "usage: fnvtool [--data DIR] [--exe FILE] [--plugins FILE] [--ini FILE] \
+            "usage: fnvtool [--data DIR] [--exe FILE] [--plugins FILE] [--ini FILE] [--mo2 DIR [--profile NAME]] \
                   info | record <EDID|FORMID> | asset <PATH> [OUT] | find <TEXT> | script <EDID> | commands"
                 .into(),
         ),

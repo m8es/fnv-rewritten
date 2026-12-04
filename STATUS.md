@@ -144,9 +144,12 @@ to reach them.
       the whole order loads in 3.5 s (1,716,474 forms). Quest mods need no per-mod code: the engine
       runs whatever the profile's load order holds, so every quest mod rides on the general
       systems (records, scripts + NVSE commands, dialogue, AI packages, quest stages, worldspaces
-      and travel). Next: run the engine from the MO2 profile directly (`--mo2 <instance>` reading
-      `modlist.txt` priority and `plugins.txt`, for when it isn't started through MO2's VFS), and
-      measure each quest mod's scripts and NVSE command use.
+      and travel). Done: `--mo2 DIR [--profile NAME]` (fnvtool, meshview) layers the profile's
+      enabled mods over Data by `modlist.txt` priority, then `overwrite`, with its `plugins.txt` as
+      the load order (`Vfs::for_layers`); on the owner's PC: 26 plugins, 34 archives, 116,134 loose
+      files from mods. `fnvtool commands` over that order: 36,644 scripts, 379 commands in 149,569
+      calls, 70 implemented covering 66.5%; 1,081 scripts do not decode yet (next: why — likely
+      extender opcodes, which `commands` must name and count).
 - [ ] Workshop mode (docs/workshop.md), after the base game plays: run-time references (PlaceAtMe,
       MarkForDelete, saved changes) are its first building block and are needed by the base game anyway.
       Needs from the owner: which locations, and how much settlement simulation beyond building.
@@ -954,3 +957,5 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   2 upper body, 3/4 hands ... 19). Many placed characters start disabled (the saloon: 2 of 8 shown).
 - 2026-12-04: Measured the owner's full MO2 order with The Frontier, New California, Long 15 and Dry
   Wells: every plugin and archive opens, 1.7 M forms indexed in 3.5 s on their PC.
+- 2026-12-04: Mod Organizer 2 profiles without MO2's VFS (`--mo2`): mods layered by `modlist.txt`
+  (first line highest priority; `+` enabled, `-` disabled, `*` not MO2's), `overwrite` on top.

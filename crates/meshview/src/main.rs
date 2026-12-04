@@ -7,6 +7,10 @@
 //! meshview [--data DIR] --exterior X Y [--radius R] [--world EDID]
 //!                                                   exterior cells around grid X,Y
 //!                                                   (default world WastelandNV, radius 1)
+//!          --mo2 DIR [--profile NAME]               layer a Mod Organizer 2 instance's enabled
+//!                                                   mods over the Data folder and use its
+//!                                                   profile's load order (default profile
+//!                                                   Default); not needed when started from MO2
 //!          --hour H                                 time of day for exteriors (default 12)
 //!          --weather EDID                           force a weather (default: the climate's most likely)
 //!          --eye X Y Z [--look YAW PITCH]           start in fly mode at a world position,
@@ -117,6 +121,10 @@ enum View {
 #[derive(Clone)]
 struct Args {
     data: Option<PathBuf>,
+    /// A Mod Organizer 2 instance whose mods layer over the Data folder,
+    /// and its profile.
+    mo2: Option<PathBuf>,
+    profile: Option<String>,
     view: View,
     hour: f32,
     weather: Option<String>,
@@ -149,6 +157,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut eye, mut look) = (None, [0.0f32; 2]);
     let (mut bench, mut to, mut streaming, mut enter_door) = (None, None, false, false);
     let (mut show, mut open_door, mut look_back) = (None, None, false);
+    let (mut mo2, mut profile) = (None, None);
     let float = |s: Option<String>, what: &str| -> Result<f32, String> {
         s.ok_or(format!("{what} needs a number"))?
             .parse::<f32>()
@@ -166,6 +175,8 @@ fn parse_args() -> Result<Args, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--data" => data = Some(PathBuf::from(it.next().ok_or("--data needs a folder")?)),
+            "--mo2" => mo2 = Some(PathBuf::from(it.next().ok_or("--mo2 needs a folder")?)),
+            "--profile" => profile = Some(it.next().ok_or("--profile needs a name")?),
             "--png" => png = Some(PathBuf::from(it.next().ok_or("--png needs a file name")?)),
             "--cell" => cell = Some(it.next().ok_or("--cell needs an EditorID")?),
             "--exterior" => {
@@ -254,6 +265,8 @@ fn parse_args() -> Result<Args, String> {
         };
     Ok(Args {
         data,
+        mo2,
+        profile,
         view,
         hour,
         weather,
@@ -316,6 +329,8 @@ impl Files {
 fn load_source(args: &Args) -> Result<Source, String> {
     let install = Install::locate(&InstallPaths {
         data: args.data.clone(),
+        mo2: args.mo2.clone(),
+        profile: args.profile.clone(),
         ..Default::default()
     });
     if let View::Mesh(mesh) = &args.view {

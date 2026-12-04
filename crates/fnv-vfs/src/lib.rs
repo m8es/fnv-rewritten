@@ -13,6 +13,10 @@
 //!
 //! Later archives override earlier ones for the same path. Lookups are
 //! case-insensitive and accept either slash, like the game.
+//!
+//! The Data folder may be several folders layered by a mod manager
+//! ([`Vfs::for_layers`]): the same rules hold, with each name taken from
+//! the highest layer that has it.
 
 #![forbid(unsafe_code)]
 
@@ -118,22 +122,54 @@ impl Vfs {
     /// load order, then loose files. Missing INI archives are skipped (the
     /// game does the same).
     pub fn for_game(data_dir: &Path, ini_archives: &[String], plugins: &[String]) -> Result<Self> {
+        Self::for_layers(&[data_dir.to_path_buf()], ini_archives, plugins)
+    }
+
+    /// As [`Vfs::for_game`] over a Data folder made of layered folders,
+    /// lowest priority first, as a mod manager presents them (Mod
+    /// Organizer 2: the game's Data, then each enabled mod by priority,
+    /// then its overwrite folder). A top-level file (an archive) is taken
+    /// from the highest layer that has it; loose files of higher layers
+    /// override those of lower ones.
+    pub fn for_layers(
+        layers: &[PathBuf],
+        ini_archives: &[String],
+        plugins: &[String],
+    ) -> Result<Self> {
         let mut vfs = Vfs::new();
         let mut seen = std::collections::HashSet::new();
+        let top = |name: &str| {
+            layers
+                .iter()
+                .rev()
+                .map(|l| l.join(name))
+                .find(|p| p.is_file())
+        };
         for name in ini_archives {
-            let path = data_dir.join(name);
-            if path.exists() && seen.insert(name.to_ascii_lowercase()) {
-                vfs.mount_archive(&path)?;
-            }
-        }
-        for plugin in plugins {
-            for name in plugin_archives(data_dir, plugin)? {
+            if let Some(path) = top(name) {
                 if seen.insert(name.to_ascii_lowercase()) {
-                    vfs.mount_archive(&data_dir.join(&name))?;
+                    vfs.mount_archive(&path)?;
                 }
             }
         }
-        vfs.mount_loose(data_dir)?;
+        for plugin in plugins {
+            let mut names = Vec::new();
+            for layer in layers.iter().filter(|l| l.is_dir()) {
+                names.extend(plugin_archives(layer, plugin)?);
+            }
+            names.sort_by_key(|n| n.to_ascii_lowercase());
+            names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            for name in names {
+                if seen.insert(name.to_ascii_lowercase()) {
+                    if let Some(path) = top(&name) {
+                        vfs.mount_archive(&path)?;
+                    }
+                }
+            }
+        }
+        for layer in layers.iter().filter(|l| l.is_dir()) {
+            vfs.mount_loose(layer)?;
+        }
         Ok(vfs)
     }
 
@@ -361,5 +397,44 @@ mod tests {
                 "DeadMoney.bsa"
             ]
         );
+    }
+
+    #[test]
+    fn layers_override_lower_layers() {
+        let scratch = fnv_testkit::ScratchDir::new("fnv-vfs");
+        let data = scratch.path().join("Data");
+        let modded = scratch.path().join("mods").join("Big Mod");
+        let overwrite = scratch.path().join("overwrite");
+        write(
+            &data.join("Base - Meshes.bsa"),
+            &bsa(&[
+                ("meshes", "a.nif", b"base a"),
+                ("meshes", "b.nif", b"base b"),
+            ]),
+        );
+        write(&data.join("meshes").join("l.nif"), b"data loose");
+        write(&data.join("meshes").join("o.nif"), b"data o");
+        // The mod brings its plugin's archive and a loose file over Data's.
+        write(&modded.join("Big.esm"), b"");
+        write(
+            &modded.join("Big - Main.bsa"),
+            &bsa(&[("meshes", "b.nif", b"mod b"), ("meshes", "m.nif", b"mod m")]),
+        );
+        write(&modded.join("Meshes").join("L.nif"), b"mod loose");
+        write(&modded.join("meshes").join("o.nif"), b"mod o");
+        write(&overwrite.join("meshes").join("o.nif"), b"overwrite o");
+        let layers = [data, modded, overwrite, scratch.path().join("missing")];
+        let vfs = Vfs::for_layers(
+            &layers,
+            &["Base - Meshes.bsa".into()],
+            &["FalloutNV.esm".into(), "Big.esm".into()],
+        )
+        .unwrap();
+        assert_eq!(vfs.archives().len(), 2);
+        assert_eq!(vfs.read("meshes\\a.nif").unwrap().unwrap(), b"base a");
+        assert_eq!(vfs.read("meshes\\b.nif").unwrap().unwrap(), b"mod b");
+        assert_eq!(vfs.read("meshes\\m.nif").unwrap().unwrap(), b"mod m");
+        assert_eq!(vfs.read("meshes\\l.nif").unwrap().unwrap(), b"mod loose");
+        assert_eq!(vfs.read("meshes\\o.nif").unwrap().unwrap(), b"overwrite o");
     }
 }

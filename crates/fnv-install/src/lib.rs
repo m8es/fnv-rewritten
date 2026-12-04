@@ -11,6 +11,14 @@
 //!   archives.
 //! * **Executable**: given explicitly, `FNV_EXE`, or `FalloutNV.exe` next
 //!   to the Data folder.
+//! * **Mod Organizer 2** (optional): given an instance folder and a profile
+//!   (`Default` unless named), the Data folder is layered as MO2 presents
+//!   it to the game: the real Data folder, then every enabled mod from the
+//!   profile's `modlist.txt` (`+Name` enabled, `-Name` disabled, `*Name`
+//!   not managed by MO2; the first line has the highest priority), then the
+//!   `overwrite` folder. The load order is the profile's `plugins.txt`.
+//!   This runs the owner's mods without MO2's virtual file system; started
+//!   from MO2, the plain Data folder already looks like this.
 
 #![forbid(unsafe_code)]
 
@@ -42,11 +50,19 @@ pub struct InstallPaths {
     pub exe: Option<PathBuf>,
     pub plugins_txt: Option<PathBuf>,
     pub ini: Option<PathBuf>,
+    /// A Mod Organizer 2 instance folder (holding `mods`, `profiles` and
+    /// `overwrite`).
+    pub mo2: Option<PathBuf>,
+    /// Its profile; `Default` when not given.
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Install {
     pub data: PathBuf,
+    /// The folders that make up the Data folder, lowest priority first
+    /// (just `data` without a mod manager).
+    pub layers: Vec<PathBuf>,
     pub exe: Option<PathBuf>,
     /// Active plugins in load order.
     pub plugins: Vec<String>,
@@ -77,6 +93,36 @@ pub fn parse_plugins_txt(text: &str) -> Vec<String> {
     out
 }
 
+/// The mods a Mod Organizer 2 `modlist.txt` enables, lowest priority
+/// first (the file lists the highest first). Lines starting `-` are
+/// disabled, `*` are not MO2's (DLC it lists but does not hold), `#` are
+/// comments.
+pub fn parse_modlist(text: &str) -> Vec<String> {
+    let mut mods: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('+'))
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    mods.reverse();
+    mods
+}
+
+/// The folders a Mod Organizer 2 profile layers over `data`, lowest
+/// priority first.
+pub fn mo2_layers(data: &Path, instance: &Path, profile: &str) -> Result<Vec<PathBuf>, String> {
+    let list = instance.join("profiles").join(profile).join("modlist.txt");
+    let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let mut layers = vec![data.to_path_buf()];
+    layers.extend(
+        parse_modlist(&text)
+            .into_iter()
+            .map(|m| instance.join("mods").join(m)),
+    );
+    layers.push(instance.join("overwrite"));
+    Ok(layers)
+}
+
 /// Put the list in the game's order: FalloutNV.esm first, masters before
 /// plugins, otherwise keeping the given order.
 pub fn game_order(mut names: Vec<String>) -> Vec<String> {
@@ -91,6 +137,15 @@ pub fn game_order(mut names: Vec<String>) -> Vec<String> {
         (lower != "falloutnv.esm", !lower.ends_with(".esm"))
     });
     names
+}
+
+/// The file `name` in the highest of `layers` that has it.
+fn find(layers: &[PathBuf], name: &str) -> Option<PathBuf> {
+    layers
+        .iter()
+        .rev()
+        .map(|l| l.join(name))
+        .find(|p| p.is_file())
 }
 
 impl Install {
@@ -111,16 +166,25 @@ impl Install {
             .or_else(|| Some(data.parent()?.join("FalloutNV.exe")))
             .filter(|p| p.is_file());
 
+        let profile = paths.profile.as_deref().unwrap_or("Default");
+        let layers = match &paths.mo2 {
+            Some(instance) => mo2_layers(&data, instance, profile)?,
+            None => vec![data.clone()],
+        };
         let listed = paths
             .plugins_txt
             .clone()
+            .or_else(|| {
+                let p = paths.mo2.as_ref()?.join("profiles").join(profile);
+                Some(p.join("plugins.txt")).filter(|p| p.is_file())
+            })
             .or_else(|| user_file("LOCALAPPDATA", &["FalloutNV", "plugins.txt"]))
             .and_then(|p| std::fs::read_to_string(p).ok())
             .map(|t| parse_plugins_txt(&t))
             .unwrap_or_else(|| OFFICIAL_MASTERS.iter().map(|s| s.to_string()).collect());
         let plugins = game_order(listed)
             .into_iter()
-            .filter(|n| data.join(n).is_file())
+            .filter(|n| find(&layers, n).is_some())
             .collect();
 
         let ini_candidates = [
@@ -139,6 +203,7 @@ impl Install {
             .unwrap_or_default();
         Ok(Self {
             data,
+            layers,
             exe,
             plugins,
             ini_archives: ini.archive_list().unwrap_or_default(),
@@ -146,8 +211,10 @@ impl Install {
         })
     }
 
+    /// Where a plugin file is: the highest layer holding it (the Data
+    /// folder's path if none does).
     pub fn plugin_path(&self, name: &str) -> PathBuf {
-        self.data.join(name)
+        find(&self.layers, name).unwrap_or_else(|| self.data.join(name))
     }
 
     /// Open every active plugin into a load order.
@@ -164,7 +231,7 @@ impl Install {
 
     /// Mount archives and loose files as the game would.
     pub fn vfs(&self) -> Result<Vfs, String> {
-        Vfs::for_game(&self.data, &self.ini_archives, &self.plugins).map_err(|e| e.to_string())
+        Vfs::for_layers(&self.layers, &self.ini_archives, &self.plugins).map_err(|e| e.to_string())
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -229,6 +296,71 @@ mod tests {
         assert!(i.exe.is_none() || std::env::var_os("FNV_EXE").is_some());
         assert!(Install::locate(&InstallPaths {
             data: Some(root.join("nope")),
+            ..Default::default()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn modlist_enables_mods_highest_priority_first() {
+        let t = "# This file was automatically generated by Mod Organizer.\r\n\
+                 +Top Mod\r\n-Disabled\r\n*DLC: DeadMoney\r\n+Bottom Mod\r\n";
+        assert_eq!(parse_modlist(t), vec!["Bottom Mod", "Top Mod"]);
+    }
+
+    #[test]
+    fn mo2_profile_layers_mods_over_data() {
+        let scratch = fnv_testkit::ScratchDir::new("fnv-install");
+        let root = scratch.path();
+        let data = root.join("Data");
+        let mo2 = root.join("MO2");
+        let profile = mo2.join("profiles").join("Quests");
+        for dir in [
+            &data,
+            &profile,
+            &mo2.join("mods").join("Big"),
+            &mo2.join("overwrite"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(data.join("FalloutNV.esm"), b"").unwrap();
+        std::fs::write(mo2.join("mods").join("Big").join("Big.esm"), b"").unwrap();
+        std::fs::write(profile.join("modlist.txt"), "+Big\n-Off\n").unwrap();
+        std::fs::write(
+            profile.join("plugins.txt"),
+            "FalloutNV.esm\nBig.esm\nGone.esp\n",
+        )
+        .unwrap();
+        let install = Install::locate(&InstallPaths {
+            data: Some(data.clone()),
+            mo2: Some(mo2.clone()),
+            profile: Some("Quests".into()),
+            ini: Some(root.join("none.ini")),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(install.plugins, vec!["FalloutNV.esm", "Big.esm"]);
+        assert_eq!(
+            install.layers,
+            vec![
+                data.clone(),
+                mo2.join("mods").join("Big"),
+                mo2.join("overwrite")
+            ]
+        );
+        assert_eq!(
+            install.plugin_path("Big.esm"),
+            mo2.join("mods").join("Big").join("Big.esm")
+        );
+        assert_eq!(
+            install.plugin_path("FalloutNV.esm"),
+            data.join("FalloutNV.esm")
+        );
+        // A profile that does not exist is an error, not an empty order.
+        assert!(Install::locate(&InstallPaths {
+            data: Some(data),
+            mo2: Some(mo2),
+            profile: Some("Nope".into()),
             ..Default::default()
         })
         .is_err());
