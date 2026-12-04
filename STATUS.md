@@ -884,3 +884,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
 - 2026-12-04: Exterior doors sit on solid walls: behind the Goodsprings house door (a door of the
   Prospector Saloon building) the saloon mesh's wall continues 8 units back with a black-painted
   doorway in its texture; there is no hole to look through.
+- 2026-12-04: Interiors show through the doorway. Checked in the cloud with the Goodsprings house door
+  and its interior's 165 meshes and 214 textures fetched from the owner's PC for the test (not kept in
+  the repository): the hallway lines up with the doorway from the side and from in front, lit by its
+  own lights; the far door swings open with the near one.
