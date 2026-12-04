@@ -175,8 +175,7 @@ to reach them.
       next: other characters within the plugin's distance and count); 5. wind (done: the
       weather's wind speed, `WTHR` `DATA` byte 0 / 255 blended through transitions as the game's
       `Sky::UpdateWind` does, none indoors unless `bWindInInteriors`, strength `fWindStrength`
-      against gravity; its direction is the game's fixed global, still to read from the exe:
-      +X meanwhile), resets, limits; 6. placed objects,
+      against gravity; its direction is the game's fixed (0, 1), north, read from FalloutNV.exe at 0x011A9B50), resets, limits; 6. placed objects,
       first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
       yet (the "Vanilla Outfits for SMP" mod would give real files to test).
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form

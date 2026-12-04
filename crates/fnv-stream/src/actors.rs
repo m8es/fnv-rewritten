@@ -73,10 +73,11 @@ pub struct ActorMotion {
     pub wind: Wind,
 }
 
-/// The wind: which way it blows (a unit vector in the world; the game
-/// blows it along one fixed direction, whose value is still to be read
-/// from the executable: +X for now), how hard (the weather's speed, 0 to
-/// 1), and whether the characters are indoors (where the game has none).
+/// The wind: which way it blows (a unit vector in the world), how hard
+/// (the weather's speed, 0 to 1), and whether the characters are indoors
+/// (where the game has none). The game blows it along one fixed
+/// direction, the 2D vector its sky passes to the shaders (in
+/// `FalloutNV.exe` at 0x011A9B50: (0, 1), north).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Wind {
     pub direction: [f32; 3],
@@ -87,7 +88,7 @@ pub struct Wind {
 impl Default for Wind {
     fn default() -> Self {
         Self {
-            direction: [1.0, 0.0, 0.0],
+            direction: [0.0, 1.0, 0.0],
             speed: 0.0,
             interior: true,
         }
