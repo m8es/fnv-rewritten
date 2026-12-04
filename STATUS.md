@@ -142,8 +142,8 @@ to reach them.
       files, expected sizes, `requires`/`after`), found in the Data folder, MO2 mods (enabled or
       not) or `content/<id>/`; active sets join the load order and the Data folder's layers;
       `fnvtool sets`, `--content`, `--no-set`; sets shipped for the four mods, all four found
-      complete on the owner's install. Next: read each set plugin's masters from its header alone
-      (without loading a 250 MB plugin) and report missing ones; extender plugins a set needs
+      complete on the owner's install; each set plugin's masters are read from its header alone
+      (`Plugin::read_header`) and a set whose masters would not load stays off. Next: extender plugins a set needs
       (both The Frontier and New California carry `nvse` folders); the menu screen; saves
       recording sets; per-set integration rules for clashes between sets; hashes beside sizes.
 - [ ] Skinned mesh physics (owner asked: New Vegas Skinned Mesh Physics, the SMP/FSMP framework;

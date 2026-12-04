@@ -47,11 +47,12 @@ fn shipped_sets_are_found_on_the_install() {
     assert!(install.set_errors.is_empty());
     for s in &install.sets {
         eprintln!(
-            "{}: active {}, {} files found, missing {:?}, optional missing {:?}, other versions {:?}",
+            "{}: active {}, {} files found, missing {:?}, masters missing {:?}, optional missing {:?}, other versions {:?}",
             s.set.id,
             s.active,
             s.presence.found.len(),
             s.presence.missing,
+            s.missing_masters,
             s.presence.missing_optional,
             s.presence
                 .found

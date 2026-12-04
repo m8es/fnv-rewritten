@@ -121,6 +121,7 @@ fn cmd_sets(opts: &Opts) -> Result<(), String> {
             (true, _) => "active",
             (false, false) => "turned off",
             (false, true) if !s.presence.complete() => "incomplete",
+            (false, true) if !s.missing_masters.is_empty() => "missing masters",
             (false, true) => "needs another set",
         };
         println!("{} ({}): {state}", s.set.name, s.set.id);
@@ -137,6 +138,9 @@ fn cmd_sets(opts: &Opts) -> Result<(), String> {
         }
         for m in &s.presence.missing_optional {
             println!("  optional {m} (not found)");
+        }
+        for (plugin, master) in &s.missing_masters {
+            println!("  master   {master} (needed by {plugin}) does not load");
         }
         for r in &s.set.requires {
             println!("  requires {r}");

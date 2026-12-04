@@ -589,6 +589,33 @@ impl Plugin {
         &self.header
     }
 
+    /// Read only a plugin file's header record (masters, author, flags),
+    /// without the rest of the file: a few kilobytes instead of the whole
+    /// plugin. The record's stated size must fit in the file.
+    pub fn read_header(path: impl AsRef<std::path::Path>) -> std::io::Result<Result<Header>> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        let mut head = [0u8; RECORD_HEADER_LEN];
+        if len < RECORD_HEADER_LEN as u64 {
+            return Ok(Err(Error::NotAPlugin));
+        }
+        file.read_exact(&mut head)?;
+        if sig_at(&head, 0) != Sig::TES4 {
+            return Ok(Err(Error::NotAPlugin));
+        }
+        let size = u64::from(u32_at(&head, 4));
+        if size > len - RECORD_HEADER_LEN as u64 {
+            return Ok(Err(Error::BadSize {
+                offset: 4,
+                what: "header record",
+            }));
+        }
+        let mut bytes = head.to_vec();
+        file.take(size).read_to_end(&mut bytes)?;
+        Ok(Self::from_bytes(bytes).map(|p| p.header))
+    }
+
     /// Top-level groups (and any stray top-level records) after the header.
     pub fn entries(&self) -> Entries<'_> {
         Entries {

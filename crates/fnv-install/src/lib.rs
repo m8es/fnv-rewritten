@@ -76,8 +76,11 @@ pub struct SetStatus {
     pub presence: Presence,
     /// The player has not turned it off.
     pub enabled: bool,
-    /// It is part of this game: enabled, complete, and every set it
-    /// requires is active.
+    /// Masters its plugins name that the game would not load, as
+    /// (plugin, master).
+    pub missing_masters: Vec<(String, String)>,
+    /// It is part of this game: enabled, complete, its plugins' masters
+    /// load, and every set it requires is active.
     pub active: bool,
 }
 
@@ -189,6 +192,41 @@ fn mo2_mod_folders(instance: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The masters of a set's found plugins that the game would not load: not
+/// one of the set's own plugins, and not both in the load order and in a
+/// folder of the Data folder. Plugins whose header cannot be read count as
+/// missing themselves.
+fn unloaded_masters(
+    set: &ContentSet,
+    presence: &Presence,
+    layers: &[PathBuf],
+    listed: &[String],
+) -> Vec<(String, String)> {
+    let own = |name: &str| {
+        set.plugins
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(name))
+    };
+    let loads = |name: &str| {
+        own(name)
+            || (listed.iter().any(|n| n.eq_ignore_ascii_case(name)) && find(layers, name).is_some())
+    };
+    let mut out = Vec::new();
+    for found in presence.found.iter().filter(|f| own(&f.name)) {
+        match Plugin::read_header(&found.path) {
+            Ok(Ok(header)) => out.extend(
+                header
+                    .masters
+                    .into_iter()
+                    .filter(|m| !loads(m))
+                    .map(|m| (found.name.clone(), m)),
+            ),
+            _ => out.push((found.name.clone(), found.name.clone())),
+        }
+    }
+    out
+}
+
 /// Locate each set, decide which are active, and add the active ones'
 /// folders to `layers` (just above the real Data folder) and their plugins
 /// to `listed` (after the official masters and earlier sets' plugins).
@@ -220,8 +258,10 @@ fn join_sets(
         }
         let presence = set.locate(&folders);
         let enabled = !disabled.iter().any(|d| d == &set.id);
+        let missing_masters = unloaded_masters(&set, &presence, layers, listed);
         let active = enabled
             && presence.complete()
+            && missing_masters.is_empty()
             && set
                 .requires
                 .iter()
@@ -254,6 +294,7 @@ fn join_sets(
             set,
             presence,
             enabled,
+            missing_masters,
             active,
         });
     }
@@ -498,6 +539,22 @@ mod tests {
         .is_err());
     }
 
+    /// A plugin file holding only a header record that names `masters`.
+    fn plugin_with(masters: &[&str]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for m in masters {
+            let data = [m.as_bytes(), b"\0"].concat();
+            body.extend(b"MAST");
+            body.extend((data.len() as u16).to_le_bytes());
+            body.extend(data);
+        }
+        let mut out = b"TES4".to_vec();
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend([0u8; 16]);
+        out.extend(body);
+        out
+    }
+
     #[test]
     fn content_sets_join_the_game() {
         let scratch = fnv_testkit::ScratchDir::new("fnv-install");
@@ -511,15 +568,16 @@ mod tests {
         for dir in [&data, &profile, &quest, &own, &mo2.join("overwrite")] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        for (dir, file) in [
-            (&data, "FalloutNV.esm"),
-            (&data, "DeadMoney.esm"),
-            (&data, "User.esp"),
-            (&quest, "Quest.esm"),
-            (&quest, "Quest - Main.bsa"),
-            (&own, "Own.esm"),
+        for (dir, file, masters) in [
+            (&data, "FalloutNV.esm", &[][..]),
+            (&data, "DeadMoney.esm", &["FalloutNV.esm"]),
+            (&data, "User.esp", &["FalloutNV.esm"]),
+            (&quest, "Quest.esm", &["FalloutNV.esm", "Own.esm"]),
+            (&quest, "Quest - Main.bsa", &[]),
+            (&own, "Own.esm", &["FalloutNV.esm"]),
+            (&quest, "Broken.esm", &["FalloutNV.esm", "Absent.esm"]),
         ] {
-            std::fs::write(dir.join(file), b"").unwrap();
+            std::fs::write(dir.join(file), plugin_with(masters)).unwrap();
         }
         // The quest mod is installed in MO2 but switched off there.
         std::fs::write(profile.join("modlist.txt"), "-Quest Mod\n").unwrap();
@@ -534,6 +592,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(sets.join("own.cset"), "id = own\nplugin = Own.esm\n").unwrap();
+        std::fs::write(
+            sets.join("broken.cset"),
+            "id = broken\nplugin = Broken.esm\n",
+        )
+        .unwrap();
         std::fs::write(
             sets.join("needs.cset"),
             "id = needs\nplugin = Needs.esm\nrequires = quest\n",
@@ -582,6 +645,12 @@ mod tests {
         assert_eq!(status("quest"), (true, vec![]));
         assert_eq!(status("needs"), (false, vec!["Needs.esm".to_string()]));
         assert!(!status("later").0, "needs a set that is not active");
+        let broken = install.sets.iter().find(|s| s.set.id == "broken").unwrap();
+        assert!(!broken.active);
+        assert_eq!(
+            broken.missing_masters,
+            vec![("Broken.esm".to_string(), "Absent.esm".to_string())]
+        );
 
         let off = locate(vec!["quest".into()]);
         assert_eq!(

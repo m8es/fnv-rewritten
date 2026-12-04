@@ -248,3 +248,23 @@ fn form_id_parts() {
     assert_eq!(f.object_id(), 0xABC);
     assert_eq!(f.to_string(), "01000ABC");
 }
+
+#[test]
+fn reads_only_the_header_from_a_file() {
+    let scratch = fnv_testkit::ScratchDir::new("fnv-esm");
+    let path = scratch.path().join("Sample.esp");
+    let bytes = sample_plugin();
+    std::fs::write(&path, &bytes).unwrap();
+    let full = Plugin::from_bytes(bytes.clone()).unwrap();
+    let header = Plugin::read_header(&path).unwrap().unwrap();
+    assert_eq!(&header, full.header());
+    // A header whose size runs past the file, a short file, and a file that
+    // is not a plugin are errors, not panics.
+    let header_len = header_record().len();
+    std::fs::write(&path, &bytes[..header_len - 1]).unwrap();
+    assert!(Plugin::read_header(&path).unwrap().is_err());
+    std::fs::write(&path, &bytes[..10]).unwrap();
+    assert!(Plugin::read_header(&path).unwrap().is_err());
+    std::fs::write(&path, b"GRUP and more bytes than a header has").unwrap();
+    assert!(Plugin::read_header(&path).unwrap().is_err());
+}
