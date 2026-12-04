@@ -21,8 +21,8 @@
 //!
 //! Defaults for values a file leaves out are the framework's (which are
 //! the Bullet physics library's): see each field. Reusable macros
-//! (`pattern-default`, `pattern`, `repeat`) are not expanded yet; they are
-//! reported in the warnings.
+//! (`pattern-default`, `pattern`, `repeat`) are expanded first
+//! ([`crate::macros`]).
 
 use crate::xml::{self, Element};
 use std::collections::HashMap;
@@ -195,7 +195,9 @@ pub fn parse(bytes: &[u8]) -> Result<System, Error> {
     if root.name != "system" {
         return Err(Error::NotASystem(root.name));
     }
+    let (root, expansion) = crate::macros::expand(&root);
     let mut reader = SystemReader::default();
+    reader.system.warnings = expansion;
     reader.read(&root, None);
     Ok(reader.system)
 }
@@ -255,9 +257,8 @@ impl<'a> SystemReader<'a> {
                         let g = self.system.groups.len() - 1;
                         self.read(e, Some(g));
                     }
-                    "pattern-default" | "pattern" | "repeat" | "patterns" => {
-                        self.warn(format!("<{name}> macros are not expanded yet"));
-                    }
+                    // Macros were expanded before reading.
+                    "pattern-default" | "pattern" | "repeat" | "patterns" => {}
                     "shape" => {
                         self.warn("<shape> reference shapes are not read yet".into());
                     }

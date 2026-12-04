@@ -4,7 +4,8 @@
 //! those mods work unchanged. See `docs/physics.md`.
 //!
 //! * [`xml`]: a small XML reader for the framework's configuration files.
-//! * [`smp`]: the `<system>` a physics XML describes.
+//! * [`smp`]: the `<system>` a physics XML describes, after its
+//!   [`macros`] are expanded.
 //! * [`sim`]: the solver that moves its bodies.
 //! * [`rig`]: a system built on a character's skeleton and stepped.
 //! * [`collide`]: shapes made of spheres, kept apart.
@@ -12,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod collide;
+pub mod macros;
 pub mod rig;
 pub mod sim;
 pub mod smp;

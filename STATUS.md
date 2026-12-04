@@ -145,8 +145,9 @@ to reach them.
       fuzzed XML reader, and `fnv-physics::smp`, the `<system>` with defaults, `template`,
       `extends`, bones, per-vertex/per-triangle shapes, generic/stiff-spring/cone-twist constraints
       and groups; `Nif::root_string` reads the NIF note `HDT Skinned Mesh Physics Object` (all
-      20,746 game meshes still parse with `NiStringExtraData` decoded); next: `pattern`/`repeat`
-      macros, `<shape>` reference shapes, the `defaultBBPs.xml` fallback (done: map/remap, looked up under nvse\ and skse\
+      20,746 game meshes still parse with `NiStringExtraData` decoded); `pattern`/`repeat`
+      macros expanded first (`fnv-physics::macros`: `${name}`, `${i+N}`, limits); next: `<shape>`
+      reference shapes, the `defaultBBPs.xml` fallback (done: map/remap, looked up under nvse\ and skse\
       `plugins\hdtSkinnedMeshConfigs`), the plugin's INI (done)); 2.
       bodies from skeleton + worn meshes (started: `fnv-physics::rig` builds a system's bones
       and generic constraints on a skeleton's posed bones, rest frames when none are given, game
