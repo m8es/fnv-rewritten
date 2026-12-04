@@ -161,9 +161,10 @@ to reach them.
       calls, 70 implemented covering 66.5%. Script extender calls now decode as whole, unparsed
       calls (`Arg::Unparsed`, a statement's payload or a nested call's size), and user-defined
       function blocks (`Begin Function {...}`, block 0x0D) decode their parameter list
-      (`Arg::FunctionParams`): 9 of 36,644 scripts still fail (8 in The Frontier with 4 bytes left
-      over in a statement, 1 in Unofficial Patch NVSE Plus with a reference argument of 0xFF; next
-      to look at). Measured: 784 commands in 184,033 calls, 392 of them extender commands (The
+      (`Arg::FunctionParams`): 3 of 36,644 scripts still fail (2 in The Frontier with a bad number
+      in an expression; 1 in Unofficial Patch NVSE Plus whose vanilla command argument starts with
+      0xFF: xNVSE's own expression format, which also embeds lambdas as whole scripts inside
+      calls; both next). Measured: 784 commands in 184,033 calls, 392 of them extender commands (The
       Frontier ~5,000 calls, Long 15 ~800, Unofficial Patch NVSE Plus ~240, d20 fixes ~120, Dry
       Wells ~50, New California ~40). Next: their names from public documentation, then implement
       by use.
@@ -980,4 +981,5 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   count included: skipping by it decodes 993 more of the quest mods' scripts with no new errors.
 - 2026-12-04: NVSE user-defined functions: `Begin Function` (block 0x0D) carries a version byte (1),
   a parameter count, per parameter a local index (u16) and variable type (u8: 0 float, 1 int,
-  2 string, 3 array, 4 ref), then one byte (always 0 seen). Undecoded mod scripts 88 -> 9.
+  2 string, 3 array, 4 ref), then a count and that many local indices (u16; meaning not yet
+  known). Undecoded mod scripts 88 -> 3.

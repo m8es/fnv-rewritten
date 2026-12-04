@@ -324,17 +324,22 @@ pub const FUNCTION_BLOCK: u16 = 0x0D;
 /// A `Begin Function {a b}` block's parameter list, as the script
 /// extender compiles it: a version byte (1), the number of parameters,
 /// for each the local variable it fills (`u16`) and that variable's type
-/// (`u8`: 0 float, 1 integer, 2 string, 3 array, 4 reference), then one
-/// byte (0 in every script seen).
+/// (`u8`: 0 float, 1 integer, 2 string, 3 array, 4 reference), then a
+/// count and that many more local indices (`u16`; usually none, what the
+/// extender keeps them for is not known yet).
 fn function_params(d: &[u8]) -> Result<Arg, ExprError> {
     let bad = |at| ExprError::Arg(ArgError::Truncated { at });
     let (&version, &count) = (d.first().ok_or(bad(0))?, d.get(1).ok_or(bad(1))?);
     let end = 2 + 3 * count as usize;
     let list = d.get(2..end).ok_or(bad(2))?;
-    let trailer = *d.get(end).ok_or(bad(end))?;
-    if d.len() != end + 1 {
+    let extra_count = *d.get(end).ok_or(bad(end))? as usize;
+    let extra = d
+        .get(end + 1..end + 1 + 2 * extra_count)
+        .ok_or(bad(end + 1))?;
+    let used = end + 1 + 2 * extra_count;
+    if d.len() != used {
         return Err(ExprError::TrailingBytes {
-            left: d.len() - end - 1,
+            left: d.len() - used,
         });
     }
     Ok(Arg::FunctionParams {
@@ -343,7 +348,10 @@ fn function_params(d: &[u8]) -> Result<Arg, ExprError> {
             .chunks_exact(3)
             .map(|c| (u16::from_le_bytes([c[0], c[1]]), c[2]))
             .collect(),
-        trailer,
+        extra: extra
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect(),
     })
 }
 
@@ -583,7 +591,7 @@ mod tests {
                 args: vec![Arg::FunctionParams {
                     version: 1,
                     params: vec![(3, 1), (7, 4)],
-                    trailer: 0,
+                    extra: vec![],
                 }]
             }
         );
@@ -594,12 +602,23 @@ mod tests {
             Stmt::Begin { args, .. } if args == vec![Arg::FunctionParams {
                 version: 1,
                 params: vec![],
-                trailer: 0
+                extra: vec![]
+            }]
+        ));
+        // No parameters, two extra locals (2 and 4).
+        let d = hex("0d 00 20 00 00 00 01 00 02 02 00 04 00");
+        assert!(matches!(
+            decode_stmt(&t, 0x10, None, &d).unwrap(),
+            Stmt::Begin { args, .. } if args == vec![Arg::FunctionParams {
+                version: 1,
+                params: vec![],
+                extra: vec![2, 4]
             }]
         ));
         // Too short for its count, or bytes left over.
         assert!(decode_stmt(&t, 0x10, None, &hex("0d 00 20 00 00 00 01 02 03 00 01")).is_err());
         assert!(decode_stmt(&t, 0x10, None, &hex("0d 00 20 00 00 00 01 00 00 09")).is_err());
+        assert!(decode_stmt(&t, 0x10, None, &hex("0d 00 20 00 00 00 01 00 01 02")).is_err());
     }
 
     #[test]

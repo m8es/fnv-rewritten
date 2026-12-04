@@ -296,11 +296,13 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
                     // Group by the error with positions left out, keeping
                     // the first script that shows it.
                     let detail = format!("{e:?}");
-                    let kind: String = detail
-                        .split([',', '}'])
-                        .filter(|part| !part.contains("at:") && !part.contains("left:"))
-                        .collect::<Vec<_>>()
-                        .join(",");
+                    let name = detail.split([' ', '(']).next().unwrap_or("");
+                    let fields: Vec<&str> = detail
+                        .split(['{', ',', '}', '(', ')'])
+                        .map(str::trim)
+                        .filter(|f| f.contains(':') && !f.starts_with("at:"))
+                        .collect();
+                    let kind = format!("{name} {}", fields.join(", "));
                     let editor_id = rec
                         .subrecords()
                         .ok()

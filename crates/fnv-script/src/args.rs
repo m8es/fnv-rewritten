@@ -67,11 +67,12 @@ pub enum Arg {
     /// stored (starting with their count when there are any).
     Unparsed(Vec<u8>),
     /// A user-defined function's parameters (`Begin Function {...}`): the
-    /// local variables its arguments fill, each with its variable type.
+    /// local variables its arguments fill, each with its variable type,
+    /// and a further list of locals the extender records.
     FunctionParams {
         version: u8,
         params: Vec<(u16, u8)>,
-        trailer: u8,
+        extra: Vec<u16>,
     },
 }
 
