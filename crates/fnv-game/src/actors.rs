@@ -26,6 +26,8 @@
 //!   is called on; `ResurrectActor` brings it back (the death stays
 //!   counted). `GetDead` is 1 for a dead actor, 0 for anything else.
 //!
+//! * `SetEssential base flag` changes the flag on the base (as the
+//!   original does: every actor placing it, including ones already met).
 //! * Script packages: `AddScriptPackage package` makes the package the
 //!   actor's current one, over whatever its own package list says, until
 //!   `RemoveScriptPackage`. The actor's script hears `PackageChange`
@@ -119,8 +121,13 @@ impl Game<'_> {
                 _ => return None,
             }
             .unwrap_or_default();
+            let essential = self
+                .essential_bases
+                .get(&base)
+                .copied()
+                .unwrap_or_else(|| common.essential());
             let mut state = ActorState {
-                essential: common.essential(),
+                essential,
                 base_values,
                 ..Default::default()
             };
@@ -130,6 +137,20 @@ impl Game<'_> {
             self.actors.insert(id, state);
         }
         self.actors.get_mut(&id)
+    }
+
+    /// `SetEssential`: change the essential flag of the actor base `base`,
+    /// for every actor placing it, now and later.
+    pub fn set_essential(&mut self, base: GlobalFormId, essential: bool) {
+        self.essential_bases.insert(base, essential);
+        let placed: Vec<GlobalFormId> = self.actors.keys().copied().collect();
+        for id in placed {
+            if self.reference(id).and_then(|r| r.base) == Some(base) {
+                if let Some(actor) = self.actors.get_mut(&id) {
+                    actor.essential = essential;
+                }
+            }
+        }
     }
 
     /// `GetDead`: whether `id` is a dead actor.

@@ -45,6 +45,8 @@ const KILL_ACTOR: u16 = 0x1026;
 const RESURRECT_ACTOR: u16 = 0x1027;
 const GET_ACTOR_VALUE: u16 = 0x1028;
 const SET_ACTOR_VALUE: u16 = 0x1029;
+const GET_IS_ID: u16 = 0x102A;
+const GET_IS_REFERENCE: u16 = 0x102B;
 
 // Forms of the synthetic plugin.
 const GLOBAL: u32 = 0x800;
@@ -142,6 +144,8 @@ fn tables() -> ExeTables {
         (RESURRECT_ACTOR, "ResurrectActor", &[1]),
         (GET_ACTOR_VALUE, "GetActorValue", &[1]),
         (SET_ACTOR_VALUE, "SetActorValue", &[1, 1]),
+        (GET_IS_ID, "GetIsID", &[0]),
+        (GET_IS_REFERENCE, "GetIsReference", &[0]),
     ];
     let mut script: Vec<RawCommand> = (0..0x280u16)
         .map(|i| cmd(0x1000 + i, "Unnamed", &[]))
@@ -587,7 +591,7 @@ fn starts_from_the_authored_state() {
     let (lo, t) = (load_order(), tables());
     let g = Game::new(&lo, &t).unwrap();
     assert_eq!(g.quest_count(), 2);
-    assert_eq!(g.command_count(), 40, "every named command the table has");
+    assert_eq!(g.command_count(), 42, "every named command the table has");
     assert_eq!(g.global_value(GlobalFormId(GLOBAL)), Some(5.0));
     let (a, b) = (g.quest(A).unwrap(), g.quest(B).unwrap());
     assert!(a.running && !b.running, "only A starts enabled");
@@ -957,6 +961,19 @@ fn conditions_run_on_references() {
     assert!(g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &on_subject));
     assert!(!g.conditions_hold(0, Some(GlobalFormId(CRATE_REF)), &on_subject));
     assert!(!g.conditions_hold(0, None, &on_subject));
+    // Identity: the chest places the chest object and is itself.
+    let is_chest = parse(condition(false, 1.0, GET_IS_ID, [CHEST_BASE, 0], false));
+    assert!(g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &is_chest));
+    assert!(!g.conditions_hold(0, Some(GlobalFormId(CRATE_REF)), &is_chest));
+    let is_self = parse(condition(
+        false,
+        1.0,
+        GET_IS_REFERENCE,
+        [CHEST_REF, 0],
+        false,
+    ));
+    assert!(g.conditions_hold(0, Some(GlobalFormId(CHEST_REF)), &is_self));
+    assert!(!g.conditions_hold(0, Some(GlobalFormId(CRATE_REF)), &is_self));
     assert!(g.missing_conditions.is_empty());
 }
 
@@ -1872,4 +1889,32 @@ fn actor_values_come_from_the_base_record_until_set() {
     assert_eq!(value(&mut g, STAT_MAN, "Variable01"), 42.0);
     assert_eq!(g.script_locals(id(TRAINER)).unwrap().get(1), Some(42.0));
     assert!(g.halts.is_empty() && g.missing.is_empty());
+}
+
+#[test]
+fn identity_angles_and_essential_bases() {
+    use crate::location::Axis;
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+
+    // An essential base made mortal: the actor already met and later ones
+    // follow the base.
+    assert!(g.actor(id(ESSENTIAL)).unwrap().essential);
+    g.set_essential(id(0xB31), false);
+    assert!(!g.actor(id(ESSENTIAL)).unwrap().essential);
+    assert!(g.kill(id(ESSENTIAL), None));
+    // Made essential again before a mortal actor is first met.
+    g.set_essential(id(MORTAL_BASE), true);
+    assert!(g.actor(id(VICTIM)).unwrap().essential);
+    assert!(!g.kill(id(VICTIM), None));
+
+    // Angles are given in degrees and kept in radians.
+    assert!(g.set_angle(id(VICTIM), Axis::Z, 90.0));
+    let z = g.reference(id(VICTIM)).unwrap().rotation[2];
+    assert!((z - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+    assert!(
+        !g.set_angle(id(0xFFFFFF), Axis::X, 1.0),
+        "no such reference"
+    );
 }

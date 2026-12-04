@@ -251,6 +251,8 @@ pub struct Game<'a> {
     player_xp: i32,
     /// How many actors of each base have died.
     dead_counts: HashMap<GlobalFormId, i16>,
+    /// Bases whose essential flag a script changed (`SetEssential`).
+    essential_bases: HashMap<GlobalFormId, bool>,
     /// The scripts of the references that have run one, decoded once
     /// (`None` for a reference without a script that decodes).
     ref_scripts: HashMap<GlobalFormId, Option<Rc<QuestScript>>>,
@@ -316,6 +318,7 @@ impl<'a> Game<'a> {
             selected_blocks: Vec::new(),
             player_xp: 0,
             dead_counts: HashMap::new(),
+            essential_bases: HashMap::new(),
             ref_scripts: HashMap::new(),
             activating: Default::default(),
             on_activate: fnv_script::program::block_type(tables, "OnActivate"),

@@ -63,6 +63,14 @@ impl Game<'_> {
             .is_some()
     }
 
+    /// `SetAngle`: rotation around one axis, in degrees. False if `id` is
+    /// not a reference.
+    pub fn set_angle(&mut self, id: GlobalFormId, axis: Axis, degrees: f32) -> bool {
+        self.reference(id)
+            .map(|r| r.rotation[axis as usize] = degrees.to_radians())
+            .is_some()
+    }
+
     /// `MoveTo`: put `id` at `target` plus `offset`, in its cell. False if
     /// either is not a reference.
     pub fn move_to(&mut self, id: GlobalFormId, target: GlobalFormId, offset: [f32; 3]) -> bool {

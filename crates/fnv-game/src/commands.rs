@@ -48,6 +48,10 @@
 //! | `ShowMessage`, `PlaySound`, `ApplyImageSpaceModifier`, `RemoveImageSpaceModifier` | recorded as [`crate::events`] |
 //! | `GetSecondsPassed` | time since the script last ran (see [`crate::schedule`]) |
 //! | `ref.AddPerk perk [alternate]` / `ref.HasPerk perk [alternate]` | perk ranks |
+//! | `ref.GetIsID object` | 1 if the reference places that object (a levelled actor: its list) |
+//! | `ref.GetIsReference ref` | 1 if the reference is that one |
+//! | `ref.SetAngle axis degrees` | sets the rotation around one axis |
+//! | `SetEssential base flag` | the essential flag of an actor base (flag > 0 sets it) |
 //!
 //! The faction and perk commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
 //! commands [`crate::reputation`] and the reference commands
@@ -72,7 +76,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 73] {
+fn table<'a>() -> [Command<'a>; 77] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -103,6 +107,10 @@ fn table<'a>() -> [Command<'a>; 73] {
         ("GetPos", get_pos, Some(c_get_pos)),
         ("SetPos", set_pos, None),
         ("GetAngle", get_angle, Some(c_get_angle)),
+        ("SetAngle", set_angle, None),
+        ("GetIsID", get_is_id, Some(c_get_is_id)),
+        ("GetIsReference", get_is_reference, Some(c_get_is_reference)),
+        ("SetEssential", set_essential, None),
         ("MoveToMarker", move_to, None),
         ("GetSelf", get_self, None),
         ("GetLinkedRef", get_linked_ref, None),
@@ -950,6 +958,48 @@ fn set_pos(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     if let (Some(id), Some(axis)) = (g.target(call.on), Axis::from_script(axis)) {
         g.set_position(id, axis, value);
     }
+    Some(0.0)
+}
+
+fn set_angle(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let axis = g.arg_number(call.script, call.args.first())? as i32;
+    let degrees = g.arg_number(call.script, call.args.get(1))? as f32;
+    if let (Some(id), Some(axis)) = (g.target(call.on), Axis::from_script(axis)) {
+        g.set_angle(id, axis, degrees);
+    }
+    Some(0.0)
+}
+
+/// Whether `id` places `object`.
+fn is_id(g: &mut Game<'_>, id: Option<GlobalFormId>, object: GlobalFormId) -> f64 {
+    flag(id.is_some_and(|id| g.reference(id).and_then(|r| r.base) == Some(object)))
+}
+
+fn get_is_id(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let object = g.arg_form(call.script, call.args.first())?;
+    let id = g.target(call.on);
+    Some(is_id(g, id, object))
+}
+
+fn c_get_is_id(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let object = param_form(g, on.plugin, p[0]);
+    is_id(g, on.reference, object)
+}
+
+fn get_is_reference(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let other = g.arg_form(call.script, call.args.first())?;
+    Some(flag(g.target(call.on) == Some(other)))
+}
+
+fn c_get_is_reference(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let other = param_form(g, on.plugin, p[0]);
+    flag(on.reference == Some(other))
+}
+
+fn set_essential(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let base = g.arg_form(call.script, call.args.first())?;
+    let on = g.arg_number(call.script, call.args.get(1))? > 0.0;
+    g.set_essential(base, on);
     Some(0.0)
 }
 
