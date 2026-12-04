@@ -83,6 +83,24 @@ fn synthetic() -> Vec<Bench> {
         }),
     });
 
+    // The per-frame thread pool's own cost: 300 tiny items handed out and
+    // collected each frame (what posing characters adds besides the work).
+    let pool = fnv_jobs::frame::FramePool::with_default_threads(
+        |item: &std::sync::atomic::AtomicU64, add: &u64| {
+            item.fetch_add(*add, std::sync::atomic::Ordering::Relaxed);
+        },
+    );
+    let items: Vec<std::sync::Arc<std::sync::atomic::AtomicU64>> = (0..300)
+        .map(|_| std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)))
+        .collect();
+    v.push(Bench {
+        name: "jobs/frame_pool_300_items",
+        run: Box::new(move || {
+            pool.run(&items, 1);
+            items[0].load(std::sync::atomic::Ordering::Relaxed)
+        }),
+    });
+
     // Skinned-mesh physics: 100 characters, each with a 3-strand cape of 8
     // bones, stepped through one 60 fps frame (2 sub-steps at 100 steps
     // per second, 10 iterations), as the framework's defaults have it.

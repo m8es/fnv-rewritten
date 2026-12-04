@@ -132,21 +132,19 @@ impl GameWorld {
             })
             .collect::<Vec<_>>();
         // Group indices shift by one: the model's first mesh is the terrain.
-        let actors = crate::actors::CellActors(
-            scene
-                .characters
-                .into_iter()
-                .map(|mut c| {
-                    for (g, _) in &mut c.body {
-                        *g += 1;
-                    }
-                    for (g, _, _) in &mut c.head {
-                        *g += 1;
-                    }
-                    crate::actors::ActorSlot::new(c)
-                })
-                .collect::<Vec<_>>(),
-        );
+        let actors: Vec<crate::actors::ActorSlot> = scene
+            .characters
+            .into_iter()
+            .map(|mut c| {
+                for (g, _) in &mut c.body {
+                    *g += 1;
+                }
+                for (g, _, _) in &mut c.head {
+                    *g += 1;
+                }
+                crate::actors::ActorSlot::new(c)
+            })
+            .collect();
         // The model's meshes are the terrain, then the groups in order.
         let doors = CellDoors(
             scene
@@ -216,13 +214,15 @@ impl GameWorld {
             self.pooled.get().cloned(),
         );
         let mut actors = actors;
-        for slot in &mut actors.0 {
+        for slot in &mut actors {
             slot.reference_slot = references
                 .iter()
                 .position(|r: &crate::visibility::RefSlot| {
                     r.placements.reference == slot.character.reference
                 });
         }
+        let actors =
+            crate::actors::CellActors(actors.into_iter().map(std::sync::Arc::new).collect());
         Ok(Some(model.with_lights(lights).with_payload(
             crate::CellPayload {
                 doors,

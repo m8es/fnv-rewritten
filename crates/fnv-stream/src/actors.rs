@@ -20,12 +20,13 @@
 //! now (a character moving through the world does not yet swing its
 //! cloth).
 
+use fnv_jobs::frame::FramePool;
 use fnv_physics::rig::{Rig, Settings, ShapeMesh, DEFAULT_SCALE};
 use fnv_render::camera::Mat4;
 use fnv_render::skinning::Skinned;
 use fnv_render::{Model, Renderer};
 use fnv_world::scene::Character;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// One character of a cell's model.
 pub struct ActorSlot {
@@ -86,7 +87,7 @@ impl ActorSlot {
 
 /// The characters of one cell's model.
 #[derive(Debug, Default)]
-pub struct CellActors(pub Vec<ActorSlot>);
+pub struct CellActors(pub Vec<Arc<ActorSlot>>);
 
 /// Where each character's animation has got to.
 #[derive(Debug, Default)]
@@ -101,6 +102,25 @@ pub struct ActorMotion {
     /// Storage for the list of visible characters, reused each frame
     /// (always empty between frames).
     visible: Mutex<(Vec<usize>, Vec<usize>)>,
+    /// The threads that pose characters, started with the first one.
+    pool: OnceLock<FramePool<ActorSlot, Now>>,
+}
+
+/// What posing a character needs to know of the moment.
+#[derive(Debug, Clone, Copy)]
+struct Now {
+    seconds: f32,
+    /// The last frame's length, for physics.
+    frame: f32,
+    physics: Settings,
+    wind: Wind,
+}
+
+/// One character's animation and physics for the moment, into its own
+/// buffers (run on the pose threads).
+fn pose_one(slot: &ActorSlot, now: &Now) {
+    let mut scratch = slot.scratch.lock().unwrap_or_else(|p| p.into_inner());
+    animate(slot, now, &mut scratch);
 }
 
 /// The wind: which way it blows (a unit vector in the world), how hard
@@ -149,6 +169,16 @@ impl ActorMotion {
         }
     }
 
+    /// The moment characters are posed for.
+    fn now(&self) -> Now {
+        Now {
+            seconds: self.seconds,
+            frame: self.frame,
+            physics: self.physics,
+            wind: self.wind,
+        }
+    }
+
     /// Advance every animation by `seconds`.
     pub fn advance(&mut self, seconds: f32) {
         if seconds.is_finite() && seconds > 0.0 {
@@ -168,7 +198,7 @@ impl ActorMotion {
         // ([`recycle`]). Models stay on this thread; the workers get the
         // slots alone.
         let mut by_model: Vec<&Model> = recycle(std::mem::take(owners));
-        let mut characters: Vec<&ActorSlot> = recycle(std::mem::take(slots));
+        let mut characters: Vec<&Arc<ActorSlot>> = recycle(std::mem::take(slots));
         for model in models {
             let Some(payload) = model.payload::<crate::CellPayload>() else {
                 continue;
@@ -186,26 +216,13 @@ impl ActorMotion {
         }
         if !characters.is_empty() {
             // Animation and physics for every character, spread over the
-            // CPU's cores (each is independent, posed into its own
-            // buffers); then their GPU work, which belongs to this thread.
-            let workers = std::thread::available_parallelism()
-                .map_or(1, |n| n.get())
-                .min(characters.len());
-            let chunk = characters.len().div_ceil(workers);
-            std::thread::scope(|scope| {
-                for part in characters.chunks(chunk) {
-                    scope.spawn(move || {
-                        for s in part {
-                            let mut scratch = s.scratch.lock().unwrap_or_else(|p| p.into_inner());
-                            // A character whose posing fails keeps its last
-                            // pose; the others go on.
-                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                animate(s, self, &mut scratch)
-                            }));
-                        }
-                    });
-                }
-            });
+            // CPU's cores by threads kept from frame to frame (each
+            // character is independent, posed into its own buffers); then
+            // their GPU work, which belongs to this thread.
+            let now = self.now();
+            self.pool
+                .get_or_init(|| FramePool::with_default_threads(pose_one))
+                .run(characters.iter().copied(), now);
             for (model, s) in by_model.iter().zip(&characters) {
                 let mut scratch = s.scratch.lock().unwrap_or_else(|p| p.into_inner());
                 show(renderer, model, s, &mut scratch);
@@ -228,7 +245,7 @@ fn recycle<T, U>(mut v: Vec<T>) -> Vec<U> {
 
 /// A character's skeleton at the current moment, into its scratch pose:
 /// its animation sampled, then its physics stepped.
-fn animate(slot: &ActorSlot, motion: &ActorMotion, scratch: &mut Scratch) {
+fn animate(slot: &ActorSlot, motion: &Now, scratch: &mut Scratch) {
     let c = &slot.character;
     match &c.clip {
         Some(clip) => clip.pose_into(
@@ -287,7 +304,7 @@ fn show(renderer: &Renderer, model: &Model, slot: &ActorSlot, scratch: &mut Scra
 
 /// Step a character's physics and put the bones it moves into the
 /// scratch pose.
-fn simulate(slot: &ActorSlot, motion: &ActorMotion, scratch: &mut Scratch) {
+fn simulate(slot: &ActorSlot, motion: &Now, scratch: &mut Scratch) {
     let c = &slot.character;
     if c.physics.is_empty() || !motion.physics.enabled {
         return;
@@ -470,7 +487,7 @@ mod tests {
                 pose: rest.clone(),
                 ..Default::default()
             };
-            simulate(&slot, &motion, &mut scratch);
+            simulate(&slot, &motion.now(), &mut scratch);
             let pose = scratch.pose;
             let tail = skeleton.posed_bone("Tail", &pose).unwrap();
             let tip = skeleton.posed_bone("Tip", &pose).unwrap();
@@ -491,7 +508,7 @@ mod tests {
             pose: rest.clone(),
             ..Default::default()
         };
-        simulate(&slot, &motion, &mut scratch);
+        simulate(&slot, &motion.now(), &mut scratch);
         assert_eq!(scratch.pose, rest);
     }
 

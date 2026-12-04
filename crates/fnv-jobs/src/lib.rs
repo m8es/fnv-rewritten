@@ -9,8 +9,14 @@
 //! the engine.
 //!
 //! The main thread never blocks on this system unless it chooses to `wait`.
+//!
+//! Work that runs every frame and must finish within it (posing characters)
+//! uses [`frame::FramePool`] instead: threads that stay alive between frames
+//! and a call that returns when the frame's work is done.
 
 #![forbid(unsafe_code)]
+
+pub mod frame;
 
 use std::collections::VecDeque;
 use std::fmt;
