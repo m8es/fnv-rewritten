@@ -118,6 +118,14 @@ impl Printer<'_> {
                 Arg::Code(c) => c.to_string(),
                 Arg::Duration(d) => d.to_string(),
                 Arg::Unparsed(bytes) => format!("<{} bytes>", bytes.len()),
+                Arg::FunctionParams { params, .. } => format!(
+                    "{{{}}}",
+                    params
+                        .iter()
+                        .map(|(local, _)| self.local(u32::from(*local)))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
                 Arg::FormatVars(vars) => vars
                     .iter()
                     .map(|v| self.value(v))

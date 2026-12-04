@@ -274,7 +274,8 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
     // Per plugin: scripts, those that do not decode, and calls to commands
     // the executable lacks (script extender commands).
     let mut by_plugin: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
-    let mut failures: BTreeMap<String, u64> = BTreeMap::new();
+    // Error (positions left out) -> (scripts, the first of them).
+    let mut failures: BTreeMap<String, (u64, String)> = BTreeMap::new();
     for id in game.lo.form_ids() {
         let Some((owner, rec)) = game.lo.get(id).map_err(|e| e.to_string())? else {
             continue;
@@ -292,9 +293,27 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
                 Err(e) => {
                     undecoded += 1;
                     tally.1 += 1;
-                    let kind = format!("{e:?}");
-                    let kind = kind.split([' ', '(', '{']).next().unwrap_or("").to_string();
-                    *failures.entry(kind).or_default() += 1;
+                    // Group by the error with positions left out, keeping
+                    // the first script that shows it.
+                    let detail = format!("{e:?}");
+                    let kind: String = detail
+                        .split([',', '}'])
+                        .filter(|part| !part.contains("at:") && !part.contains("left:"))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let editor_id = rec
+                        .subrecords()
+                        .ok()
+                        .and_then(|subs| {
+                            subs.iter()
+                                .find(|s| &s.sig.0 == b"EDID")
+                                .map(|s| s.as_zstring())
+                        })
+                        .unwrap_or_default();
+                    let entry = failures
+                        .entry(kind)
+                        .or_insert_with(|| (0, format!("{editor_id} ({id:?}): {detail}")));
+                    entry.0 += 1;
                     continue;
                 }
             };
@@ -340,7 +359,10 @@ fn cmd_commands(game: &Game, opts: &Opts) -> Result<(), String> {
     for (plugin, (all, bad, extender)) in &by_plugin {
         println!("  {all:6} {bad:5} {extender:6} {plugin}");
     }
-    println!("not decoded, by reason: {failures:?}");
+    println!("not decoded, by reason:");
+    for (kind, (n, first)) in &failures {
+        println!("  {n:5} {kind}\n        first: {first}");
+    }
     let extender = uses
         .keys()
         .filter(|op| tables.command(**op).is_none())

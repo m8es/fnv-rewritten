@@ -66,6 +66,13 @@ pub enum Arg {
     /// The arguments of a command the executable does not define, as
     /// stored (starting with their count when there are any).
     Unparsed(Vec<u8>),
+    /// A user-defined function's parameters (`Begin Function {...}`): the
+    /// local variables its arguments fill, each with its variable type.
+    FunctionParams {
+        version: u8,
+        params: Vec<(u16, u8)>,
+        trailer: u8,
+    },
 }
 
 /// Original-game addresses of the custom parsers whose extra data the

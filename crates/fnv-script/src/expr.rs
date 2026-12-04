@@ -317,6 +317,36 @@ fn empty(d: &[u8], s: Stmt) -> Result<Stmt, ExprError> {
 }
 
 /// Decode one statement from its opcode, optional `ref.` prefix and payload.
+/// The `Function` block: the body of a user-defined function, which the
+/// script extender (NVSE) calls with arguments (`Call`).
+pub const FUNCTION_BLOCK: u16 = 0x0D;
+
+/// A `Begin Function {a b}` block's parameter list, as the script
+/// extender compiles it: a version byte (1), the number of parameters,
+/// for each the local variable it fills (`u16`) and that variable's type
+/// (`u8`: 0 float, 1 integer, 2 string, 3 array, 4 reference), then one
+/// byte (0 in every script seen).
+fn function_params(d: &[u8]) -> Result<Arg, ExprError> {
+    let bad = |at| ExprError::Arg(ArgError::Truncated { at });
+    let (&version, &count) = (d.first().ok_or(bad(0))?, d.get(1).ok_or(bad(1))?);
+    let end = 2 + 3 * count as usize;
+    let list = d.get(2..end).ok_or(bad(2))?;
+    let trailer = *d.get(end).ok_or(bad(end))?;
+    if d.len() != end + 1 {
+        return Err(ExprError::TrailingBytes {
+            left: d.len() - end - 1,
+        });
+    }
+    Ok(Arg::FunctionParams {
+        version,
+        params: list
+            .chunks_exact(3)
+            .map(|c| (u16::from_le_bytes([c[0], c[1]]), c[2]))
+            .collect(),
+        trailer,
+    })
+}
+
 pub fn decode_stmt(
     tables: &ExeTables,
     opcode: u16,
@@ -334,6 +364,8 @@ pub fn decode_stmt(
             let rest = &d[6..];
             let args = if rest.is_empty() {
                 Vec::new()
+            } else if block == FUNCTION_BLOCK {
+                vec![function_params(rest)?]
             } else {
                 args::decode_with_params(tables, &info.params, rest)?
             };
@@ -536,6 +568,38 @@ mod tests {
             Stmt::Else { jump: 0x57 }
         );
         assert_eq!(decode_stmt(&t, 0x19, None, &[]).unwrap(), Stmt::EndIf);
+    }
+
+    #[test]
+    fn decodes_user_defined_function_parameters() {
+        let t = tables();
+        // Begin Function {a b}: locals 3 (integer) and 7 (reference).
+        let d = hex("0d 00 20 00 00 00 01 02 03 00 01 07 00 04 00");
+        assert_eq!(
+            decode_stmt(&t, 0x10, None, &d).unwrap(),
+            Stmt::Begin {
+                block: FUNCTION_BLOCK,
+                skip: 0x20,
+                args: vec![Arg::FunctionParams {
+                    version: 1,
+                    params: vec![(3, 1), (7, 4)],
+                    trailer: 0,
+                }]
+            }
+        );
+        // No parameters.
+        let d = hex("0d 00 20 00 00 00 01 00 00");
+        assert!(matches!(
+            decode_stmt(&t, 0x10, None, &d).unwrap(),
+            Stmt::Begin { args, .. } if args == vec![Arg::FunctionParams {
+                version: 1,
+                params: vec![],
+                trailer: 0
+            }]
+        ));
+        // Too short for its count, or bytes left over.
+        assert!(decode_stmt(&t, 0x10, None, &hex("0d 00 20 00 00 00 01 02 03 00 01")).is_err());
+        assert!(decode_stmt(&t, 0x10, None, &hex("0d 00 20 00 00 00 01 00 00 09")).is_err());
     }
 
     #[test]

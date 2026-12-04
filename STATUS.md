@@ -159,12 +159,14 @@ to reach them.
       the load order (`Vfs::for_layers`); on the owner's PC: 26 plugins, 34 archives, 116,134 loose
       files from mods. `fnvtool commands` over that order: 36,644 scripts, 379 commands in 149,569
       calls, 70 implemented covering 66.5%. Script extender calls now decode as whole, unparsed
-      calls (`Arg::Unparsed`, a statement's payload or a nested call's size), so only 88 scripts
-      fail (86 argument errors in The Frontier, Unofficial Patch NVSE Plus and d20 fixes: next to
-      look at; likely NVSE's compiler-override expressions). Measured: 743 commands in 183,240
-      calls, 351 of them extender commands with 6,313 calls (The Frontier 5,063, Long 15 801,
-      Unofficial Patch NVSE Plus 236, d20 fixes 120, Dry Wells 53, New California 40). Next: their
-      names from public documentation, then implement by use.
+      calls (`Arg::Unparsed`, a statement's payload or a nested call's size), and user-defined
+      function blocks (`Begin Function {...}`, block 0x0D) decode their parameter list
+      (`Arg::FunctionParams`): 9 of 36,644 scripts still fail (8 in The Frontier with 4 bytes left
+      over in a statement, 1 in Unofficial Patch NVSE Plus with a reference argument of 0xFF; next
+      to look at). Measured: 784 commands in 184,033 calls, 392 of them extender commands (The
+      Frontier ~5,000 calls, Long 15 ~800, Unofficial Patch NVSE Plus ~240, d20 fixes ~120, Dry
+      Wells ~50, New California ~40). Next: their names from public documentation, then implement
+      by use.
 - [ ] Workshop mode (docs/workshop.md), after the base game plays: run-time references (PlaceAtMe,
       MarkForDelete, saved changes) are its first building block and are needed by the base game anyway.
       Needs from the owner: which locations, and how much settlement simulation beyond building.
@@ -976,3 +978,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   (first line highest priority; `+` enabled, `-` disabled, `*` not MO2's), `overwrite` on top.
 - 2026-12-04: A nested call's size field (after its opcode) is the length of its argument bytes,
   count included: skipping by it decodes 993 more of the quest mods' scripts with no new errors.
+- 2026-12-04: NVSE user-defined functions: `Begin Function` (block 0x0D) carries a version byte (1),
+  a parameter count, per parameter a local index (u16) and variable type (u8: 0 float, 1 int,
+  2 string, 3 array, 4 ref), then one byte (always 0 seen). Undecoded mod scripts 88 -> 9.
