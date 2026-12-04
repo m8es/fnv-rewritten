@@ -53,6 +53,8 @@
 //! | `ref.SetAngle axis degrees` | sets the rotation around one axis |
 //! | `ref.SetRestrained flag` / `ref.SetUnconscious flag` | see [`crate::actors`]; conditions `GetRestrained`, `GetUnconscious` |
 //! | `AddNote note` / `GetHasNote note` | the player's notes |
+//! | `ResetQuest quest` / `ForceActiveQuest quest` | see [`Game::reset_quest`] / the Pip-Boy's active quest |
+//! | `RewardKarma amount` | see [`Game::reward_karma`] |
 //! | `ref.GetOpenState` / `ref.SetOpenState flag` | open (1) or closed (3); see [`crate::references`] |
 //! | `SetEssential base flag` | the essential flag of an actor base (flag > 0 sets it) |
 //!
@@ -79,7 +81,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 85] {
+fn table<'a>() -> [Command<'a>; 88] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -133,6 +135,9 @@ fn table<'a>() -> [Command<'a>; 85] {
             Some(|g, on, _| on.reference.map_or(0.0, |id| g.open_state(id) as u8 as f64)),
         ),
         ("SetOpenState", set_open_state, None),
+        ("ResetQuest", reset_quest, None),
+        ("ForceActiveQuest", force_active_quest, None),
+        ("RewardKarma", reward_karma, None),
         ("GetHasNote", get_has_note, Some(c_get_has_note)),
         ("MoveToMarker", move_to, None),
         ("GetSelf", get_self, None),
@@ -1076,6 +1081,24 @@ fn set_open_state(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     if let Some(id) = g.target(call.on) {
         g.set_open_state(id, open);
     }
+    Some(0.0)
+}
+
+fn reset_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    g.reset_quest(quest);
+    Some(0.0)
+}
+
+fn force_active_quest(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let quest = quest_arg(g, call)?;
+    g.force_active_quest(quest);
+    Some(0.0)
+}
+
+fn reward_karma(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let amount = g.arg_number(call.script, call.args.first())? as i32;
+    g.reward_karma(amount);
     Some(0.0)
 }
 

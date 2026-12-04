@@ -838,6 +838,29 @@ fn references() {
 }
 
 #[test]
+fn resetting_and_choosing_the_active_quest() {
+    let (lo, t) = (load_order(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    // B does not start enabled; its stage 130 runs a script and leaves it
+    // with a stage done.
+    assert!(g.set_stage(B, 130));
+    assert!(g.quest(B).unwrap().stage_done(130));
+    g.complete_quest(B);
+    assert!(g.reset_quest(B));
+    let b = g.quest(B).unwrap();
+    assert!(!b.stage_done(130) && b.stage == 0);
+    assert!(!b.running && !b.completed && !b.failed);
+    // A starts enabled, so it runs again after a reset.
+    g.stop_quest(A);
+    assert!(g.reset_quest(A) && g.quest(A).unwrap().running);
+    assert!(!g.reset_quest(GlobalFormId(0xFFFF)));
+
+    assert_eq!(g.active_quest(), None);
+    g.force_active_quest(B);
+    assert_eq!(g.active_quest(), Some(B));
+}
+
+#[test]
 fn completing_and_failing() {
     let (lo, t) = (load_order(), tables());
     let mut g = Game::new(&lo, &t).unwrap();

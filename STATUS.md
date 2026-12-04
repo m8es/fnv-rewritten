@@ -1104,3 +1104,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
 - 2026-12-04: `GetOpenState`/`SetOpenState`: references start open from `REFR` `XACT` (flags 1 use
   default, 2 activate, 4 open, 8 open by default; the game keeps the low byte). The shipped
   masters have 427,869 references with no flags and 255 with 13 (placed open).
+- 2026-12-04: `ResetQuest`, `ForceActiveQuest`, `RewardKarma`. Karma's limits are the game
+  settings `iKarmaMin`/`iKarmaMax` (-1000/1000; named in the executable at 0x01050F7C/0x01050F88;
+  `iKarmaChangeThreshold` 250 picks the big or small karma message); the message and sound come
+  even when karma is already at its limit.

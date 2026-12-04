@@ -251,6 +251,8 @@ pub struct Game<'a> {
     player_xp: i32,
     /// The player's notes, in the order they were added.
     player_notes: Vec<GlobalFormId>,
+    /// The quest the player's Pip-Boy shows as active (`ForceActiveQuest`).
+    active_quest: Option<GlobalFormId>,
     /// How many actors of each base have died.
     dead_counts: HashMap<GlobalFormId, i16>,
     /// Bases whose essential flag a script changed (`SetEssential`).
@@ -320,6 +322,7 @@ impl<'a> Game<'a> {
             selected_blocks: Vec::new(),
             player_xp: 0,
             player_notes: Vec::new(),
+            active_quest: None,
             dead_counts: HashMap::new(),
             essential_bases: HashMap::new(),
             ref_scripts: HashMap::new(),
@@ -539,6 +542,41 @@ impl<'a> Game<'a> {
             .get_mut(&id)
             .map(|q| q.running = false)
             .is_some()
+    }
+
+    /// `ResetQuest`: the quest as it was at the start of the game: no
+    /// stage done, every objective dormant, fresh script variables (for a
+    /// quest whose script has them), not completed or failed, and running
+    /// only if it starts enabled. False if there is no such quest. (The
+    /// original also forgets which of its dialogue lines were said once;
+    /// dialogue is not built yet.)
+    pub fn reset_quest(&mut self, id: GlobalFormId) -> bool {
+        let Some(q) = self.quests.get_mut(&id) else {
+            return false;
+        };
+        for (done, logged) in &mut q.progress {
+            *done = false;
+            logged.iter_mut().for_each(|l| *l = false);
+        }
+        q.stage = 0;
+        q.objectives.fill(ObjectiveState::Dormant);
+        if let Some(script) = &q.script {
+            q.locals = Locals::for_script(&script.script);
+        }
+        q.completed = false;
+        q.failed = false;
+        q.running = q.def.flags & QUEST_START_ENABLED != 0;
+        true
+    }
+
+    /// `ForceActiveQuest`: the quest the Pip-Boy shows as active.
+    pub fn force_active_quest(&mut self, id: GlobalFormId) {
+        self.active_quest = Some(id);
+    }
+
+    /// The quest the Pip-Boy shows as active, if a script chose one.
+    pub fn active_quest(&self) -> Option<GlobalFormId> {
+        self.active_quest
     }
 
     /// `CompleteQuest`: false if there is no such quest.

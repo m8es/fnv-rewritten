@@ -70,6 +70,12 @@ pub enum Event {
     Locked {
         target: GlobalFormId,
     },
+    /// The player's karma was rewarded (`RewardKarma`): the amount after
+    /// the limits, shown as a message with the karma sound. Sent even
+    /// when the karma is already at its limit, as in the original.
+    KarmaChanged {
+        amount: i32,
+    },
     /// A note joined the player's Pip-Boy notes (`AddNote`).
     NoteAdded {
         note: GlobalFormId,

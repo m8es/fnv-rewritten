@@ -32,6 +32,7 @@
 //!   knock it out (any non-zero flag), read back by the `GetRestrained` /
 //!   `GetUnconscious` conditions (0 for anything not an actor). Their
 //!   effect on movement and AI belongs to the AI, which is not built yet.
+//! * Karma: `RewardKarma amount` (see [`Game::reward_karma`]).
 //! * Notes: `AddNote note` gives the player a note (a second time changes
 //!   nothing); `GetHasNote note` is 1 once the player has it, whatever it is
 //!   asked on.
@@ -172,6 +173,40 @@ impl Game<'_> {
     /// `SetUnconscious`. False if `id` is not an actor.
     pub fn set_unconscious(&mut self, id: GlobalFormId, on: bool) -> bool {
         self.actor(id).map(|a| a.unconscious = on).is_some()
+    }
+
+    /// `RewardKarma amount`: change the player's karma within `iKarmaMin`
+    /// and `iKarmaMax` (-1000 and 1000 unless the load order changes
+    /// them). Reported as [`Event::KarmaChanged`] even when nothing
+    /// changes; false if the player has no actor record.
+    pub fn reward_karma(&mut self, amount: i32) -> bool {
+        let Some(karma) = crate::actor_values::index_of("Karma") else {
+            return false;
+        };
+        let Some(current) = self.actor_value(crate::PLAYER_REF, karma) else {
+            return false;
+        };
+        let current = current as i32;
+        let least = self.setting_f32("ikarmamin").map_or(-1000, |v| v as i32);
+        let most = self.setting_f32("ikarmamax").map_or(1000, |v| v as i32);
+        let amount = if amount < 0 {
+            amount.max(least.saturating_sub(current))
+        } else {
+            amount.min(most.saturating_sub(current))
+        };
+        self.emit(Event::KarmaChanged { amount });
+        if (amount > 0 && current >= most) || (amount < 0 && current <= least) {
+            return true;
+        }
+        let actor = self.actor(crate::PLAYER_REF);
+        if let Some(a) = actor {
+            let now = (current + amount) as f32;
+            match a.set_values.iter_mut().find(|(i, _)| *i == karma) {
+                Some(entry) => entry.1 = now,
+                None => a.set_values.push((karma, now)),
+            }
+        }
+        true
     }
 
     /// `AddNote`: give the player a note, once; reported as
