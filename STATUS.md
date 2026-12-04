@@ -1112,5 +1112,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   `Event::OpenStateChanged` only on a real change and the viewer plays the door's clip. Found
   that the tests for restrained/unconscious, notes, open state and karma had not been added
   (an edit's anchor no longer matched after formatting); added them now. Doors placed open (or
-  that the game has open) are shown fully open when their cell arrives. Next: the player's own
-  door use should change the game's open state too (activation does not set it yet).
+  that the game has open) are shown fully open when their cell arrives. Activating a door that leads
+  nowhere swings it in the game's state (open if closed, closed if open, as the original's door
+  activation does); doors that lead somewhere stay as they are.

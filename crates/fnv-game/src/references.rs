@@ -101,6 +101,8 @@ pub struct RefState {
     /// Open (a door, container, terminal or activator that opens): the
     /// record's `XACT` open flag, then what scripts set.
     pub open: bool,
+    /// It leads somewhere (a door with `XTEL`).
+    pub teleports: bool,
 }
 
 impl RefState {
@@ -122,6 +124,7 @@ impl RefState {
             activate_pending: false,
             use_default: false,
             open: false,
+            teleports: false,
         }
     }
 
@@ -148,6 +151,7 @@ impl RefState {
             activate_pending: false,
             use_default: false,
             open: p.action_flags & ACTION_OPEN != 0,
+            teleports: p.teleport.is_some(),
         }
     }
 }
@@ -248,6 +252,22 @@ impl Game<'_> {
             self.emit(crate::events::Event::OpenStateChanged { target: id, open });
         }
         true
+    }
+
+    /// A door that leads nowhere opens if it was closed and closes if it
+    /// was open when activated by default, as the original's door does
+    /// (a door that leads somewhere takes the traveller through instead).
+    pub(crate) fn swing_if_door(&mut self, id: GlobalFormId) {
+        let Some(state) = self.reference(id) else {
+            return;
+        };
+        let (base, teleports, open) = (state.base, state.teleports, state.open);
+        let door = base
+            .and_then(|b| self.lo.get(b).ok().flatten())
+            .is_some_and(|(_, rec)| rec.record_type() == RecordType::Door);
+        if door && !teleports {
+            self.set_open_state(id, !open);
+        }
     }
 
     /// Number of references whose state has been read or changed.

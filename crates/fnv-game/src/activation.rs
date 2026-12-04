@@ -15,7 +15,10 @@
 //!    happen, unless the script asks for it with `Activate`.
 //! 4. Otherwise, the object does what its kind does (*default
 //!    activation*): the game records the actor as action reference and
-//!    emits [`Event::Activated`] for the system that owns that kind.
+//!    emits [`Event::Activated`] for the system that owns that kind. A
+//!    door that leads nowhere swings: open if it was closed, closed if it
+//!    was open ([`Event::OpenStateChanged`]); one that leads somewhere does
+//!    not change (the traveller goes through).
 //!
 //! The `Activate [actor] [flag]` command activates the reference it is
 //! called on. The actor defaults to that reference's action reference;
@@ -103,6 +106,7 @@ impl Game<'_> {
         if let Some(state) = self.reference(target) {
             state.action_ref = Some(by);
         }
+        self.swing_if_door(target);
         self.emit(Event::Activated { target, by });
         self.activating.happened = true;
         true

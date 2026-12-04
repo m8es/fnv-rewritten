@@ -1402,6 +1402,8 @@ const POLITE: u32 = 0xB11;
 const RELAY: u32 = 0xB12;
 const LOOPER: u32 = 0xB13;
 const BOX: u32 = 0xB14;
+const HATCH: u32 = 0xBE1;
+const PORTAL: u32 = 0xBE2;
 const GATE: u32 = 0xB15;
 const GATE_KEY: u32 = 0xB16;
 const OFF_SWITCH: u32 = 0xB17;
@@ -1538,6 +1540,7 @@ fn activation_world() -> LoadOrder {
     }
     file.extend(record(b"ACTI", 0xB0F, &[]));
     file.extend(record(b"KEYM", GATE_KEY, &[]));
+    file.extend(record(b"DOOR", 0xBE0, &[]));
     // The player's base, so the player can carry things.
     file.extend(record(b"NPC_", PLAYER_BASE.0, &[]));
     let place = |id: u32, base: u32, extra: &[u8]| {
@@ -1553,6 +1556,11 @@ fn activation_world() -> LoadOrder {
     refs.extend(place(RELAY, 0xB0A, &[]));
     refs.extend(place(LOOPER, 0xB0B, &[]));
     refs.extend(place(BOX, 0xB0F, &[]));
+    // Doors: one that only swings, one that leads to it.
+    refs.extend(place(HATCH, 0xBE0, &[]));
+    let mut xtel = HATCH.to_le_bytes().to_vec();
+    xtel.extend_from_slice(&[0; 28]);
+    refs.extend(place(PORTAL, 0xBE0, &sub(b"XTEL", &xtel)));
     refs.extend(place(TICKER, 0xB0C, &[]));
     let mut off_ticker = sub(b"NAME", &0xB0Cu32.to_le_bytes());
     off_ticker.extend(sub(b"DATA", &[0; 24]));
@@ -1984,6 +1992,19 @@ fn actor_states_notes_doors_and_karma() {
             open: true
         }]
     );
+    // Using a door that leads nowhere swings it; one that leads somewhere
+    // stays as it is.
+    assert!(g.activate(id(HATCH), PLAYER_REF));
+    assert_eq!(g.open_state(id(HATCH)), OpenState::Open);
+    assert!(g.activate(id(HATCH), PLAYER_REF));
+    assert_eq!(g.open_state(id(HATCH)), OpenState::Closed);
+    assert!(g.activate(id(PORTAL), PLAYER_REF));
+    assert_eq!(g.open_state(id(PORTAL)), OpenState::Closed);
+    let swings: Vec<_> = g
+        .drain_events()
+        .filter(|e| matches!(e, events::Event::OpenStateChanged { .. }))
+        .collect();
+    assert_eq!(swings.len(), 2);
 
     // Karma moves within -1000..1000 and is reported even at the limit.
     let karma = crate::actor_values::index_of("Karma").unwrap();
