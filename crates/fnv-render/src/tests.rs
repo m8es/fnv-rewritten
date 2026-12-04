@@ -831,10 +831,17 @@ fn prepare_on_a_worker_then_upload() {
             }],
             &mut |_| None,
         )
+        .with_payload(String::from("doors"))
     })
     .join()
     .unwrap();
     let uploaded = r.upload(prepared);
+    // What the worker attached comes along, read back by its type.
+    assert_eq!(
+        uploaded.payload::<String>().map(String::as_str),
+        Some("doors")
+    );
+    assert_eq!(uploaded.payload::<u32>(), None);
     let batches = [cube()];
     let transforms = [
         glam::Mat4::IDENTITY,

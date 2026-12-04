@@ -7,8 +7,10 @@
 //! placements. Meshes are shared between cells through one cache;
 //! texture files are read here too, so that everything slow happens on
 //! the worker thread that runs the load. Files the renderer already holds
-//! are not read again ([`GameWorld::share_textures`]).
+//! are not read again ([`GameWorld::share_textures`]). Doors that swing
+//! are listed with the model ([`crate::doors::CellDoors`]).
 
+use crate::doors::{CellDoors, DoorSlot};
 use crate::portals::InteriorLoader;
 use crate::travel::WorldSource;
 use crate::{Grid, Loader};
@@ -116,9 +118,22 @@ impl GameWorld {
         cell: GlobalFormId,
         grid: Option<Grid>,
     ) -> Result<Option<PreparedModel>, String> {
-        let (groups, _stats) =
-            scene::assemble_instanced(&self.lo, &self.index, &self.vfs, &self.meshes, cell)
-                .map_err(|e| format!("cell {cell}: {e}"))?;
+        let scene = scene::assemble_cell(&self.lo, &self.index, &self.vfs, &self.meshes, cell)
+            .map_err(|e| format!("cell {cell}: {e}"))?;
+        let groups = scene.groups;
+        // The model's meshes are the terrain, then the groups in order.
+        let doors = CellDoors(
+            scene
+                .animated
+                .into_iter()
+                .map(|a| DoorSlot {
+                    reference: a.reference,
+                    mesh: a.mesh,
+                    placement: a.placement,
+                    parts: a.parts.iter().map(|&(g, at)| (g + 1, at)).collect(),
+                })
+                .collect(),
+        );
         let terrain = match self.index.land(cell).zip(grid) {
             Some((location, grid)) => {
                 let (owner, record) = self
@@ -174,7 +189,7 @@ impl GameWorld {
             &mut |path| read_texture(&self.vfs, path),
             self.pooled.get().cloned(),
         );
-        Ok(Some(model.with_lights(lights)))
+        Ok(Some(model.with_lights(lights).with_payload(doors)))
     }
 
     /// This world's interiors as a loader for [`crate::portals::Portals`].

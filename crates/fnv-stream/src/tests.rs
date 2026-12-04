@@ -436,3 +436,199 @@ fn a_traveller_walks_through_doors_without_waiting() {
     assert_eq!(update.cells.requested, 0, "everything was there already");
     assert!(t.errors().is_empty());
 }
+
+/// A door mesh in memory: a "Leaf" node holding a cube 1000 units along
+/// +Y, and an "Open" clip turning it a quarter about Z (taking the cube
+/// to -X) over one second; "Close" turns it back.
+fn swinging_door() -> fnv_world::animated::AnimatedMesh {
+    use fnv_nif::anim::*;
+    use fnv_nif::*;
+    let key = |time: f32, value: f32| Key {
+        time,
+        value,
+        in_tangent: 0.0,
+        out_tangent: 0.0,
+        tbc: [0.0; 3],
+    };
+    let turn = |from: f32, to: f32| {
+        let flat = || Curve {
+            kind: KeyKind::Linear,
+            keys: vec![key(0.0, 0.0)],
+        };
+        Block::Keyframes(Keyframes {
+            rotation: RotationKeys::Xyz(Box::new([
+                flat(),
+                flat(),
+                Curve {
+                    kind: KeyKind::Linear,
+                    keys: vec![key(0.0, from), key(1.0, to)],
+                },
+            ])),
+            translation: Curve::default(),
+            scale: Curve::default(),
+        })
+    };
+    let sequence = |name: u32, interpolator: u32| {
+        Block::ControllerSequence(ControllerSequence {
+            name: Some(name),
+            blocks: vec![ControlledBlock {
+                interpolator: Some(interpolator),
+                controller: None,
+                priority: 0,
+                node_name: Some(1),
+                property_type: None,
+                controller_type: None,
+                controller_id: None,
+                interpolator_id: None,
+            }],
+            weight: 1.0,
+            text_keys: None,
+            cycle: 2,
+            frequency: 1.0,
+            start: 0.0,
+            stop: 1.0,
+            manager: None,
+            accum_root: None,
+            notes: Vec::new(),
+        })
+    };
+    let interpolator = |data: u32| {
+        Block::TransformInterpolator(TransformInterpolator {
+            translation: None,
+            rotation: None,
+            scale: None,
+            data: Some(data),
+        })
+    };
+    let c = cube();
+    let shifted: Vec<[f32; 3]> = c
+        .positions
+        .iter()
+        .map(|p| [p[0], p[1] + 1000.0, p[2]])
+        .collect();
+    let triangles: Vec<[u16; 3]> = c
+        .indices
+        .chunks_exact(3)
+        .map(|t| [t[0] as u16, t[1] as u16, t[2] as u16])
+        .collect();
+    let node = |name: u32, children: Vec<u32>| {
+        Block::Node(Node {
+            kind: "NiNode".into(),
+            av: AvObject {
+                net: ObjectNet {
+                    name: Some(name),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            children,
+            effects: Vec::new(),
+            extra: Vec::new(),
+        })
+    };
+    let nif = Nif {
+        header: Header {
+            version: VERSION_20_2_0_7,
+            user_version: 11,
+            bs_version: 34,
+            author: String::new(),
+            process_script: String::new(),
+            export_script: String::new(),
+            block_types: Vec::new(),
+            strings: ["Root", "Leaf", "Open", "Close"].map(String::from).to_vec(),
+        },
+        blocks: vec![
+            node(0, vec![1]),
+            node(1, vec![2]),
+            Block::Geometry(Geometry {
+                strips: false,
+                av: AvObject::default(),
+                data: Some(3),
+                skin: None,
+            }),
+            Block::GeometryData(GeometryData {
+                vertices: shifted,
+                normals: c.normals.clone(),
+                triangles,
+                ..Default::default()
+            }),
+            sequence(2, 5),
+            interpolator(6),
+            turn(0.0, std::f32::consts::FRAC_PI_2),
+            sequence(3, 8),
+            interpolator(9),
+            turn(std::f32::consts::FRAC_PI_2, 0.0),
+        ],
+        roots: vec![0],
+    };
+    fnv_world::animated::AnimatedMesh::new(nif).expect("the leaf moves")
+}
+
+#[test]
+fn doors_swing_open_and_closed_in_their_cell_model() {
+    use crate::doors::{CellDoors, DoorMotion, DoorSlot};
+    use fnv_esm::GlobalFormId;
+    use fnv_render::camera::Mat4;
+    let Some(r) = renderer() else { return };
+    let door = Arc::new(swinging_door());
+    let placement = fnv_world::transform::Placement::new([0.0; 3], [0.0; 3], 1.0, false);
+    let rest: Vec<Mat4> = door
+        .pose(None, 0.0)
+        .iter()
+        .map(|xf| Mat4::from_cols_array(&placement.then(xf).to_cols_array()))
+        .collect();
+    let model = r.upload(
+        fnv_render::prepare(
+            &[MeshInstances {
+                batches: &door.parts[0],
+                transforms: &rest,
+            }],
+            &mut |_| None,
+        )
+        .with_payload(CellDoors(vec![DoorSlot {
+            reference: GlobalFormId(0x42),
+            mesh: door.clone(),
+            placement,
+            parts: vec![(0, 0)],
+        }])),
+    );
+    // Looking down on the hinge: the closed leaf is at +Y, the open one at -X.
+    let cam = fnv_render::FlyCamera {
+        position: glam::Vec3::new(0.0, 0.0, 9000.0),
+        yaw: 0.0,
+        pitch: -std::f32::consts::FRAC_PI_2 + 0.001,
+        fov_y: 0.8,
+    };
+    let shot = |m: &fnv_render::Model| r.render_to_rgba(m, &cam, 48, 48, &Lighting::default());
+    let closed = shot(&model);
+    let models = [&model];
+    let mut motion = DoorMotion::default();
+    assert_eq!(motion.open(&models, GlobalFormId(0x42)), Some(1.0));
+    assert_eq!(
+        motion.open(&models, GlobalFormId(0x43)),
+        None,
+        "no such door"
+    );
+    motion.advance(0.5);
+    motion.apply(&models);
+    let half = shot(&model);
+    assert!(!motion.is_open(GlobalFormId(0x42)));
+    motion.advance(0.6);
+    motion.apply(&models);
+    assert!(motion.is_open(GlobalFormId(0x42)));
+    let open = shot(&model);
+    assert!(closed != half && half != open && closed != open);
+    // Closing part way, then the rest: back where it started.
+    assert_eq!(motion.close(&models, GlobalFormId(0x42)), Some(1.0));
+    motion.advance(0.25);
+    motion.apply(&models);
+    assert_eq!(
+        motion.open(&models, GlobalFormId(0x42)),
+        Some(0.25),
+        "turns round"
+    );
+    assert_eq!(motion.close(&models, GlobalFormId(0x42)), Some(0.75));
+    motion.advance(1.0);
+    motion.apply(&models);
+    assert_eq!(shot(&model), closed);
+}

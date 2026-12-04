@@ -182,8 +182,12 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       (matrix and culling sphere; both drawing paths send it with the frame's visible instances).
 - [ ] Per-object motion vectors for moving placements (the previous frame's matrix per instance);
       until then a swinging door's motion is taken as the camera's.
-- [ ] Door animation, step 4: placed doors play `Open`/`Close` when used; the viewer opens a door
-      with Enter and goes through once it is open.
+- [x] Door animation, step 4: cells draw doors with an `Open` clip as still part + moving leaf
+      (`fnv_world::scene::assemble_cell`, `fnv_stream::doors::DoorMotion`); in the viewer Enter swings
+      the door open and goes through once it is open, and it closes behind (`--open-door SECONDS` for
+      pictures). The Goodsprings house door swings inward (checked by where its leaf goes).
+- [ ] Doorways: exterior buildings hide their insides behind black geometry just past the door (the
+      open leaf disappears behind it). Find how it is marked in the meshes; the portal replaces it.
 - [ ] Door-to-door transform: where an interior sits relative to the outside door (its door's
       position and rotation mapped onto the outside door, facing back), checked on real doors.
 - [ ] Portal: draw the interior through the open doorway with its own lighting and fog, clipped to
@@ -853,3 +857,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
 - 2026-12-04: Meshes split into still and moving parts by the nodes their clips drive. The Goodsprings
   house door's `Open` clip turns its leaf node -105 degrees about Z over one second (`Close`: back over
   0.97 s).
+- 2026-12-04: Doors swing. Cells list their doors with an `Open` clip; the viewer opens them with Enter
+  and crosses when open. Seen on the Goodsprings house door: the leaf turns inward and vanishes behind
+  black geometry the building has just inside the doorway (the original never shows it open: its
+  exterior doors load a new cell instead), which the portal step has to deal with.

@@ -22,6 +22,8 @@
 //!                                                   --to to --eye)
 //!          --enter-door                             with --eye and --png: first go through
 //!                                                   the nearest door within reach
+//!          --open-door SECONDS                      with --eye and --png: swing the nearest
+//!                                                   door within reach open for SECONDS
 //!          --streaming                              with --bench on an exterior: start with
 //!                                                   nothing loaded and stream cells in
 //!                                                   during the flight, as the game will
@@ -37,8 +39,8 @@
 //! F toggles fly mode: W/A/S/D move, Q/E down/up, Shift is faster,
 //! left-drag looks around, wheel changes speed. Esc quits.
 //! In fly mode, close to a door that leads somewhere, the title starts with it
-//! and Enter goes through it: no loading screen, the other side was
-//! loaded while you approached.
+//! and Enter swings it open and goes through once it is open: no loading
+//! screen, the other side was loaded while you approached.
 //! ```
 //!
 //! Messages also go to `meshview.log` next to the executable, so a run
@@ -57,6 +59,7 @@ use fnv_render::{
     png, Camera, CloudLayer, Extra, FlyCamera, Fog, Gpu, Lighting, MeshInstances, Model,
     OrbitCamera, PreparedModel, Renderer, Sky, Target,
 };
+use fnv_stream::doors::DoorMotion;
 use fnv_stream::travel::{Limits, Travel};
 use fnv_stream::world::GameWorld;
 use fnv_stream::{Grid, CELL_SIZE};
@@ -125,6 +128,9 @@ struct Args {
     streaming: bool,
     /// Go through the nearest door before rendering a picture.
     enter_door: bool,
+    /// Swing the nearest door open for this many seconds before rendering
+    /// a picture.
+    open_door: Option<f32>,
     /// Save one of the scene's extra targets instead of the picture.
     show: Option<Extra>,
     size: (u32, u32),
@@ -138,7 +144,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut hour, mut weather) = (12.0f32, None);
     let (mut eye, mut look) = (None, [0.0f32; 2]);
     let (mut bench, mut to, mut streaming, mut enter_door) = (None, None, false, false);
-    let mut show = None;
+    let (mut show, mut open_door) = (None, None);
     let float = |s: Option<String>, what: &str| -> Result<f32, String> {
         s.ok_or(format!("{what} needs a number"))?
             .parse::<f32>()
@@ -190,6 +196,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--streaming" => streaming = true,
             "--enter-door" => enter_door = true,
+            "--open-door" => open_door = Some(float(it.next(), "--open-door")?),
             "--show" => {
                 show = Some(match it.next().as_deref() {
                     Some("motion") => Extra::Motion,
@@ -250,6 +257,7 @@ fn parse_args() -> Result<Args, String> {
         to,
         streaming,
         enter_door,
+        open_door,
         show,
         size,
         eye: eye.map(|p| FlyCamera {
@@ -800,6 +808,25 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             t.elapsed()
         );
     }
+    if let (Some(seconds), Scene::Streamed(travel), Some(eye)) = (args.open_door, &mut scene, &eye)
+    {
+        travel.settle(&r, eye.position.to_array());
+        let door = travel
+            .crossing(eye.position.to_array(), DOOR_REACH)
+            .ok_or("no door within reach of --eye")?;
+        let mut doors = DoorMotion::default();
+        let length = doors.open(&travel.models(), door.door);
+        doors.advance(seconds);
+        doors.apply(&travel.models());
+        log!(
+            "door {}: {} for {seconds} s",
+            door.door,
+            match length {
+                Some(length) => format!("swinging open (takes {length} s)"),
+                None => "does not swing".to_string(),
+            }
+        );
+    }
     let (lo, hi) = scene.bounds();
     let orbit = OrbitCamera::framing(lo, hi);
     let cam: &dyn Camera = match &eye {
@@ -991,8 +1018,12 @@ struct App {
     streaming: usize,
     /// A door the fly camera is close enough to go through.
     door: Option<fnv_stream::travel::Crossing>,
-    /// Enter was pressed: go through `door` in the next frame.
+    /// Enter was pressed: open `door` and go through.
     use_door: bool,
+    /// A door swinging open, to be gone through once it is open.
+    opening: Option<fnv_stream::travel::Crossing>,
+    /// Doors swinging open or closed.
+    doors: DoorMotion,
     /// When a door was gone through, until the next frame is shown.
     crossed: Option<Instant>,
     /// The game running beside the picture, when the executable was found.
@@ -1149,7 +1180,30 @@ impl App {
                 log!("door {}: {refused:?}", door.door);
             }
             let goes = wants_door && door_use.is_none_or(|u| u == sim::DoorUse::Through);
-            if let (Some(door), true) = (self.door, goes) {
+            // The door swings open first; the crossing waits until it is
+            // open (a door that does not swing is gone through at once).
+            let models = travel.models();
+            if let (Some(door), true, None) = (self.door, goes, self.opening) {
+                if self.doors.open(&models, door.door).is_some_and(|t| t > 0.0) {
+                    self.opening = Some(door);
+                }
+            }
+            self.doors.advance(self.frame_seconds);
+            // Cells that arrived start with their doors closed.
+            self.doors.refresh();
+            self.doors.apply(&models);
+            drop(models);
+            let through = match self.opening {
+                Some(door) if self.doors.is_open(door.door) => {
+                    self.opening = None;
+                    Some(door)
+                }
+                Some(_) => None,
+                None => self.door.filter(|_| goes),
+            };
+            if let Some(door) = through {
+                // It closes behind the traveller.
+                self.doors.close(&travel.models(), door.door);
                 travel.cross(&door);
                 if let Some(fly) = &mut self.fly {
                     fly.position = fnv_render::camera::Vec3::from(door.position);
@@ -1250,6 +1304,8 @@ impl App {
                 "{}{} - {} - {:.2} ms median, {:.2} ms p95",
                 if self.loading.is_some() {
                     "loading... - ".to_string()
+                } else if self.opening.is_some() {
+                    "DOOR opening - ".to_string()
                 } else if let Some(door) = &self.door {
                     format!(
                         "DOOR ({}): press Enter - ",
@@ -1417,6 +1473,8 @@ fn run() -> Result<(), String> {
         streaming: 0,
         door: None,
         use_door: false,
+        opening: None,
+        doors: DoorMotion::default(),
         crossed: None,
         sim: None,
         frame_seconds: 0.0,

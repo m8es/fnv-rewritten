@@ -41,6 +41,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod doors;
 pub mod portals;
 mod set;
 pub mod travel;

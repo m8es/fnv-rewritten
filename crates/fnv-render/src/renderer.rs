@@ -202,6 +202,7 @@ pub struct Model {
     sets: Vec<InstanceSet>,
     /// For each mesh it was made from, its instance set.
     mesh_sets: Vec<Option<usize>>,
+    payload: Option<Box<dyn std::any::Any + Send + Sync>>,
     /// What the last frame drew after culling.
     drawn: Cell<ModelStats>,
     /// The point lights that belong to the model (a cell's lamps).
@@ -263,6 +264,12 @@ impl Model {
         // The per-draw path must send its instances again.
         set.holds_all.set(false);
         true
+    }
+
+    /// What was attached with [`PreparedModel::with_payload`], if it is a
+    /// `T`.
+    pub fn payload<T: std::any::Any>(&self) -> Option<&T> {
+        self.payload.as_ref()?.downcast_ref()
     }
 
     /// Whether this model is drawn by the GPU-driven path.
@@ -388,11 +395,21 @@ pub struct PreparedModel {
     files: HashMap<pool::Key, File>,
     /// Point lights that come and go with the model.
     lights: Vec<PointLight>,
+    /// What the model's maker attached (see [`PreparedModel::with_payload`]).
+    payload: Option<Box<dyn std::any::Any + Send + Sync>>,
     bounds_min: Vec3,
     bounds_max: Vec3,
 }
 
 impl PreparedModel {
+    /// The same model carrying `payload`, kept with it on the GPU side
+    /// ([`Model::payload`]): for example which of its placements belong to
+    /// a door that swings.
+    pub fn with_payload<T: std::any::Any + Send + Sync>(mut self, payload: T) -> Self {
+        self.payload = Some(Box::new(payload));
+        self
+    }
+
     /// The same model with `lights` shining while it is drawn (a cell's
     /// placed lights).
     pub fn with_lights(mut self, lights: Vec<PointLight>) -> Self {
@@ -575,6 +592,7 @@ pub fn prepare_sharing(
         _pins: pins,
         files,
         lights: Vec::new(),
+        payload: None,
         bounds_min: lo,
         bounds_max: hi,
     }
@@ -1017,6 +1035,7 @@ impl Renderer {
             _textures: cache.into_values().flatten().collect(),
             sets,
             mesh_sets: model.mesh_sets,
+            payload: model.payload,
             drawn: Cell::new(ModelStats::default()),
             lights: model.lights,
             bounds_min: model.bounds_min,
