@@ -19,7 +19,6 @@ use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Distance fog as the game's shaders apply it: the share of fog at
 /// distance `d` is `clamp((d - near) / (far - near), 0, 1) ^ power`, and
@@ -719,10 +718,10 @@ impl Renderer {
                 },
                 primitive: Default::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
+                    format: gpu.depth_format,
                     depth_write_enabled: Some(false),
                     depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: Default::default(),
+                    stencil: stencil_equal(),
                     bias: Default::default(),
                 }),
                 multisample: Default::default(),
@@ -763,7 +762,10 @@ impl Renderer {
             device,
             &layout,
             &shader,
-            SCENE_FORMAT,
+            TargetFormats {
+                color: SCENE_FORMAT,
+                depth: gpu.depth_format,
+            },
             None,
             wgpu::CompareFunction::LessEqual,
             mesh::instance_layout(),
@@ -773,7 +775,10 @@ impl Renderer {
             device,
             &layout,
             &shader,
-            SCENE_FORMAT,
+            TargetFormats {
+                color: SCENE_FORMAT,
+                depth: gpu.depth_format,
+            },
             Some(wgpu::BlendState::ALPHA_BLENDING),
             wgpu::CompareFunction::Always,
             mesh::instance_layout(),
@@ -811,7 +816,10 @@ impl Renderer {
                     device,
                     &layout,
                     &shader,
-                    SCENE_FORMAT,
+                    TargetFormats {
+                        color: SCENE_FORMAT,
+                        depth: gpu.depth_format,
+                    },
                     None,
                     wgpu::CompareFunction::LessEqual,
                     mesh::driven_instance_layout(),
@@ -875,7 +883,7 @@ impl Renderer {
         });
         let resolve = Resolve::new(device, color_format);
         let background_motion =
-            crate::resolve::background_motion(device, &frame_layout, DEPTH_FORMAT);
+            crate::resolve::background_motion(device, &frame_layout, gpu.depth_format);
         Self {
             gpu,
             opaque,
@@ -921,7 +929,10 @@ impl Renderer {
                     &self.gpu.device,
                     &self.mesh_layout,
                     &self.mesh_shader,
-                    SCENE_FORMAT,
+                    TargetFormats {
+                        color: SCENE_FORMAT,
+                        depth: self.gpu.depth_format,
+                    },
                     Some(blend_state(src, dst)),
                     wgpu::CompareFunction::LessEqual,
                     mesh::instance_layout(),
@@ -1276,7 +1287,10 @@ impl Renderer {
                     &self.gpu.device,
                     &path.layout,
                     &path.shader,
-                    SCENE_FORMAT,
+                    TargetFormats {
+                        color: SCENE_FORMAT,
+                        depth: self.gpu.depth_format,
+                    },
                     Some(blend_state(src, dst)),
                     wgpu::CompareFunction::LessEqual,
                     mesh::driven_instance_layout(),
@@ -1622,7 +1636,10 @@ impl Renderer {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
                 }),
-                stencil_ops: None,
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Store,
+                }),
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
@@ -1877,7 +1894,7 @@ impl Renderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
+                format: self.gpu.depth_format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             })
@@ -2047,12 +2064,37 @@ impl Renderer {
 }
 
 /// The static-mesh pipeline: opaque (`None`) or alpha-blended with `blend`.
+/// Every scene pipeline draws only where the stencil holds the pass's
+/// reference: 0 in the main pass (the whole picture, as the buffer starts
+/// clear), a doorway's number when drawing what is seen through it.
+pub(crate) fn stencil_equal() -> wgpu::StencilState {
+    let face = wgpu::StencilFaceState {
+        compare: wgpu::CompareFunction::Equal,
+        fail_op: wgpu::StencilOperation::Keep,
+        depth_fail_op: wgpu::StencilOperation::Keep,
+        pass_op: wgpu::StencilOperation::Keep,
+    };
+    wgpu::StencilState {
+        front: face,
+        back: face,
+        read_mask: 0xFF,
+        write_mask: 0,
+    }
+}
+
+/// The formats a pipeline draws into.
+#[derive(Clone, Copy)]
+struct TargetFormats {
+    color: wgpu::TextureFormat,
+    depth: wgpu::TextureFormat,
+}
+
 /// Blended pipelines test depth but do not write it.
 fn mesh_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    color_format: wgpu::TextureFormat,
+    formats: TargetFormats,
     blend: Option<wgpu::BlendState>,
     depth_compare: wgpu::CompareFunction,
     instances: wgpu::VertexBufferLayout<'static>,
@@ -2092,10 +2134,10 @@ fn mesh_pipeline(
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
+            format: formats.depth,
             depth_write_enabled: Some(blend.is_none()),
             depth_compare: Some(depth_compare),
-            stencil: Default::default(),
+            stencil: stencil_equal(),
             bias: Default::default(),
         }),
         multisample: Default::default(),
@@ -2104,7 +2146,7 @@ fn mesh_pipeline(
             entry_point: Some("fs_main"),
             targets: &[
                 Some(wgpu::ColorTargetState {
-                    format: color_format,
+                    format: formats.color,
                     blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 }),

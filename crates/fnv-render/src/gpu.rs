@@ -43,6 +43,10 @@ pub struct Gpu {
     /// any instance). `None` selects the per-draw path that works
     /// everywhere.
     pub texture_array_size: Option<u32>,
+    /// The depth buffer's format: 32-bit float depth with an 8-bit stencil
+    /// where the device has it, 24-bit depth with stencil otherwise. The
+    /// stencil marks doorways that show another space.
+    pub depth_format: wgpu::TextureFormat,
 }
 
 /// Textures the GPU-driven path asks for in one array, if the device
@@ -124,6 +128,15 @@ impl Gpu {
             required_features |= gpu_driven_features();
             required_limits.max_binding_array_elements_per_shader_stage = size;
         }
+        let depth_format = if adapter
+            .features()
+            .contains(wgpu::Features::DEPTH32FLOAT_STENCIL8)
+        {
+            required_features |= wgpu::Features::DEPTH32FLOAT_STENCIL8;
+            wgpu::TextureFormat::Depth32FloatStencil8
+        } else {
+            wgpu::TextureFormat::Depth24PlusStencil8
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("fnv"),
             required_features,
@@ -138,6 +151,7 @@ impl Gpu {
             queue,
             bc_textures,
             texture_array_size,
+            depth_format,
         })
     }
 
@@ -147,6 +161,9 @@ impl Gpu {
             Some(n) => format!("GPU-driven path available, {n} textures per array"),
             None => "per-draw path".to_string(),
         };
-        format!("{} ({:?}, {:?}; {path})", i.name, i.backend, i.device_type)
+        format!(
+            "{} ({:?}, {:?}; {path}; depth {:?})",
+            i.name, i.backend, i.device_type, self.depth_format
+        )
     }
 }

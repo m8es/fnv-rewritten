@@ -198,9 +198,9 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       interiors are drawn through the doorway.
 - [ ] Portal: draw the interior through the open doorway with its own lighting and fog, clipped to
       the opening; and the street through the door when looking out from inside. Plan:
-      1. Depth format with stencil (`Depth32FloatStencil8` where the adapter has it, else
-         `Depth24PlusStencil8`); every material pipeline tests stencil `Equal` against the pass's
-         reference (0 for the main pass, where the buffer is clear, so nothing changes there).
+      1. Done: depth format with stencil (`Gpu::depth_format`: `Depth32FloatStencil8` where the
+         adapter has it, else `Depth24PlusStencil8`); every scene pipeline tests stencil `Equal`
+         against the pass's reference (0 in the main pass: picture unchanged).
       2. Per pass frame uniforms and point-light tiles (a small ring of buffers: main + up to N
          portals), since all writes land before the one submit.
       3. Portal k: an opening quad (the door leaf's rest bounds in the door's placement, from

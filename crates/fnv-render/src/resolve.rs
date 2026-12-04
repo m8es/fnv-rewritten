@@ -151,7 +151,7 @@ pub(crate) fn background_motion(
             format: depth_format,
             depth_write_enabled: Some(false),
             depth_compare: Some(wgpu::CompareFunction::Equal),
-            stencil: Default::default(),
+            stencil: crate::renderer::stencil_equal(),
             bias: Default::default(),
         }),
         multisample: Default::default(),
