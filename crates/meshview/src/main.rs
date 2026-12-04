@@ -727,11 +727,10 @@ fn interior_lighting(world: &GameWorld, cell: fnv_esm::GlobalFormId) -> Lighting
 
 /// What is seen through a door while it is open: the far side drawn in
 /// the doorway (see `fnv_render::portal`), if the door swings and the far
-/// side is loaded. `eye` is where the camera is (on the near side).
+/// side is loaded.
 fn door_portal<'a>(
     travel: &'a Travel,
     door: fnv_esm::GlobalFormId,
-    eye: [f32; 3],
     light: Lighting,
 ) -> Option<fnv_render::Portal<'a>> {
     let index = travel.index();
@@ -744,7 +743,8 @@ fn door_portal<'a>(
     if models.is_empty() {
         return None;
     }
-    let (opening, plane) = fnv_stream::doors::opening(&travel.models(), door, eye)?;
+    let (opening, plane) =
+        fnv_stream::doors::opening(&travel.models(), door, near_side(travel, door)?)?;
     Some(fnv_render::Portal {
         opening,
         plane,
@@ -752,6 +752,22 @@ fn door_portal<'a>(
         models,
         light,
     })
+}
+
+/// A point on this side of `door`: where the game puts a traveller who
+/// comes back through it (the far door's arrival point).
+fn near_side(travel: &Travel, door: fnv_esm::GlobalFormId) -> Option<[f32; 3]> {
+    let index = travel.index();
+    let near = index
+        .doors(travel.space())
+        .iter()
+        .find(|d| d.reference == door)?;
+    let link = index.link(near)?;
+    index
+        .doors(link.to)
+        .iter()
+        .find(|d| d.reference == near.teleport.door)
+        .map(|far| far.teleport.position)
 }
 
 /// The loaded models of a space beside the one the traveller is in.
@@ -922,7 +938,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
     let portal = match (&scene, &eye, far_light) {
         (Scene::Streamed(travel), Some(eye), Some(far_light)) => travel
             .crossing(eye.position.to_array(), DOOR_REACH)
-            .and_then(|door| door_portal(travel, door.door, eye.position.to_array(), far_light)),
+            .and_then(|door| door_portal(travel, door.door, far_light)),
         _ => None,
     };
     let mut img = r.render_through_to_rgba(&scene.models(), cam, (w, h), &light, portal.as_slice());
@@ -1337,7 +1353,11 @@ impl App {
                     .iter()
                     .find(|d| d.reference == open.door)
                     .copied();
-                let doorway = fnv_stream::doors::opening(&models, open.door, eye);
+                // The doorway's sides are fixed by where the game puts a
+                // traveller coming back out, not by the camera (which
+                // changes side as it walks through).
+                let doorway = near_side(travel, open.door)
+                    .and_then(|outside| fnv_stream::doors::opening(&models, open.door, outside));
                 if let (Some(near), Some((corners, plane))) = (near, doorway) {
                     let side = plane.dot(fnv_render::camera::Vec3::from(eye).extend(1.0))
                         + fnv_stream::doors::DOORWAY_DEPTH;
@@ -1458,12 +1478,7 @@ impl App {
         };
         // An open door shows the space behind it.
         let portal = match (&l.scene, self.open_door) {
-            (Scene::Streamed(travel), Some(open)) => door_portal(
-                travel,
-                open.door,
-                camera.position().to_array(),
-                open.far_light,
-            ),
+            (Scene::Streamed(travel), Some(open)) => door_portal(travel, open.door, open.far_light),
             _ => None,
         };
         self.profiler.scope("draw", || {

@@ -927,3 +927,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   goes to the world as the weighted sum of bone_world * bone_transform * v; the skin data's own
   transform (skeleton root's parent to skin) is not applied to vertices (applying it put armour
   ~112 units off). 95% of skinned shapes rest exactly where their own bone nodes put them.
+- 2026-12-04: Owner: the door opened and the room showed, but walking in did nothing. Cause: the doorway's
+  sides were set from the camera, so the side test flipped with the camera and never saw a crossing.
+  Its sides now come from where the game puts a traveller coming back out (the far door's arrival
+  point).
