@@ -34,6 +34,8 @@ pub struct Sim {
     game: Game<'static>,
     /// The cells the game was last told are loaded.
     cells: Vec<GlobalFormId>,
+    /// Doors scripts opened (true) or closed since last taken.
+    swings: Vec<(GlobalFormId, bool)>,
 }
 
 impl Sim {
@@ -49,6 +51,7 @@ impl Sim {
         Ok(Sim {
             game,
             cells: Vec::new(),
+            swings: Vec::new(),
         })
     }
 
@@ -61,9 +64,20 @@ impl Sim {
             self.game.set_loaded_cells(loaded);
         }
         let ran = self.game.tick(seconds);
-        // Nothing shows messages or plays sounds yet.
-        self.game.drain_events();
+        // Doors scripts open or close swing; nothing shows messages or
+        // plays sounds yet.
+        for event in self.game.drain_events() {
+            if let Event::OpenStateChanged { target, open } = event {
+                self.swings.push((target, open));
+            }
+        }
         ran
+    }
+
+    /// Doors scripts opened (true) or closed since this was last asked,
+    /// oldest first.
+    pub fn take_swings(&mut self) -> std::vec::Drain<'_, (GlobalFormId, bool)> {
+        self.swings.drain(..)
     }
 
     /// The player uses `door`.

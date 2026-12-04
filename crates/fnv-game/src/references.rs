@@ -233,13 +233,21 @@ impl Game<'_> {
         }
     }
 
-    /// `SetOpenState`: open or close a reference that opens. False if it
-    /// does not open.
+    /// `SetOpenState`: open or close a reference that opens, reported as
+    /// [`crate::events::Event::OpenStateChanged`] when that changes it.
+    /// False if it does not open.
     pub fn set_open_state(&mut self, id: GlobalFormId, open: bool) -> bool {
-        if self.open_state(id) == OpenState::None {
+        let was = self.open_state(id);
+        if was == OpenState::None {
             return false;
         }
-        self.reference(id).map(|r| r.open = open).is_some()
+        if let Some(r) = self.reference(id) {
+            r.open = open;
+        }
+        if (was == OpenState::Open) != open {
+            self.emit(crate::events::Event::OpenStateChanged { target: id, open });
+        }
+        true
     }
 
     /// Number of references whose state has been read or changed.

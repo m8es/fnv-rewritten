@@ -1416,6 +1416,16 @@ impl App {
                     self.instant = Some(door);
                 }
             }
+            // Doors the scripts opened or closed swing.
+            if let Some(sim) = &mut self.sim {
+                for (door, open) in sim.take_swings() {
+                    if open {
+                        self.doors.open(&models, door);
+                    } else {
+                        self.doors.close(&models, door);
+                    }
+                }
+            }
             self.doors.advance(self.frame_seconds);
             // Cells that arrived start with their doors closed.
             self.doors.refresh();

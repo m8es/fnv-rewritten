@@ -1944,3 +1944,57 @@ fn identity_angles_and_essential_bases() {
         "no such reference"
     );
 }
+
+#[test]
+fn actor_states_notes_doors_and_karma() {
+    use crate::references::OpenState;
+    let (lo, t) = (activation_world(), tables());
+    let mut g = Game::new(&lo, &t).unwrap();
+    let id = GlobalFormId;
+
+    // Restrained and unconscious are actor states; a box is neither.
+    assert!(g.set_restrained(id(VICTIM), true) && g.set_unconscious(id(CORPSE), true));
+    assert!(g.actor(id(VICTIM)).unwrap().restrained);
+    assert!(!g.actor(id(VICTIM)).unwrap().unconscious);
+    assert!(g.actor(id(CORPSE)).unwrap().unconscious);
+    assert!(!g.set_restrained(id(BOX), true));
+
+    // A note is given once.
+    g.drain_events();
+    assert!(!g.has_note(id(0xB99)));
+    assert!(g.add_note(id(0xB99)) && !g.add_note(id(0xB99)));
+    assert!(g.has_note(id(0xB99)));
+    assert_eq!(
+        g.drain_events().collect::<Vec<_>>(),
+        [events::Event::NoteAdded { note: id(0xB99) }]
+    );
+
+    // Open state: the gate is placed open, the box closed; people do not
+    // open. Opening what is open already swings nothing.
+    assert_eq!(g.open_state(id(GATE)), OpenState::Open);
+    assert_eq!(g.open_state(id(BOX)), OpenState::Closed);
+    assert_eq!(g.open_state(id(VICTIM)), OpenState::None);
+    assert!(g.set_open_state(id(BOX), true) && !g.set_open_state(id(VICTIM), true));
+    assert_eq!(g.open_state(id(BOX)), OpenState::Open);
+    assert!(g.set_open_state(id(BOX), true));
+    assert_eq!(
+        g.drain_events().collect::<Vec<_>>(),
+        [events::Event::OpenStateChanged {
+            target: id(BOX),
+            open: true
+        }]
+    );
+
+    // Karma moves within -1000..1000 and is reported even at the limit.
+    let karma = crate::actor_values::index_of("Karma").unwrap();
+    assert!(g.reward_karma(50));
+    assert!(g.reward_karma(5000));
+    assert_eq!(g.actor_value(PLAYER_REF, karma), Some(1000.0));
+    assert!(g.reward_karma(10));
+    assert!(g.reward_karma(-2500));
+    assert_eq!(g.actor_value(PLAYER_REF, karma), Some(-1000.0));
+    assert_eq!(
+        g.drain_events().collect::<Vec<_>>(),
+        [50, 950, 0, -2000].map(|amount| events::Event::KarmaChanged { amount })
+    );
+}

@@ -1108,3 +1108,8 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   settings `iKarmaMin`/`iKarmaMax` (-1000/1000; named in the executable at 0x01050F7C/0x01050F88;
   `iKarmaChangeThreshold` 250 picks the big or small karma message); the message and sound come
   even when karma is already at its limit.
+- 2026-12-04: Doors scripts open or close (`SetOpenState`) swing in the viewer: the game reports
+  `Event::OpenStateChanged` only on a real change and the viewer plays the door's clip. Found
+  that the tests for restrained/unconscious, notes, open state and karma had not been added
+  (an edit's anchor no longer matched after formatting); added them now. Next: doors placed open
+  shown open when their cell loads.

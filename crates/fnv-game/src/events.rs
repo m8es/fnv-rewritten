@@ -70,6 +70,12 @@ pub enum Event {
     Locked {
         target: GlobalFormId,
     },
+    /// A script opened or closed a door, container, terminal or activator
+    /// (`SetOpenState`): the presentation plays its open or close swing.
+    OpenStateChanged {
+        target: GlobalFormId,
+        open: bool,
+    },
     /// The player's karma was rewarded (`RewardKarma`): the amount after
     /// the limits, shown as a message with the karma sound. Sent even
     /// when the karma is already at its limit, as in the original.
