@@ -145,6 +145,9 @@ pub struct Body {
     previous: Pose,
     /// For a kinematic body: where it is to be at the end of the step.
     target: Option<Pose>,
+    /// The inverse inertia in world space, rows; refreshed each sub-step
+    /// (a body turns little within one).
+    world_inverse_inertia: [V3; 3],
 }
 
 impl Body {
@@ -179,7 +182,27 @@ impl Body {
             gravity_factor: 1.0,
             previous: pose,
             target: None,
+            world_inverse_inertia: [[0.0; 3]; 3],
         }
+        .refreshed()
+    }
+
+    /// With its world-space inverse inertia brought up to date.
+    fn refreshed(mut self) -> Self {
+        self.refresh();
+        self
+    }
+
+    fn refresh(&mut self) {
+        // R · diag(inverse inertia) · Rᵀ.
+        let cols: [V3; 3] = std::array::from_fn(|i| rotate(self.pose.rotation, unit(i)));
+        self.world_inverse_inertia = std::array::from_fn(|r| {
+            std::array::from_fn(|c| {
+                (0..3)
+                    .map(|k| cols[k][r] * self.inverse_inertia[k] * cols[k][c])
+                    .sum()
+            })
+        });
     }
 
     pub fn is_kinematic(&self) -> bool {
@@ -188,13 +211,8 @@ impl Body {
 
     /// The inverse inertia applied to a world-space vector.
     fn inverse_inertia_times(&self, w: V3) -> V3 {
-        let local = rotate(conj(self.pose.rotation), w);
-        let scaled = [
-            local[0] * self.inverse_inertia[0],
-            local[1] * self.inverse_inertia[1],
-            local[2] * self.inverse_inertia[2],
-        ];
-        rotate(self.pose.rotation, scaled)
+        let m = &self.world_inverse_inertia;
+        [dot(m[0], w), dot(m[1], w), dot(m[2], w)]
     }
 
     /// Generalised inverse mass for a push along `n` at `r` from the
@@ -315,6 +333,7 @@ impl World {
                         b.velocity = add(b.velocity, scale(self.gravity, h * b.gravity_factor));
                         b.pose.position = add(b.pose.position, scale(b.velocity, h));
                         b.pose.rotation = turn(b.pose.rotation, scale(b.angular_velocity, h));
+                        b.refresh();
                     }
                 }
             }
