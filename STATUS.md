@@ -186,8 +186,11 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       (`fnv_world::scene::assemble_cell`, `fnv_stream::doors::DoorMotion`); in the viewer Enter swings
       the door open and goes through once it is open, and it closes behind (`--open-door SECONDS` for
       pictures). The Goodsprings house door swings inward (checked by where its leaf goes).
-- [ ] Doorways: exterior buildings hide their insides behind black geometry just past the door (the
-      open leaf disappears behind it). Find how it is marked in the meshes; the portal replaces it.
+- [ ] Doorways: there is no opening behind an exterior door. The building's wall continues about 8
+      units behind it, with the doorway painted black in its texture (found by casting a ray through the
+      Goodsprings house door: it hits the door, then `nv_prospectorsaloon.nif`'s main wall). So the
+      portal must replace that patch of wall, not look through it: mark the opening from the door
+      leaf's rest bounds, clear depth there, draw the interior through it, then the door and frame.
 - [ ] Door-to-door transform: where an interior sits relative to the outside door (its door's
       position and rotation mapped onto the outside door, facing back), checked on real doors.
 - [ ] Portal: draw the interior through the open doorway with its own lighting and fog, clipped to
@@ -861,3 +864,6 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   and crosses when open. Seen on the Goodsprings house door: the leaf turns inward and vanishes behind
   black geometry the building has just inside the doorway (the original never shows it open: its
   exterior doors load a new cell instead), which the portal step has to deal with.
+- 2026-12-04: Exterior doors sit on solid walls: behind the Goodsprings house door (a door of the
+  Prospector Saloon building) the saloon mesh's wall continues 8 units back with a black-painted
+  doorway in its texture; there is no hole to look through.
