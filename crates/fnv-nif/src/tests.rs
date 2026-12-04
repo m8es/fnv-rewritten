@@ -756,3 +756,41 @@ fn skinned_shapes_follow_their_bones() {
     let p = pose(&moved, 1);
     assert!((p[0] + 10.0).abs() < 1e-4 && p[1].abs() < 1e-4, "{p:?}");
 }
+
+#[test]
+fn posing_blends_bones_by_weight() {
+    use crate::skin::{posed, SkinBinding};
+    let shift = |x: f32| Xf {
+        t: [x, 0.0, 0.0],
+        ..Xf::IDENTITY
+    };
+    let batch = Batch {
+        positions: vec![[1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [5.0, 0.0, 0.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        skin: Some(SkinBinding {
+            bones: vec!["a".into(), "b".into()],
+            // Bone b's offset turns 90° about Z, so its normal and
+            // position turn too.
+            offsets: vec![
+                Xf::IDENTITY,
+                Xf {
+                    m: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                    t: [0.0; 3],
+                },
+            ],
+            indices: vec![[0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0]],
+            weights: vec![[1.0, 0.0, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0], [0.0; 4]],
+        }),
+        ..Batch::default()
+    };
+    let out = posed(&batch, &[shift(10.0), shift(20.0)]).unwrap();
+    assert_eq!(out.positions[0], [11.0, 2.0, 3.0]);
+    // Half of (11, 2, 3) and half of (-2 + 20, 1, 3).
+    assert_eq!(out.positions[1], [14.5, 1.5, 3.0]);
+    // No bone moves it.
+    assert_eq!(out.positions[2], [5.0, 0.0, 0.0]);
+    assert_eq!(out.normals[1], [0.0, 0.0, 1.0]);
+    // Wrong bone count, or no binding at all.
+    assert!(posed(&batch, &[shift(1.0)]).is_none());
+    assert!(posed(&Batch::default(), &[]).is_none());
+}

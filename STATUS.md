@@ -241,7 +241,17 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          (upper body, hands) for men and women, hair and eyes lists; `Npc` skeleton, hair (+ length,
          colour), eyes, head parts, `is_female`; `Armor` worn models for men (`MODL`) and women
          (`MOD3`) and ground models (`MOD2`/`MOD4`). Game data: 4,214 NPCs name a skeleton, 2,969
-         hair, 1,098 are women; 474 armours have a worn model. Next: assemble.
+         hair, 1,098 are women; 474 armours have a worn model.
+         Assembly done: `fnv_world::actor::appearance` resolves a character (templates followed per
+         flag, levelled-list templates by their first entry) to skeleton, sex, height and part
+         meshes (race body and head unless armour covers the slot, `HDPT` head parts, `HAIR`,
+         worn armour: first per slot in inventory order); cells place `ACHR`s as those parts posed
+         at rest on the skeleton (`fnv_nif::skin::posed`, shared by every character on the same
+         skeleton). Game data: all 4,220 characters resolve, no part mesh missing, 1,797 of 1,864
+         skinned shapes bind (the rest name bones the human skeleton lacks: DLC bodies, a few
+         heads); the saloon shows its 2 enabled characters. Next: picture in the cloud (fetch
+         character meshes), eye textures (`EYES` `ICON`), hair colour, FaceGen head morphs,
+         the best armour equipped and levelled items, creatures (`CREA` model lists).
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.
@@ -932,3 +942,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   sides were set from the camera, so the side test flipped with the camera and never saw a crossing.
   Its sides now come from where the game puts a traveller coming back out (the far door's arrival
   point).
+- 2026-12-04: Characters assembled from their records (`fnv_world::actor`) and placed in cells posed
+  at rest. Characters made from levelled lists name `marker_creature.nif` as their own skeleton:
+  their appearance comes from the list's characters. Biped slot numbering confirmed (0 head, 1 hair,
+  2 upper body, 3/4 hands ... 19). Many placed characters start disabled (the saloon: 2 of 8 shown).

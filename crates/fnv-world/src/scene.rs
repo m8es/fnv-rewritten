@@ -4,6 +4,7 @@ use crate::animated::AnimatedMesh;
 use crate::transform::Placement;
 use crate::CellIndex;
 use fnv_esm::{GlobalFormId, LoadOrder, RecordType};
+use fnv_nif::skin::Skeleton;
 use fnv_nif::Batch;
 use fnv_records::{BaseObject, Placed};
 use fnv_vfs::Vfs;
@@ -18,6 +19,8 @@ pub struct AssemblyStats {
     pub skipped_no_model: usize,
     /// Editor markers (see [`is_marker`]): placed, but never drawn.
     pub skipped_markers: usize,
+    /// Characters (`ACHR`) placed, each drawn from several meshes.
+    pub actors: usize,
     pub missing_meshes: Vec<String>,
     pub broken_meshes: Vec<String>,
 }
@@ -88,6 +91,10 @@ pub struct MeshCache {
     /// Meshes with moving parts, split (see [`AnimatedMesh`]); `None` for
     /// one that has no clips moving geometry, or is missing or broken.
     animated: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<AnimatedMesh>>>>,
+    /// Skeletons by path.
+    skeletons: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Skeleton>>>>,
+    /// Skinned meshes posed at rest on a skeleton, by "mesh|skeleton".
+    posed: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Vec<Batch>>>>>,
 }
 
 impl MeshCache {
@@ -136,6 +143,55 @@ impl MeshCache {
             .and_then(AnimatedMesh::new)
             .map(std::sync::Arc::new);
         lock().entry(key).or_insert(loaded).clone()
+    }
+
+    /// The skeleton at `path`; `None` if it is missing or broken.
+    pub fn skeleton(&self, vfs: &Vfs, path: &str) -> Option<std::sync::Arc<Skeleton>> {
+        let key = path.to_ascii_lowercase();
+        let lock = || self.skeletons.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(hit) = lock().get(&key) {
+            return hit.clone();
+        }
+        let loaded = vfs
+            .read(&key)
+            .ok()
+            .flatten()
+            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
+            .map(|nif| std::sync::Arc::new(Skeleton::new(&nif)));
+        lock().entry(key).or_insert(loaded).clone()
+    }
+
+    /// The mesh at `path` with its skinned batches posed at rest on the
+    /// skeleton at `skeleton` (batches that are not skinned, or name a
+    /// bone the skeleton lacks, as stored). The same for every character
+    /// on that skeleton, so they share it.
+    pub fn get_posed(
+        &self,
+        vfs: &Vfs,
+        path: &str,
+        skeleton: &str,
+        stats: &mut AssemblyStats,
+    ) -> Option<std::sync::Arc<Vec<Batch>>> {
+        let key = format!("{}|{}", path, skeleton).to_ascii_lowercase();
+        let lock = || self.posed.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(hit) = lock().get(&key) {
+            return hit.clone();
+        }
+        let mesh = self.get(vfs, path, stats)?;
+        let bones = self.skeleton(vfs, skeleton);
+        let loaded = std::sync::Arc::new(
+            mesh.iter()
+                .map(|b| {
+                    let rest = bones
+                        .as_ref()
+                        .zip(b.skin.as_ref())
+                        .and_then(|(s, skin)| s.bind(skin));
+                    rest.and_then(|rest| fnv_nif::skin::posed(b, &rest))
+                        .unwrap_or_else(|| b.clone())
+                })
+                .collect::<Vec<_>>(),
+        );
+        lock().entry(key).or_insert(Some(loaded)).clone()
     }
 }
 
@@ -216,6 +272,17 @@ pub fn assemble_cell(
     };
     for &(reference, loc) in index.refs(cell) {
         stats.references += 1;
+        if let Some((look, placement)) = resolve_actor(lo, loc, &mut stats)? {
+            let skeleton = look.skeleton.to_ascii_lowercase();
+            for part in &look.parts {
+                let path = part.to_ascii_lowercase();
+                if let Some(mesh) = cache.get_posed(vfs, &path, &skeleton, &mut stats) {
+                    add(format!("{path}|{skeleton}"), &path, mesh, placement);
+                }
+            }
+            stats.actors += 1;
+            continue;
+        }
         let Some(found) = resolve(lo, loc, &mut stats)? else {
             continue;
         };
@@ -322,6 +389,38 @@ fn resolve(
         placement: Placement::new(placed.position, placed.rotation, placed.scale, actor),
         kind: base.record_type(),
     }))
+}
+
+/// A placed character's appearance and placement (its height on top of
+/// the reference's scale), or `None` if the reference is not a placed
+/// character (`ACHR`) or draws nothing.
+fn resolve_actor(
+    lo: &LoadOrder,
+    loc: fnv_esm::load_order::RecordLocation,
+    stats: &mut AssemblyStats,
+) -> fnv_esm::Result<Option<(crate::actor::Appearance, Placement)>> {
+    let (owner, rec) = lo.record_at(loc)?;
+    if rec.record_type() != RecordType::Achr {
+        return Ok(None);
+    }
+    let placed = Placed::parse(&rec, owner)?;
+    let Some(base) = placed.base else {
+        return Ok(None);
+    };
+    if placed.deleted || placed.initially_disabled {
+        stats.skipped_disabled += 1;
+        return Ok(None);
+    }
+    let Some(look) = crate::actor::appearance(lo, base)? else {
+        return Ok(None);
+    };
+    let placement = Placement::new(
+        placed.position,
+        placed.rotation,
+        placed.scale * look.height,
+        true,
+    );
+    Ok(Some((look, placement)))
 }
 
 /// A light placed in a cell.

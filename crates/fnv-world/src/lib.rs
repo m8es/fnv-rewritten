@@ -14,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod actor;
 pub mod animated;
 pub mod portal;
 pub mod scene;

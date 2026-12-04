@@ -88,7 +88,7 @@ impl Xf {
     }
 
     /// Direction (no translation), renormalised so scaling doesn't change length.
-    fn dir(&self, v: [f32; 3]) -> [f32; 3] {
+    pub(crate) fn dir(&self, v: [f32; 3]) -> [f32; 3] {
         let m = &self.m;
         let d = [
             m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],

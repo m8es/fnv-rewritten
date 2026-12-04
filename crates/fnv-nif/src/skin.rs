@@ -327,3 +327,59 @@ impl Skeleton {
         self.bones.is_empty()
     }
 }
+
+/// A skinned batch posed on the CPU: `bones` are the transforms of its
+/// binding's bones in the model's space (in the binding's order, as
+/// [`Skeleton::bind`] gives them at rest). Each vertex is carried by the
+/// weighted sum of its bones' transforms (linear blending, as the game's
+/// skinning shaders do); a vertex no bone moves stays where it is. `None`
+/// for a batch without a binding or with the wrong number of bones.
+///
+/// For posing a few things once (a character standing at rest); moving
+/// characters are posed on the GPU every frame.
+pub fn posed(batch: &crate::Batch, bones: &[Xf]) -> Option<crate::Batch> {
+    let skin = batch.skin.as_ref()?;
+    if bones.len() != skin.offsets.len() {
+        return None;
+    }
+    let palette: Vec<Xf> = bones
+        .iter()
+        .zip(&skin.offsets)
+        .map(|(bone, offset)| bone.then(offset))
+        .collect();
+    let mut out = batch.clone();
+    let vertices = out.positions.len();
+    for v in 0..vertices {
+        let (Some(idx), Some(wts)) = (skin.indices.get(v), skin.weights.get(v)) else {
+            continue;
+        };
+        let mut blend = Xf {
+            m: [[0.0; 3]; 3],
+            t: [0.0; 3],
+        };
+        let mut total = 0.0;
+        for (&i, &w) in idx.iter().zip(wts) {
+            let Some(p) = palette.get(i as usize).filter(|_| w > 0.0) else {
+                continue;
+            };
+            total += w;
+            for r in 0..3 {
+                for c in 0..3 {
+                    blend.m[r][c] += w * p.m[r][c];
+                }
+                blend.t[r] += w * p.t[r];
+            }
+        }
+        if total <= 0.0 {
+            continue;
+        }
+        let pos = &mut out.positions[v];
+        *pos = blend.point(*pos);
+        for list in [&mut out.normals, &mut out.tangents, &mut out.bitangents] {
+            if let Some(d) = list.get_mut(v) {
+                *d = blend.dir(*d);
+            }
+        }
+    }
+    Some(out)
+}

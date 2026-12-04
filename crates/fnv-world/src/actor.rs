@@ -1,0 +1,257 @@
+//! What a character looks like: the meshes an `NPC_` is drawn from.
+//!
+//! A character stands on its skeleton (the `NPC_` `MODL`) and is made of
+//! its race's body (upper body and both hands) and head parts (head,
+//! ears, mouth, teeth, tongue, eyes), its own extra head parts (`PNAM`,
+//! each an `HDPT` with a model: beards, brows), its hair (a `HAIR` with a
+//! model) and what it wears. Men and women take the race's and the
+//! armour's models for their sex.
+//!
+//! Worn armour covers biped slots (`ARMO` biped flags, one bit per slot:
+//! 0 head, 1 hair, 2 upper body, 3 left hand, 4 right hand, 5 weapon,
+//! 6 Pip-Boy, 7 backpack, 8 necklace, 9 headband, 10 hat, 11 glasses,
+//! 12 nose ring, 13 earrings, 14 mask, 15 choker, 16 mouth, 17–19 body
+//! add-ons). A covered body slot is not drawn from the race: the armour's
+//! mesh brings its own skin. Covering the head hides the head parts and
+//! the character's own head parts; covering the hair hides the hair.
+//!
+//! A character can take parts of itself from a template (`TPLT`), as its
+//! `ACBS` template flags say: bit 0 "traits" (race, sex, hair, eyes, head
+//! parts, height), bit 6 "model" (the skeleton), bit 8 "inventory". A
+//! template is another `NPC_` (followed in turn) or a levelled list of
+//! characters (`LVLN`: `LVLO` entries of 12 bytes, level (i16), 2
+//! padding, form, count (i16), 2 padding). The game picks from a list by
+//! the player's level when the character is made; until characters are
+//! made that way, the list's first character stands in (characters made
+//! from lists name `marker_creature.nif` as their own skeleton, so their
+//! own values are no use).
+//!
+//! What is worn here is the inventory's armour, the first item for each
+//! slot in inventory order; the game equips the best armour it carries
+//! and resolves levelled items, which comes with the inventory system.
+
+use fnv_esm::{GlobalFormId, LoadOrder, RecordType};
+use fnv_records::{Armor, BaseObject, Npc, Race};
+
+/// Biped slot bits of worn armour.
+pub mod slot {
+    pub const HEAD: u32 = 1 << 0;
+    pub const HAIR: u32 = 1 << 1;
+    pub const UPPER_BODY: u32 = 1 << 2;
+    pub const LEFT_HAND: u32 = 1 << 3;
+    pub const RIGHT_HAND: u32 = 1 << 4;
+}
+
+/// `ACBS` template flag bits: which parts come from the template.
+mod template {
+    pub const TRAITS: u16 = 1 << 0;
+    pub const MODEL: u16 = 1 << 6;
+    pub const INVENTORY: u16 = 1 << 8;
+}
+
+/// How many templates are followed before giving up (the game's data
+/// chains a few at most; a loop must not hang).
+const MAX_TEMPLATES: usize = 8;
+
+/// The skeleton every character uses when it names none.
+pub const DEFAULT_SKELETON: &str = "meshes\\characters\\_male\\skeleton.nif";
+
+/// The meshes a character is drawn from, as VFS paths (`meshes\...`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Appearance {
+    pub skeleton: String,
+    pub female: bool,
+    /// Body, head, hair and worn meshes, in that order.
+    pub parts: Vec<String>,
+    /// Hair colour, sRGB.
+    pub hair_color: [u8; 3],
+    /// The character's height (from its traits): a scale on top of the
+    /// reference's own.
+    pub height: f32,
+    /// Biped slots its worn armour covers.
+    pub covered: u32,
+}
+
+/// Where a character takes each part of itself from.
+struct Sources {
+    traits: Npc,
+    model: Npc,
+    inventory: Npc,
+}
+
+/// The `NPC_` record `id`, or `None` if it is not one.
+fn npc(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<Npc>> {
+    match lo.get(id)? {
+        Some((owner, rec)) if rec.record_type() == RecordType::Npc => {
+            Ok(Some(Npc::parse(&rec, owner)?))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The character a template stands for: the `NPC_` itself, or a
+/// levelled list's first character (lists within lists followed).
+fn template_npc(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<Npc>> {
+    let mut at = id;
+    for _ in 0..MAX_TEMPLATES {
+        let Some((owner, rec)) = lo.get(at)? else {
+            return Ok(None);
+        };
+        match rec.record_type() {
+            RecordType::Npc => return Ok(Some(Npc::parse(&rec, owner)?)),
+            RecordType::Lvln => {
+                let first = rec
+                    .subrecords()?
+                    .into_iter()
+                    .find(|s| &s.sig.0 == b"LVLO" && s.data.len() >= 8)
+                    .and_then(|s| s.data.get(4..8).map(|b| [b[0], b[1], b[2], b[3]]));
+                match first {
+                    Some(b) => at = owner.resolve(fnv_esm::FormId(u32::from_le_bytes(b))),
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+/// Follows `start`'s templates for each template-flag bit.
+fn sources(lo: &LoadOrder, start: Npc) -> fnv_esm::Result<Sources> {
+    let follow = |bit: u16| -> fnv_esm::Result<Npc> {
+        let mut at = start.clone();
+        for _ in 0..MAX_TEMPLATES {
+            if at.common.template_flags & bit == 0 {
+                break;
+            }
+            match at
+                .common
+                .template
+                .map(|t| template_npc(lo, t))
+                .transpose()?
+                .flatten()
+            {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        Ok(at)
+    };
+    Ok(Sources {
+        traits: follow(template::TRAITS)?,
+        model: follow(template::MODEL)?,
+        inventory: follow(template::INVENTORY)?,
+    })
+}
+
+/// A model path as the VFS names it.
+fn mesh(model: Option<&str>) -> Option<String> {
+    BaseObject {
+        model: model.map(str::to_string),
+        ..Default::default()
+    }
+    .mesh_path()
+}
+
+/// The model of a record that has one (`HAIR`, `HDPT`).
+fn model_of(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<String>> {
+    let Some((owner, rec)) = lo.get(id)? else {
+        return Ok(None);
+    };
+    Ok(BaseObject::parse(&rec, owner)?.mesh_path())
+}
+
+/// What the character `id` (an `NPC_`) looks like; `None` for any other
+/// record or a missing one.
+pub fn appearance(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<Appearance>> {
+    let Some(start) = npc(lo, id)? else {
+        return Ok(None);
+    };
+    let Sources {
+        traits,
+        model,
+        inventory,
+    } = sources(lo, start)?;
+    let female = traits.is_female();
+    let sex = usize::from(female);
+
+    // Worn armour: the first per slot.
+    let mut covered = 0u32;
+    let mut worn = Vec::new();
+    for &(item, count) in &inventory.common.inventory {
+        if count <= 0 {
+            continue;
+        }
+        let Some((owner, rec)) = lo.get(item)? else {
+            continue;
+        };
+        if rec.record_type() != RecordType::Armo {
+            continue;
+        }
+        let armor = Armor::parse(&rec, owner)?;
+        let slots = armor.biped_slots;
+        if slots == 0 || slots & covered != 0 {
+            continue;
+        }
+        let model = if female {
+            armor.female_model.as_deref().or(armor.model.as_deref())
+        } else {
+            armor.model.as_deref()
+        };
+        if let Some(path) = mesh(model) {
+            covered |= slots;
+            worn.push(path);
+        }
+    }
+
+    let race = match traits.race {
+        Some(r) => match lo.get(r)? {
+            Some((owner, rec)) if rec.record_type() == RecordType::Race => {
+                Some(Race::parse(&rec, owner)?)
+            }
+            _ => None,
+        },
+        None => None,
+    };
+    let mut parts = Vec::new();
+    if let Some(race) = &race {
+        let body = &race.body[sex];
+        for (i, bit) in [slot::UPPER_BODY, slot::LEFT_HAND, slot::RIGHT_HAND]
+            .into_iter()
+            .enumerate()
+        {
+            if covered & bit == 0 {
+                parts.extend(mesh(body[i].as_deref()));
+            }
+        }
+        if covered & slot::HEAD == 0 {
+            parts.extend(race.head[sex].iter().filter_map(|m| mesh(m.as_deref())));
+        }
+    }
+    if covered & slot::HEAD == 0 {
+        for &part in &traits.head_parts {
+            parts.extend(model_of(lo, part)?);
+        }
+    }
+    if covered & (slot::HEAD | slot::HAIR) == 0 {
+        if let Some(hair) = traits.hair {
+            parts.extend(model_of(lo, hair)?);
+        }
+    }
+    parts.extend(worn);
+
+    let skeleton = mesh(model.skeleton.as_deref()).unwrap_or_else(|| DEFAULT_SKELETON.into());
+    let height = if traits.height > 0.0 && traits.height.is_finite() {
+        traits.height
+    } else {
+        1.0
+    };
+    Ok(Some(Appearance {
+        skeleton,
+        female,
+        parts,
+        hair_color: traits.hair_color,
+        height,
+        covered,
+    }))
+}

@@ -302,4 +302,81 @@ fn indexes_the_game_and_assembles_cells() {
     for b in &batches {
         assert!(b.positions.iter().flatten().all(|v| v.is_finite()));
     }
+
+    // Characters: every NPC_ resolves to a skeleton and parts; nearly all
+    // part meshes exist, and their skinned shapes bind to the skeleton.
+    let (mut npcs, mut parts, mut missing, mut skinned, mut bound) = (0, 0, 0, 0, 0);
+    let mut missing_paths = std::collections::BTreeSet::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut unbound = std::collections::BTreeMap::new();
+    let mut unbound_parts = std::collections::BTreeSet::new();
+    let mut stats = scene::AssemblyStats::default();
+    for id in lo.form_ids() {
+        let Some(look) = fnv_world::actor::appearance(&lo, id).unwrap() else {
+            continue;
+        };
+        npcs += 1;
+        parts += look.parts.len();
+        let skeleton = cache.skeleton(&vfs, &look.skeleton);
+        for part in &look.parts {
+            if !seen.insert((
+                part.to_ascii_lowercase(),
+                look.skeleton.to_ascii_lowercase(),
+            )) {
+                continue;
+            }
+            let Some(mesh) = cache.get(&vfs, part, &mut stats) else {
+                missing += 1;
+                missing_paths.insert(part.to_ascii_lowercase());
+                continue;
+            };
+            for b in mesh.iter().filter_map(|b| b.skin.as_ref()) {
+                skinned += 1;
+                let ok = skeleton.as_ref().and_then(|s| s.bind(b)).is_some();
+                bound += ok as usize;
+                if !ok {
+                    let lacking: Vec<&String> = b
+                        .bones
+                        .iter()
+                        .filter(|n| skeleton.as_ref().is_none_or(|s| s.bone(n).is_none()))
+                        .collect();
+                    *unbound.entry(format!("{lacking:?}")).or_insert(0usize) += 1;
+                    unbound_parts.insert(format!("{part} on {}", look.skeleton));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{npcs} characters, {parts} parts; {} distinct part/skeleton pairs, {missing} missing; {bound} of {skinned} skinned shapes bind to their skeleton",
+        seen.len()
+    );
+    eprintln!(
+        "missing: {:?}",
+        missing_paths.iter().take(20).collect::<Vec<_>>()
+    );
+    eprintln!("bones lacking: {unbound:?}");
+    eprintln!(
+        "unbound parts: {:?}",
+        unbound_parts.iter().take(30).collect::<Vec<_>>()
+    );
+    assert!(npcs > 4000);
+    assert!(missing * 50 < seen.len(), "under 2% of part meshes missing");
+    assert!(bound * 100 >= skinned * 95, "95% of skinned parts bind");
+
+    // The Prospector Saloon's people are placed and drawn.
+    let saloon_scene = scene::assemble_cell(&lo, &idx, &vfs, &cache, saloon).unwrap();
+    eprintln!(
+        "Prospector Saloon: {} characters",
+        saloon_scene.stats.actors
+    );
+    assert!(saloon_scene.stats.actors >= 2);
+    for &(_, loc) in idx.refs(saloon) {
+        let (owner, rec) = lo.record_at(loc).unwrap();
+        if rec.record_type() != fnv_esm::RecordType::Achr {
+            continue;
+        }
+        let placed = fnv_records::Placed::parse(&rec, owner).unwrap();
+        let look = fnv_world::actor::appearance(&lo, placed.base.unwrap()).unwrap();
+        eprintln!("  {:?}", look);
+    }
 }

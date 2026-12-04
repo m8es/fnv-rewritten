@@ -572,3 +572,152 @@ fn doors_line_up_the_far_side_with_the_near_side() {
         assert!(close(by_matrix, link.point(p)));
     }
 }
+
+fn acbs(flags: u32, template_flags: u16) -> Vec<u8> {
+    let mut d = flags.to_le_bytes().to_vec();
+    d.extend_from_slice(&[0; 18]);
+    d.extend_from_slice(&template_flags.to_le_bytes());
+    sub(b"ACBS", &d)
+}
+
+fn cnto(item: u32) -> Vec<u8> {
+    let mut d = item.to_le_bytes().to_vec();
+    d.extend_from_slice(&1i32.to_le_bytes());
+    sub(b"CNTO", &d)
+}
+
+fn armo(id: u32, slots: u32, male: &str, female: &str) -> Vec<u8> {
+    let mut bmdt = slots.to_le_bytes().to_vec();
+    bmdt.extend_from_slice(&[0; 4]);
+    let mut body = sub(b"BMDT", &bmdt);
+    body.extend(sub(b"MODL", format!("{male}\0").as_bytes()));
+    body.extend(sub(b"MOD3", format!("{female}\0").as_bytes()));
+    record(b"ARMO", id, &body)
+}
+
+/// A race 0x400 (men: head, upper body, both hands; women: head and
+/// upper body), hair 0x410, armours 0x420 (upper body) and 0x421 (head
+/// and hair), and characters: 0x500 a man in 0x420; 0x501 a woman taking
+/// her traits and inventory from 0x500; 0x502 a woman in 0x421 whose
+/// template is herself (a loop).
+fn people() -> Plugin {
+    let mut f = header(&[]);
+    let mut race = sub(b"EDID", b"Human\0");
+    race.extend(sub(b"NAM0", &[]));
+    for (sex, head) in [(b"MNAM", "Head.nif"), (b"FNAM", "FemaleHead.nif")] {
+        race.extend(sub(sex, &[]));
+        race.extend(sub(b"INDX", &0u32.to_le_bytes()));
+        race.extend(sub(b"MODL", format!("{head}\0").as_bytes()));
+    }
+    race.extend(sub(b"NAM1", &[]));
+    race.extend(sub(b"MNAM", &[]));
+    for (i, part) in ["Body.nif", "LeftHand.nif", "RightHand.nif"]
+        .iter()
+        .enumerate()
+    {
+        race.extend(sub(b"INDX", &(i as u32).to_le_bytes()));
+        race.extend(sub(b"MODL", format!("{part}\0").as_bytes()));
+    }
+    race.extend(sub(b"FNAM", &[]));
+    race.extend(sub(b"INDX", &0u32.to_le_bytes()));
+    race.extend(sub(b"MODL", b"FemaleBody.nif\0"));
+    let mut records = record(b"RACE", 0x400, &race);
+    records.extend(record(b"HAIR", 0x410, &sub(b"MODL", b"Hair\\Short.nif\0")));
+    records.extend(armo(
+        0x420,
+        1 << 2,
+        "Armor\\Vest.nif",
+        "Armor\\FemaleVest.nif",
+    ));
+    records.extend(armo(
+        0x421,
+        0b11,
+        "Armor\\Helmet.nif",
+        "Armor\\FemaleHelmet.nif",
+    ));
+
+    let mut man = acbs(0, 0);
+    man.extend(sub(b"MODL", b"Characters\\_Male\\Skeleton.nif\0"));
+    man.extend(sub(b"RNAM", &0x400u32.to_le_bytes()));
+    man.extend(sub(b"HNAM", &0x410u32.to_le_bytes()));
+    man.extend(sub(b"HCLR", &[10, 20, 30, 0]));
+    man.extend(sub(b"NAM6", &1.25f32.to_le_bytes()));
+    man.extend(cnto(0x420));
+    records.extend(record(b"NPC_", 0x500, &man));
+
+    let mut copy = acbs(1, 1 | 1 << 8);
+    copy.extend(sub(b"TPLT", &0x500u32.to_le_bytes()));
+    copy.extend(sub(b"RNAM", &0x400u32.to_le_bytes()));
+    records.extend(record(b"NPC_", 0x501, &copy));
+
+    let mut woman = acbs(1, 1);
+    woman.extend(sub(b"TPLT", &0x502u32.to_le_bytes()));
+    woman.extend(sub(b"RNAM", &0x400u32.to_le_bytes()));
+    woman.extend(sub(b"HNAM", &0x410u32.to_le_bytes()));
+    // Worn twice: the second is skipped, its slots are taken.
+    woman.extend(cnto(0x421));
+    woman.extend(cnto(0x421));
+    records.extend(record(b"NPC_", 0x502, &woman));
+    // 0x503 takes its skeleton from a levelled list 0x600 whose first
+    // entry is 0x500.
+    let mut lvlo = 1i16.to_le_bytes().to_vec();
+    lvlo.extend_from_slice(&[0; 2]);
+    lvlo.extend_from_slice(&0x500u32.to_le_bytes());
+    lvlo.extend_from_slice(&1i16.to_le_bytes());
+    lvlo.extend_from_slice(&[0; 2]);
+    records.extend(record(b"LVLN", 0x600, &sub(b"LVLO", &lvlo)));
+    let mut listed = acbs(0, 1 << 6);
+    listed.extend(sub(b"TPLT", &0x600u32.to_le_bytes()));
+    listed.extend(sub(b"MODL", b"marker_creature.nif\0"));
+    records.extend(record(b"NPC_", 0x503, &listed));
+    f.extend(group(0, 0, &records));
+    Plugin::from_bytes(f).unwrap()
+}
+
+#[test]
+fn characters_are_drawn_from_race_hair_and_worn_armour() {
+    use crate::actor::{appearance, DEFAULT_SKELETON};
+    let mut lo = LoadOrder::new();
+    lo.add("People.esm", people()).unwrap();
+    let look = |id| appearance(&lo, GlobalFormId(id)).unwrap().unwrap();
+
+    let man = look(0x500);
+    assert!(!man.female);
+    assert_eq!(man.skeleton, "meshes\\Characters\\_Male\\Skeleton.nif");
+    // The vest covers the upper body: the race's is not drawn.
+    assert_eq!(
+        man.parts,
+        [
+            "meshes\\LeftHand.nif",
+            "meshes\\RightHand.nif",
+            "meshes\\Head.nif",
+            "meshes\\Hair\\Short.nif",
+            "meshes\\Armor\\Vest.nif",
+        ]
+    );
+    assert_eq!(man.hair_color, [10, 20, 30]);
+    assert_eq!(man.height, 1.25);
+    assert_eq!(man.covered, crate::actor::slot::UPPER_BODY);
+
+    // Traits and inventory from the man; her own flag says woman, but
+    // sex is a trait. No skeleton of her own: the default.
+    let copy = look(0x501);
+    assert_eq!(copy.parts, man.parts);
+    assert!(!copy.female);
+    assert_eq!(copy.skeleton, DEFAULT_SKELETON);
+
+    // The helmet hides head and hair; a woman's body and the women's
+    // armour model; her template loop ends.
+    let woman = look(0x502);
+    assert!(woman.female);
+    assert_eq!(
+        woman.parts,
+        ["meshes\\FemaleBody.nif", "meshes\\Armor\\FemaleHelmet.nif"]
+    );
+
+    assert_eq!(look(0x503).skeleton, man.skeleton);
+
+    // Not a character.
+    assert!(appearance(&lo, GlobalFormId(0x400)).unwrap().is_none());
+    assert!(appearance(&lo, GlobalFormId(0x999)).unwrap().is_none());
+}
