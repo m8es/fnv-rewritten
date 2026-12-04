@@ -135,6 +135,16 @@ to reach them.
       on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding. (Terrain
       batches are no longer a CPU cost on this path: a batch is a 20-byte command. A splat shader would
       cut GPU overdraw of blended layers and waits for a measurement on the owner's GPU.)
+- [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form
+      ID as 32 bits whose top byte is an index into their own master list, and scripts, the console,
+      NVSE (`GetModIndex`, `BuildRef`, form IDs as numbers) and saves all see that layout. Plan: inside
+      the engine, a wider form ID (plugin index u16 + 24-bit object) everywhere `GlobalFormId` is
+      used now (one type, so it is one change plus storage); plugins 00–FD keep their exact
+      original IDs, so every script and save behaves as in the game; plugins past that get
+      script-visible IDs from the runtime range through a mapping table kept in the engine's own
+      save data (a mod that does arithmetic on mod indices past 255 is the only thing that cannot
+      be exact). Each plugin's own master list stays at most 255 (its file format). Do it before
+      saves exist, since it changes what they store.
 - [ ] Large-mods track (docs/mods.md): `fnvtool commands` over any load order including extender opcodes
       (names for NVSE/JIP LN/JohnnyGuitar/ShowOff opcodes from their public documentation), so the missing
       commands of TTW, The Frontier and New California are measured; NVSE language features (`while`,
