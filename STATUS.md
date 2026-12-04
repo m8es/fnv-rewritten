@@ -106,15 +106,15 @@ to reach them.
 - [x] Lights, step 4: screen tiles (`fnv_render::lights`, 16 x 9): each tile has a bit mask of the
       lights whose reach can touch it, worked out on the CPU, and a pixel only evaluates those. Same
       picture; lavapipe frame 581 ms -> 477 ms (422 ms without any lights).
-- [ ] Light attenuation, where to look: the curve is not in the executable's code (the reference sources
-      only set shader constants); it is in the game's compiled shaders (`Data\Shaders\shaderpackage*.sdp`
-      on the owner's PC). Reading those (DirectX 9 shader bytecode) for the formula is the way to settle
-      it; needs the file staged from the PC.
-- [ ] Lights, next: the attenuation is provisional (full at the light, fading with the square of the
-      distance to zero at the radius; to be checked against the original's shaders), the falloff
-      exponent, flicker and pulse are unused; depth slices for the tiles (clusters) and more than 64
-      lights a frame;
-      the light at night only (exterior lamps follow the time of day in the original? to establish);
+- [x] Light attenuation settled from the game's own compiled shaders (one shader package staged from the
+      owner's PC and disassembled outside the repository): per point light, `1 - saturate(|L / radius|^2)`
+      times `saturate(N . L)` times the light's colour, which is what the renderer already did. The
+      lighting shaders of that package take one directional light and up to three point lights per
+      surface, and do not read the record's falloff exponent.
+- [ ] Lights, next: flicker and pulse; how the original picks the few lights each object gets (it is
+      limited to three point lights per surface in the shaders read; we light with every light in
+      reach, which can be brighter where many overlap: an optional faithful cap); depth slices for the
+      tiles (clusters) and more than 64 lights a frame; whether exterior lamps follow the time of day;
       specular from point lights; then shadows.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
@@ -774,3 +774,5 @@ to reach them.
 - 2026-12-03: `meshview --cell` carries the cell's lights too. Looked at Goodsprings at 22:00 on the cloud
   data: the saloon front and the houses are lit warmly by their lamps against the dark terrain, nothing
   blown out. Interiors cannot be judged here (most interior meshes are not in the cloud copy).
+- 2026-12-04: Point-light attenuation confirmed from the game's shaders (`.sdp`: a list of named compiled
+  DirectX 9 shaders, each with a constant table naming its inputs, e.g. PSLightPosition, PSLightColor).

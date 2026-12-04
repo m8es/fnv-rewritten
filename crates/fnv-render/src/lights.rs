@@ -23,10 +23,14 @@ use glam::{Mat4, Vec3};
 /// A light placed in the world that shines in every direction.
 ///
 /// Its light is full at the light and fades with the square of the
-/// distance to nothing at `radius`. That curve is *provisional*: it is
-/// how the original's shaders are commonly described, and has not been
-/// checked against them yet; the light record's falloff exponent and its
-/// flicker and pulse flags are not used yet either.
+/// distance to nothing at `radius`: with `s` the vector to the light
+/// divided by the radius, a surface gets `1 - min(s·s, 1)` of the colour,
+/// times the cosine between its normal and the direction to the light.
+/// This is the original's own curve, read from its lighting pixel
+/// shaders (which take the light's position with the radius beside it
+/// and compute exactly this for each of their point lights). Those
+/// shaders do not use the light record's falloff exponent. Flicker and
+/// pulse are not applied here yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointLight {
     pub position: Vec3,
