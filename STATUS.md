@@ -26,7 +26,9 @@ to reach them.
       first frame after 3-4 ms.
 - [ ] In-window timing overlay (CPU and GPU time per pass); on-screen text for prompts (the door prompt is
       only in the window title, which the owner did not notice).
-- [ ] Put the MO2 entries back (MO2 rewrote its settings on exit and dropped them; edit with MO2 closed).
+- [x] Put the MO2 entries back (MO2 rewrote its settings on exit and dropped them; edit with MO2 closed):
+      "FNV Rewritten - Goodsprings / Prospector Saloon / Benchmark" run `meshview.exe` from
+      `tools\fnv-rewritten` inside MO2's virtual Data folder (nightly c46ae97 installed there).
 - [x] Frustum culling per instance on the CPU: each mesh's instances in view are packed to the front of
       its instance buffer every frame (no per-frame allocation); meshes with nothing in view cost no draw.
 - [x] GPU-driven drawing, step 1: one vertex, index, material and instance buffer per model, textures in
@@ -1097,3 +1099,5 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   and physics placing a bone no longer allocates a marker per node. Characters are posed by
   `fnv_jobs::frame::FramePool`: threads kept between frames claim chunks of the frame's items
   from a counter (benchmark `jobs/frame_pool_300_items`: 0.017 ms of overhead for 300 items).
+- 2026-12-04: MO2 entries restored with MO2 closed (its INI keeps `customExecutables` as `N\\key=`
+  lines with `size=`; a backup sits beside it); latest nightly unpacked into the tools folder.
