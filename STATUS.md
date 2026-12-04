@@ -1123,3 +1123,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   two such scripts, which now decode. Over the owner's load order with the quest mods: 1 of
   36,644 scripts left undecoded (an xNVSE-only form in Unofficial Patch NVSE Plus); 88 of 791
   used commands implemented, covering 69.3% of calls.
+- 2026-12-04: xNVSE expression arguments (a vanilla command's argument written in parentheses,
+  compiled as `FF FF`, a length counting itself, the extender's expression) are kept as
+  `Arg::Extended`. Every one of the 36,644 scripts in the owner's load order with the quest mods
+  now decodes. Next on this track: evaluate the extender's expression format.

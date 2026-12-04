@@ -25,6 +25,12 @@
 //! [`Arg::Unparsed`], so the rest of the script still decodes and the
 //! engine's own definition of the command can read them.
 //!
+//! A script extender (xNVSE) also lets a vanilla command's argument be an
+//! expression in parentheses, which it compiles in its own format: the
+//! bytes `FF FF`, a `u16` length counting itself, then the expression. It
+//! is kept as [`Arg::Extended`] for the engine's extender support to
+//! evaluate.
+//!
 //! Commands whose text supports `%g`-style substitutions (ShowWarning,
 //! ShowMessage) are compiled by a custom parser that appends a `u16` count
 //! and that many value tokens after the declared arguments. ShowMessage's
@@ -66,6 +72,9 @@ pub enum Arg {
     /// The arguments of a command the executable does not define, as
     /// stored (starting with their count when there are any).
     Unparsed(Vec<u8>),
+    /// An argument given as a script extender's expression (see the
+    /// module text): its compiled expression, as stored.
+    Extended(Vec<u8>),
     /// A user-defined function's parameters (`Begin Function {...}`): the
     /// local variables its arguments fill, each with its variable type,
     /// and a further list of locals the extender records.
@@ -255,6 +264,14 @@ fn decode_param_list(
     }
     let mut out = Vec::with_capacity(count as usize);
     for p in &params[..count as usize] {
+        if c.d.get(c.p..c.p + 2) == Some(&[0xFF, 0xFF][..]) {
+            c.p += 2;
+            let at = c.p;
+            let len = c.u16()? as usize;
+            let body = len.checked_sub(2).ok_or(ArgError::Truncated { at })?;
+            out.push(Arg::Extended(c.bytes(body)?.to_vec()));
+            continue;
+        }
         let kind: ParamKind = tables
             .param_kind(p.type_id)
             .ok_or(ArgError::UnknownParamType(p.type_id))?;
@@ -490,6 +507,31 @@ mod tests {
             Err(ArgError::BadValueTag { .. })
         ));
         assert_eq!(decode_call(&t, 0x1000, &[]).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn keeps_extender_expression_arguments() {
+        let t = tables();
+        // C1010 (expression) 7: the ref argument given as a 3-byte
+        // extender expression (length 5 counts itself), then an int.
+        let mut p = le16(2).to_vec();
+        p.extend_from_slice(&[0xFF, 0xFF, 5, 0, 0xAA, 0xBB, 0xCC]);
+        p.extend_from_slice(b"n");
+        p.extend_from_slice(&7i32.to_le_bytes());
+        assert_eq!(
+            decode_call(&t, 0x1010, &p).unwrap(),
+            vec![
+                Arg::Extended(vec![0xAA, 0xBB, 0xCC]),
+                Arg::Value(Value::Int(7))
+            ]
+        );
+        // A length that cannot count itself, or runs past the end.
+        let mut bad = le16(1).to_vec();
+        bad.extend_from_slice(&[0xFF, 0xFF, 1, 0]);
+        assert!(decode_call(&t, 0x1010, &bad).is_err());
+        let mut short = le16(1).to_vec();
+        short.extend_from_slice(&[0xFF, 0xFF, 9, 0, 1]);
+        assert!(decode_call(&t, 0x1010, &short).is_err());
     }
 
     #[test]

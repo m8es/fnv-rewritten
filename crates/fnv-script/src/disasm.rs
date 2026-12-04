@@ -118,6 +118,7 @@ impl Printer<'_> {
                 Arg::Code(c) => c.to_string(),
                 Arg::Duration(d) => d.to_string(),
                 Arg::Unparsed(bytes) => format!("<{} bytes>", bytes.len()),
+                Arg::Extended(bytes) => format!("(<extender expression, {} bytes>)", bytes.len()),
                 Arg::FunctionParams { params, .. } => format!(
                     "{{{}}}",
                     params
