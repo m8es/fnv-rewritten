@@ -178,8 +178,10 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       moves (`MovingPart`: geometry in the node's space, the fixed chain above it, its rest transform);
       `MovingPart::place` gives its transform for a pose. 166 of 173 `Open` clips in the game move
       drawable geometry (the rest move only collision or nothing visible).
-- [ ] Door animation, step 3: moving instances in the renderer (per-frame transforms without
-      re-uploading, with per-object motion vectors).
+- [x] Door animation, step 3: `Model::move_instance` moves one placement of a mesh between frames
+      (matrix and culling sphere; both drawing paths send it with the frame's visible instances).
+- [ ] Per-object motion vectors for moving placements (the previous frame's matrix per instance);
+      until then a swinging door's motion is taken as the camera's.
 - [ ] Door animation, step 4: placed doors play `Open`/`Close` when used; the viewer opens a door
       with Enter and goes through once it is open.
 - [ ] Door-to-door transform: where an interior sits relative to the outside door (its door's

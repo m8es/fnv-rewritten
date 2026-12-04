@@ -685,6 +685,68 @@ fn instances_out_of_view_are_not_drawn() {
     assert_eq!(a, b);
 }
 
+/// Placements can move between frames (a door leaf swinging): the
+/// picture is the same as a model made with the placement there, on
+/// either path, and culling follows the new place.
+#[test]
+fn placements_move_between_frames() {
+    let (Ok(a), Ok(b)) = (Gpu::headless(), Gpu::headless()) else {
+        eprintln!("no adapter, skipping");
+        return;
+    };
+    for r in [
+        Renderer::with_path(a, renderer::COLOR_FORMAT, false),
+        Renderer::with_path(b, renderer::COLOR_FORMAT, true),
+    ] {
+        let batches = [cube()];
+        let at = |x: f32| glam::Mat4::from_translation(glam::Vec3::new(x, 0.0, 0.0));
+        let empty: [glam::Mat4; 0] = [];
+        let model = r.load_instanced(
+            &[
+                // A mesh placed nowhere has no placements to move.
+                MeshInstances {
+                    batches: &batches,
+                    transforms: &empty,
+                },
+                MeshInstances {
+                    batches: &batches,
+                    transforms: &[at(0.0), at(400.0)],
+                },
+            ],
+            &mut |_| None,
+        );
+        let cam = FlyCamera {
+            position: glam::Vec3::new(-1500.0, 0.0, 0.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_y: 50f32.to_radians(),
+        };
+        let light = Lighting::default();
+        let fresh = |second: f32| {
+            r.load_instanced(
+                &[MeshInstances {
+                    batches: &batches,
+                    transforms: &[at(0.0), at(second)],
+                }],
+                &mut |_| None,
+            )
+        };
+        let shot = |m: &Model| r.render_to_rgba(m, &cam, 64, 48, &light);
+        assert_eq!(shot(&model), shot(&fresh(400.0)));
+        // Out of view behind the camera: culled.
+        assert!(model.move_instance(1, 1, at(-5000.0)));
+        assert_eq!(shot(&model), shot(&fresh(-5000.0)));
+        assert_eq!(model.drawn().instances, 1);
+        // Back into view somewhere else.
+        assert!(model.move_instance(1, 1, at(900.0)));
+        assert_eq!(shot(&model), shot(&fresh(900.0)));
+        assert_eq!(model.drawn().instances, 2);
+        assert!(!model.move_instance(0, 0, at(0.0)), "placed nowhere");
+        assert!(!model.move_instance(1, 2, at(0.0)), "no third placement");
+        assert!(!model.move_instance(5, 0, at(0.0)), "no such mesh");
+    }
+}
+
 /// The two drawing paths must produce the same picture.
 #[test]
 fn both_drawing_paths_draw_the_same_picture() {

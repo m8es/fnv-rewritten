@@ -162,10 +162,13 @@ pub struct MeshInstances<'a> {
 struct InstanceSet {
     /// Per-draw path: this mesh's instance buffer.
     buffer: Option<Rc<wgpu::Buffer>>,
-    /// Model matrices, in the order they were given.
-    matrices: Vec<[f32; 16]>,
+    /// Model matrices, in the order they were given. Moving instances
+    /// change them between frames ([`Model::move_instance`]).
+    matrices: RefCell<Vec<[f32; 16]>>,
     /// World-space bounding sphere of each instance (centre, radius).
-    spheres: Vec<[f32; 4]>,
+    spheres: RefCell<Vec<[f32; 4]>>,
+    /// The mesh's own bounding sphere (centre, radius), for placing it.
+    local: [f32; 4],
     /// Where this mesh's instances in view start in the frame's list.
     first_visible: Cell<u32>,
     /// Instances in view this frame; on the per-draw path they are the
@@ -197,6 +200,8 @@ pub struct Model {
     /// The pooled textures this model uses, kept loaded while it lives.
     _textures: Vec<Rc<Pooled>>,
     sets: Vec<InstanceSet>,
+    /// For each mesh it was made from, its instance set.
+    mesh_sets: Vec<Option<usize>>,
     /// What the last frame drew after culling.
     drawn: Cell<ModelStats>,
     /// The point lights that belong to the model (a cell's lamps).
@@ -224,7 +229,7 @@ impl Model {
             ..Default::default()
         };
         for (set, index_count) in batches {
-            let instances = self.sets[set].matrices.len() as u64;
+            let instances = self.sets[set].matrices.borrow().len() as u64;
             stats.instances += instances;
             stats.triangles += index_count as u64 / 3 * instances;
         }
@@ -237,6 +242,27 @@ impl Model {
             Some(d) => d.batches.iter().map(|b| (b.set, b.index_count)).collect(),
             None => self.items.iter().map(|i| (i.set, i.index_count)).collect(),
         }
+    }
+
+    /// Move one placement of one of the meshes the model was made from
+    /// (`mesh` indexes the meshes given to [`prepare`], `instance` that
+    /// mesh's transforms). It is drawn there from the next frame on; a
+    /// moving door leaf is one such placement. Returns `false` if there
+    /// is no such placement.
+    pub fn move_instance(&self, mesh: usize, instance: usize, transform: glam::Mat4) -> bool {
+        let Some(set) = self.mesh_sets.get(mesh).copied().flatten() else {
+            return false;
+        };
+        let set = &self.sets[set];
+        let mut matrices = set.matrices.borrow_mut();
+        let Some(slot) = matrices.get_mut(instance) else {
+            return false;
+        };
+        *slot = transform.to_cols_array();
+        set.spheres.borrow_mut()[instance] = place_sphere(&transform, set.local);
+        // The per-draw path must send its instances again.
+        set.holds_all.set(false);
+        true
     }
 
     /// Whether this model is drawn by the GPU-driven path.
@@ -351,6 +377,9 @@ pub struct Renderer {
 /// on a worker thread.
 pub struct PreparedModel {
     sets: Vec<PreparedSet>,
+    /// For each mesh given, its instance set (meshes placed nowhere have
+    /// none).
+    mesh_sets: Vec<Option<usize>>,
     batches: Vec<Prepared>,
     /// Textures found in the renderer's pool instead of being read; they
     /// stay pinned there for as long as this lives.
@@ -406,6 +435,21 @@ enum File {
 struct PreparedSet {
     matrices: Vec<[f32; 16]>,
     spheres: Vec<[f32; 4]>,
+    /// The mesh's own bounding sphere.
+    local: [f32; 4],
+}
+
+/// A mesh's bounding sphere (`local`: centre and radius in mesh space)
+/// where `t` places it.
+fn place_sphere(t: &glam::Mat4, local: [f32; 4]) -> [f32; 4] {
+    let c = t.transform_point3(Vec3::new(local[0], local[1], local[2]));
+    let scale = t
+        .x_axis
+        .truncate()
+        .length()
+        .max(t.y_axis.truncate().length())
+        .max(t.z_axis.truncate().length());
+    [c.x, c.y, c.z, local[3] * scale]
 }
 
 /// Read and pack meshes that are each drawn at many transforms, and
@@ -425,13 +469,16 @@ pub fn prepare_sharing(
 ) -> PreparedModel {
     let mut pins = Pins::new(pooled);
     let mut sets: Vec<PreparedSet> = Vec::new();
+    let mut mesh_sets = Vec::with_capacity(meshes.len());
     let mut prepared: Vec<Prepared> = Vec::new();
     let mut files: HashMap<pool::Key, File> = HashMap::new();
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for m in meshes {
         if m.transforms.is_empty() {
+            mesh_sets.push(None);
             continue;
         }
+        mesh_sets.push(Some(sets.len()));
         // The mesh's bounding sphere, placed at every instance.
         let (mut mlo, mut mhi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in m.batches.iter().flat_map(|b| &b.positions) {
@@ -449,22 +496,15 @@ pub fn prepare_sharing(
             .flat_map(|b| &b.positions)
             .map(|p| Vec3::from(*p).distance(centre))
             .fold(0.0f32, f32::max);
+        let local = [centre.x, centre.y, centre.z, radius];
         sets.push(PreparedSet {
             matrices: m.transforms.iter().map(|t| t.to_cols_array()).collect(),
             spheres: m
                 .transforms
                 .iter()
-                .map(|t| {
-                    let c = t.transform_point3(centre);
-                    let scale = t
-                        .x_axis
-                        .truncate()
-                        .length()
-                        .max(t.y_axis.truncate().length())
-                        .max(t.z_axis.truncate().length());
-                    [c.x, c.y, c.z, radius * scale]
-                })
+                .map(|t| place_sphere(t, local))
                 .collect(),
+            local,
         });
         for b in m.batches {
             let indices = mesh::pack_indices(b);
@@ -530,6 +570,7 @@ pub fn prepare_sharing(
     }
     PreparedModel {
         sets,
+        mesh_sets,
         batches: prepared,
         _pins: pins,
         files,
@@ -955,8 +996,9 @@ impl Renderer {
                 first_visible: Cell::new(0),
                 visible: Cell::new(set.matrices.len() as u32),
                 holds_all: Cell::new(true),
-                matrices: set.matrices,
-                spheres: set.spheres,
+                matrices: RefCell::new(set.matrices),
+                spheres: RefCell::new(set.spheres),
+                local: set.local,
             })
             .collect();
         let prepared = model.batches;
@@ -974,6 +1016,7 @@ impl Renderer {
             driven,
             _textures: cache.into_values().flatten().collect(),
             sets,
+            mesh_sets: model.mesh_sets,
             drawn: Cell::new(ModelStats::default()),
             lights: model.lights,
             bounds_min: model.bounds_min,
@@ -1018,6 +1061,7 @@ impl Renderer {
         for set in sets.iter_mut() {
             let matrices: Vec<u8> = set
                 .matrices
+                .borrow()
                 .iter()
                 .flatten()
                 .flat_map(|v| v.to_le_bytes())
@@ -1140,7 +1184,7 @@ impl Renderer {
             });
             vertices.extend_from_slice(&p.vertices);
             indices.extend_from_slice(&p.indices);
-            total_instances += sets[p.set].matrices.len() as u64;
+            total_instances += sets[p.set].matrices.borrow().len() as u64;
             match runs.last_mut() {
                 Some(run) if last_run == Some((p.phase, p.blend)) => run.count += 1,
                 _ => runs.push(Run {
@@ -1411,7 +1455,7 @@ impl Renderer {
         in_view.clear();
         for set in &model.sets {
             set.first_visible.set(in_view.len() as u32);
-            for (i, sphere) in set.spheres.iter().enumerate() {
+            for (i, sphere) in set.spheres.borrow().iter().enumerate() {
                 if sphere_in_frustum(&planes, sphere) {
                     in_view.push(i as u32);
                 }
@@ -1428,18 +1472,15 @@ impl Renderer {
             None => {
                 for set in &model.sets {
                     let visible = visible_of(set);
-                    let all = visible.len() == set.matrices.len();
+                    let matrices = set.matrices.borrow();
+                    let all = visible.len() == matrices.len();
                     let Some(buffer) = &set.buffer else { continue };
                     if visible.is_empty() || (all && set.holds_all.get()) {
                         continue;
                     }
                     scratch.clear();
                     for &i in visible {
-                        scratch.extend(
-                            set.matrices[i as usize]
-                                .iter()
-                                .flat_map(|v| v.to_le_bytes()),
-                        );
+                        scratch.extend(matrices[i as usize].iter().flat_map(|v| v.to_le_bytes()));
                     }
                     self.gpu.queue.write_buffer(buffer, 0, &scratch);
                     set.holds_all.set(all);
@@ -1453,12 +1494,9 @@ impl Renderer {
                 for batch in &d.batches {
                     let set = &model.sets[batch.set];
                     let visible = visible_of(set);
+                    let matrices = set.matrices.borrow();
                     for &i in visible {
-                        scratch.extend(
-                            set.matrices[i as usize]
-                                .iter()
-                                .flat_map(|v| v.to_le_bytes()),
-                        );
+                        scratch.extend(matrices[i as usize].iter().flat_map(|v| v.to_le_bytes()));
                         scratch.extend_from_slice(&batch.material.to_le_bytes());
                     }
                     for word in [
