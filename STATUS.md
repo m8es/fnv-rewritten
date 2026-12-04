@@ -147,7 +147,11 @@ to reach them.
       and groups; `Nif::root_string` reads the NIF note `HDT Skinned Mesh Physics Object` (all
       20,746 game meshes still parse with `NiStringExtraData` decoded); next: `pattern`/`repeat`
       macros, `<shape>` reference shapes, the `defaultBBPs.xml` fallback, the plugin's INI); 2.
-      bodies from skeleton + worn meshes, merging an item's own bones into the skeleton; 3. the
+      bodies from skeleton + worn meshes (started: `fnv-physics::rig` builds a system's bones
+      and generic constraints on a skeleton's posed bones, rest frames when none are given, game
+      units to metres at 1/70 (to confirm), fixed-rate stepping with the plugin's min-fps,
+      max-substeps, iterations and gravity scale; next: hook it into `fnv_stream::actors`
+      between sampling and skinning, merge an item's own bones into the skeleton); 3. the
       solver (started: `fnv-physics::sim`, position-based rigid bodies with kinematic bodies,
       generic 6DOF joints: locked/limited/free axes, springs, damping; tested on falling,
       pendulum, spring and limit cases; next: stiff-spring and cone-twist joints, motors,

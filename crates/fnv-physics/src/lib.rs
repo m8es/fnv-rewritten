@@ -6,9 +6,11 @@
 //! * [`xml`]: a small XML reader for the framework's configuration files.
 //! * [`smp`]: the `<system>` a physics XML describes.
 //! * [`sim`]: the solver that moves its bodies.
+//! * [`rig`]: a system built on a character's skeleton and stepped.
 
 #![forbid(unsafe_code)]
 
+pub mod rig;
 pub mod sim;
 pub mod smp;
 pub mod xml;
