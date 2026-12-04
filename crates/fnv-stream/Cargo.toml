@@ -13,6 +13,7 @@ fnv-records = { path = "../fnv-records" }
 fnv-vfs = { path = "../fnv-vfs" }
 fnv-world = { path = "../fnv-world" }
 fnv-nif = { path = "../fnv-nif" }
+fnv-physics = { path = "../fnv-physics" }
 
 [dev-dependencies]
 fnv-install = { path = "../fnv-install" }

@@ -371,6 +371,12 @@ impl Skeleton {
             .map(|i| self.names[i].1)
     }
 
+    /// Where a node comes in the skeleton's order (parents before
+    /// children), by name (case ignored).
+    pub fn order(&self, name: &str) -> Option<usize> {
+        self.index(name)
+    }
+
     /// A bone's rest transform, by name (case ignored).
     pub fn bone(&self, name: &str) -> Option<Xf> {
         self.index(name).map(|i| self.nodes[i].rest)
@@ -418,6 +424,33 @@ impl Skeleton {
     /// A node's transform in a pose, by name.
     pub fn posed_bone(&self, name: &str, pose: &SkeletonPose) -> Option<Xf> {
         self.index(name).and_then(|i| pose.world.get(i).copied())
+    }
+
+    /// Put node `name` at `world` in `pose` (physics moving a bone), its
+    /// descendants carried along as they hang from it. Returns whether
+    /// the skeleton has the node.
+    pub fn place_bone(&self, pose: &mut SkeletonPose, name: &str, world: Xf) -> bool {
+        let Some(i) = self.index(name) else {
+            return false;
+        };
+        let Some(old) = pose.world.get(i).copied() else {
+            return false;
+        };
+        let carry = world.then(&old.inverse());
+        pose.world[i] = world;
+        // Nodes are stored parents first: a descendant comes after its
+        // ancestors, and is one when its parent is (or is the node).
+        let mut moved = vec![false; self.nodes.len()];
+        moved[i] = true;
+        for d in i + 1..self.nodes.len() {
+            if self.nodes[d].parent.is_some_and(|p| moved[p]) {
+                moved[d] = true;
+                if let Some(w) = pose.world.get_mut(d) {
+                    *w = carry.then(w);
+                }
+            }
+        }
+        true
     }
 
     pub fn len(&self) -> usize {

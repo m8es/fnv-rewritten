@@ -770,3 +770,39 @@ fn head_parts_land_in_the_models_axes_at_the_head_bone() {
         [-1.0, -2.0, 103.0]
     );
 }
+
+#[test]
+fn bone_transforms_round_trip_through_physics_poses() {
+    use crate::actor::{from_physics, to_physics};
+    // A turn about an oblique axis, scaled by 1.5, moved.
+    let (s, c) = (0.7f32.sin(), 0.7f32.cos());
+    let about_z = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]];
+    let about_x = [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]];
+    let r = fnv_nif::Xf {
+        m: about_z,
+        t: [0.0; 3],
+    }
+    .then(&fnv_nif::Xf {
+        m: about_x,
+        t: [0.0; 3],
+    });
+    let xf = fnv_nif::Xf {
+        m: r.m.map(|row| row.map(|v| v * 1.5)),
+        t: [1.0, 2.0, 3.0],
+    };
+    let pose = to_physics(&xf);
+    let v = [0.3, -0.4, 0.5];
+    let by_pose = fnv_physics::sim::rotate(pose.rotation, v);
+    let by_matrix = r.point(v);
+    for i in 0..3 {
+        assert!(
+            (by_pose[i] - by_matrix[i]).abs() < 1e-5,
+            "{by_pose:?} {by_matrix:?}"
+        );
+    }
+    let back = from_physics(&pose, 1.5);
+    for (a, b) in back.m.iter().flatten().zip(xf.m.iter().flatten()) {
+        assert!((a - b).abs() < 1e-5);
+    }
+    assert_eq!(back.t, xf.t);
+}

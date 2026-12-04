@@ -511,6 +511,7 @@ dependencies = [
  "fnv-install",
  "fnv-jobs",
  "fnv-nif",
+ "fnv-physics",
  "fnv-records",
  "fnv-render",
  "fnv-vfs",
@@ -536,6 +537,7 @@ version = "0.1.0"
 dependencies = [
  "fnv-esm",
  "fnv-nif",
+ "fnv-physics",
  "fnv-records",
  "fnv-vfs",
 ]

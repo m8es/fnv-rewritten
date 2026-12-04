@@ -10,3 +10,4 @@ fnv-esm = { path = "../fnv-esm" }
 fnv-records = { path = "../fnv-records" }
 fnv-nif = { path = "../fnv-nif" }
 fnv-vfs = { path = "../fnv-vfs" }
+fnv-physics = { path = "../fnv-physics" }

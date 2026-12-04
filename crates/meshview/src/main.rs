@@ -920,7 +920,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             light = interior_lighting(world, cell);
         }
         let target = r.offscreen(args.size.0, args.size.1);
-        ActorMotion::default().apply(&r, &travel.models());
+        ActorMotion::with_settings_from(src.files.vfs()).apply(&r, &travel.models());
         r.render_scene_offscreen(&target, &travel.models(), eye, &light);
         log!(
             "crossed (ready: {}); first frame on the other side after {:.2?}",
@@ -963,7 +963,7 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
         );
     }
     // Characters stand as their animation has them at its start.
-    ActorMotion::default().apply(&r, &scene.models());
+    ActorMotion::with_settings_from(src.files.vfs()).apply(&r, &scene.models());
     let (lo, hi) = scene.bounds();
     let orbit = OrbitCamera::framing(lo, hi);
     let cam: &dyn Camera = match &eye {
@@ -1290,6 +1290,7 @@ impl App {
         self.loading = None;
         let t = Instant::now();
         load_clouds(&l.renderer, &src);
+        self.actors = ActorMotion::with_settings_from(src.files.vfs());
         l.scene = match streamer(&l.renderer, &src) {
             // Cells arrive over the coming frames.
             Some((streamer, centre)) => {

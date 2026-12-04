@@ -11,12 +11,21 @@
 //! Every character plays its animation (the standing idle, for now) from
 //! its own point in the loop, picked from its reference's form ID, so that
 //! a room of people does not breathe in step.
+//!
+//! What a character wears may have skinned-mesh physics
+//! (`fnv_physics`): its bodies are built on the skeleton the first time
+//! the character is posed, stepped each frame after the animation is
+//! sampled, and the bones they move replace their animated transforms
+//! before skinning. The simulation runs in the character's own space for
+//! now (a character moving through the world does not yet swing its
+//! cloth).
 
+use fnv_physics::rig::{Rig, Settings, DEFAULT_SCALE};
 use fnv_render::camera::Mat4;
 use fnv_render::skinning::Skinned;
 use fnv_render::{Model, Renderer};
 use fnv_world::scene::Character;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// One character of a cell's model.
 pub struct ActorSlot {
@@ -25,6 +34,8 @@ pub struct ActorSlot {
     pub character: Character,
     /// Its skinned batches on the GPU: (mesh, batch index, skinned).
     gpu: OnceLock<Vec<(usize, usize, Skinned)>>,
+    /// Its physics, once built.
+    rigs: Mutex<Option<Vec<Rig>>>,
 }
 
 impl std::fmt::Debug for ActorSlot {
@@ -41,6 +52,7 @@ impl ActorSlot {
         Self {
             character,
             gpu: OnceLock::new(),
+            rigs: Mutex::new(None),
         }
     }
 }
@@ -53,6 +65,10 @@ pub struct CellActors(pub Vec<ActorSlot>);
 #[derive(Debug, Default)]
 pub struct ActorMotion {
     seconds: f32,
+    /// The last frame's length, for physics.
+    frame: f32,
+    /// How physics runs (the plugin's settings).
+    pub physics: Settings,
 }
 
 /// Where in its loop a character starts: a fraction of the loop taken
@@ -64,10 +80,26 @@ fn phase(reference: fnv_esm::GlobalFormId) -> f32 {
 }
 
 impl ActorMotion {
+    /// Motion with the physics settings of the skinned-mesh physics
+    /// plugin's INI, if the load order has it.
+    pub fn with_settings_from(vfs: &fnv_vfs::Vfs) -> Self {
+        let physics = vfs
+            .read(fnv_physics::rig::INI_PATH)
+            .ok()
+            .flatten()
+            .map(|bytes| Settings::from_ini(&String::from_utf8_lossy(&bytes)))
+            .unwrap_or_default();
+        Self {
+            physics,
+            ..Default::default()
+        }
+    }
+
     /// Advance every animation by `seconds`.
     pub fn advance(&mut self, seconds: f32) {
         if seconds.is_finite() && seconds > 0.0 {
             self.seconds += seconds;
+            self.frame = seconds;
         }
     }
 
@@ -78,13 +110,14 @@ impl ActorMotion {
                 continue;
             };
             for slot in &actors.0 {
-                pose(renderer, model, slot, self.seconds);
+                pose(renderer, model, slot, self);
             }
         }
     }
 }
 
-fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, seconds: f32) {
+fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, motion: &ActorMotion) {
+    let seconds = motion.seconds;
     let c = &slot.character;
     let skinned = slot.gpu.get_or_init(|| {
         c.body
@@ -103,6 +136,7 @@ fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, seconds: f32) {
         }
         None => c.skeleton.pose(&|_| None),
     };
+    let pose = simulate(slot, pose, motion);
     for (mesh, i, gpu) in skinned {
         let Some(skin) = c
             .body
@@ -128,6 +162,50 @@ fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, seconds: f32) {
     }
 }
 
+/// Step a character's physics and put the bones it moves into `pose`.
+fn simulate(
+    slot: &ActorSlot,
+    mut pose: fnv_nif::skin::SkeletonPose,
+    motion: &ActorMotion,
+) -> fnv_nif::skin::SkeletonPose {
+    let c = &slot.character;
+    if c.physics.is_empty() || !motion.physics.enabled {
+        return pose;
+    }
+    let mut rigs = slot.rigs.lock().unwrap_or_else(|p| p.into_inner());
+    let bone = |name: &str| {
+        c.skeleton
+            .posed_bone(name, &pose)
+            .map(|xf| fnv_world::actor::to_physics(&xf))
+    };
+    let rigs = rigs.get_or_insert_with(|| {
+        c.physics
+            .iter()
+            .map(|system| Rig::new(system, &bone, DEFAULT_SCALE, &motion.physics))
+            .collect()
+    });
+    for rig in rigs.iter_mut() {
+        rig.step(motion.frame, &bone, &motion.physics);
+    }
+    // Parents first, so a moved parent does not carry a child that
+    // physics also placed.
+    let mut moved: Vec<(usize, &str, fnv_physics::sim::Pose)> = rigs
+        .iter()
+        .flat_map(|r| r.dynamic_poses())
+        .filter_map(|(name, p)| Some((c.skeleton.order(name)?, name, p)))
+        .collect();
+    moved.sort_by_key(|m| m.0);
+    for (_, name, p) in moved {
+        let scale = c
+            .skeleton
+            .posed_bone(name, &pose)
+            .map_or(1.0, |xf| xf.m[0].iter().map(|v| v * v).sum::<f32>().sqrt());
+        c.skeleton
+            .place_bone(&mut pose, name, fnv_world::actor::from_physics(&p, scale));
+    }
+    pose
+}
+
 /// An affine transform as a column-major matrix.
 fn xf_to_mat4(xf: &fnv_nif::Xf) -> Mat4 {
     let m = &xf.m;
@@ -151,6 +229,100 @@ mod tests {
         assert!(phases.iter().all(|p| (0.0..1.0).contains(p)));
         // Neighbouring references do not start together.
         assert!(phases.windows(2).all(|w| (w[0] - w[1]).abs() > 0.01));
+    }
+
+    /// A skeleton: Spine 100 up, Tail and Tip held out behind it, 20
+    /// units apart along X.
+    fn tail_skeleton() -> fnv_nif::skin::Skeleton {
+        use fnv_nif::{AvObject, Block, Header, Nif, Node, ObjectNet, Transform};
+        let node = |name: u32, translation: [f32; 3], children: Vec<u32>| {
+            Block::Node(Node {
+                kind: "NiNode".into(),
+                av: AvObject {
+                    net: ObjectNet {
+                        name: Some(name),
+                        ..Default::default()
+                    },
+                    transform: Transform {
+                        translation,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                children,
+                effects: Vec::new(),
+                extra: Vec::new(),
+            })
+        };
+        fnv_nif::skin::Skeleton::new(&Nif {
+            header: Header {
+                version: fnv_nif::VERSION_20_2_0_7,
+                user_version: 11,
+                bs_version: 34,
+                author: String::new(),
+                process_script: String::new(),
+                export_script: String::new(),
+                block_types: Vec::new(),
+                strings: ["Root", "Spine", "Tail", "Tip"].map(String::from).to_vec(),
+            },
+            blocks: vec![
+                node(0, [0.0; 3], vec![1]),
+                node(1, [0.0, 0.0, 100.0], vec![2]),
+                node(2, [20.0, 0.0, 0.0], vec![3]),
+                node(3, [20.0, 0.0, 0.0], vec![]),
+            ],
+            roots: vec![0],
+        })
+    }
+
+    #[test]
+    fn physics_moves_the_bones_it_simulates() {
+        let system = fnv_physics::smp::parse(
+            br#"<system>
+              <bone name="Spine"><mass>0</mass></bone>
+              <bone-default><mass>1</mass><inertia x="0.01" y="0.01" z="0.01"/></bone-default>
+              <bone name="Tail"/>
+              <bone name="Tip"/>
+              <generic-constraint-default>
+                <linearLowerLimit x="0" y="0" z="0"/><linearUpperLimit x="0" y="0" z="0"/>
+              </generic-constraint-default>
+              <generic-constraint bodyA="Spine" bodyB="Tail"/>
+              <generic-constraint bodyA="Tail" bodyB="Tip"/>
+            </system>"#,
+        )
+        .unwrap();
+        let skeleton = std::sync::Arc::new(tail_skeleton());
+        let slot = ActorSlot::new(Character {
+            reference: fnv_esm::GlobalFormId(0x10),
+            placement: fnv_world::transform::Placement::new([0.0; 3], [0.0; 3], 1.0, true),
+            skeleton: skeleton.clone(),
+            animation: None,
+            body: Vec::new(),
+            head: Vec::new(),
+            physics: vec![std::sync::Arc::new(system)],
+        });
+        let mut motion = ActorMotion::default();
+        let rest = skeleton.pose(&|_| None);
+        let mut lowest = f32::MAX;
+        for _ in 0..60 {
+            motion.advance(1.0 / 60.0);
+            let pose = simulate(&slot, rest.clone(), &motion);
+            let tail = skeleton.posed_bone("Tail", &pose).unwrap();
+            let tip = skeleton.posed_bone("Tip", &pose).unwrap();
+            // The tail stays on the spine's end; the tip swings down about
+            // the tail, 20 units from it.
+            assert!((tail.t[2] - 100.0).abs() < 0.5, "{:?}", tail.t);
+            let d: f32 = (0..3)
+                .map(|i| (tip.t[i] - tail.t[i]).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            assert!((d - 20.0).abs() < 0.5, "{d}");
+            lowest = lowest.min(tip.t[2]);
+        }
+        assert!(lowest < 81.0, "{lowest}");
+        // Physics off: the animated pose, untouched.
+        motion.physics.enabled = false;
+        assert_eq!(simulate(&slot, rest.clone(), &motion), rest);
     }
 
     #[test]

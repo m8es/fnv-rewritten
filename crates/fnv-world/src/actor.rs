@@ -286,6 +286,81 @@ pub fn pose_at(
     })
 }
 
+/// The name of the `NiStringExtraData` on a mesh's root that links it to
+/// its skinned-mesh physics file.
+pub const PHYSICS_NOTE: &str = "HDT Skinned Mesh Physics Object";
+
+/// A bone transform as the physics solver's pose (its scale left out:
+/// bones are not scaled for physics).
+pub fn to_physics(xf: &fnv_nif::Xf) -> fnv_physics::sim::Pose {
+    let s = xf.m[0].iter().map(|v| v * v).sum::<f32>().sqrt();
+    let s = if s > 0.0 && s.is_finite() { s } else { 1.0 };
+    let m: [[f32; 3]; 3] = xf.m.map(|row| row.map(|v| v / s));
+    fnv_physics::sim::Pose {
+        position: xf.t,
+        rotation: matrix_to_quaternion(&m),
+    }
+}
+
+/// A physics pose as a bone transform with scale `scale`.
+pub fn from_physics(pose: &fnv_physics::sim::Pose, scale: f32) -> fnv_nif::Xf {
+    let m = fnv_nif::anim::quat_to_matrix([
+        pose.rotation[3],
+        pose.rotation[0],
+        pose.rotation[1],
+        pose.rotation[2],
+    ]);
+    fnv_nif::Xf {
+        m: m.map(|row| row.map(|v| v * scale)),
+        t: pose.position,
+    }
+}
+
+/// A rotation matrix (row-major, applied to column vectors) as a
+/// quaternion (x, y, z, w).
+fn matrix_to_quaternion(m: &[[f32; 3]; 3]) -> [f32; 4] {
+    let trace = m[0][0] + m[1][1] + m[2][2];
+    let q = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [
+            (m[2][1] - m[1][2]) / s,
+            (m[0][2] - m[2][0]) / s,
+            (m[1][0] - m[0][1]) / s,
+            0.25 * s,
+        ]
+    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).max(0.0).sqrt() * 2.0;
+        [
+            0.25 * s,
+            (m[0][1] + m[1][0]) / s,
+            (m[0][2] + m[2][0]) / s,
+            (m[2][1] - m[1][2]) / s,
+        ]
+    } else if m[1][1] > m[2][2] {
+        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).max(0.0).sqrt() * 2.0;
+        [
+            (m[0][1] + m[1][0]) / s,
+            0.25 * s,
+            (m[1][2] + m[2][1]) / s,
+            (m[0][2] - m[2][0]) / s,
+        ]
+    } else {
+        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).max(0.0).sqrt() * 2.0;
+        [
+            (m[0][2] + m[2][0]) / s,
+            (m[1][2] + m[2][1]) / s,
+            0.25 * s,
+            (m[1][0] - m[0][1]) / s,
+        ]
+    };
+    let len = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if len > 0.0 && len.is_finite() {
+        q.map(|v| v / len)
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
 fn head(path: String) -> Part {
     Part {
         path,

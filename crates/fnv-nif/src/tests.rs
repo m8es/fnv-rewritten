@@ -985,6 +985,17 @@ fn skeletons_pose_children_with_their_parents() {
     let bound = skeleton.bind_posed(&binding, &pose).unwrap();
     assert_eq!(bound[0], hand);
     assert_eq!(bound[1].m, quarter);
+    // Physics moves the pelvis up 3: the hand comes along.
+    let mut moved = pose.clone();
+    let pelvis = skeleton.posed_bone("Pelvis", &pose).unwrap();
+    let up = Xf {
+        t: [pelvis.t[0], pelvis.t[1], pelvis.t[2] + 3.0],
+        ..pelvis
+    };
+    assert!(skeleton.place_bone(&mut moved, "Pelvis", up));
+    let hand_now = skeleton.posed_bone("Hand", &moved).unwrap();
+    assert!((hand_now.t[2] - 13.0).abs() < 1e-5 && (hand_now.t[1] - 5.0).abs() < 1e-5);
+    assert!(!skeleton.place_bone(&mut moved, "Tail", up));
     // A bone the skeleton lacks.
     let missing = SkinBinding {
         bones: vec!["Tail".into()],

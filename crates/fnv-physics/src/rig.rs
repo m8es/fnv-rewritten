@@ -24,6 +24,8 @@ use crate::smp::{self, System};
 /// meaning).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
+    /// Physics on (`bEnabled`); off, everything follows its animation.
+    pub enabled: bool,
     /// Steps per second at least (`iMinFps`).
     pub min_fps: u32,
     /// Most sub-steps in one frame; the rest of a long frame is dropped
@@ -38,11 +40,54 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            enabled: true,
             min_fps: 100,
             max_substeps: 4,
             iterations: 10,
             gravity_scale: 1.0,
         }
+    }
+}
+
+/// Where the New Vegas plugin keeps its settings, in the Data folder.
+pub const INI_PATH: &str = "nvse\\plugins\\nvsmpphysics.ini";
+
+impl Settings {
+    /// The settings of the plugin's INI (`[Main]`), defaults for what it
+    /// leaves out or cannot be read.
+    pub fn from_ini(text: &str) -> Self {
+        let mut s = Settings::default();
+        let mut main = true;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                main = line.eq_ignore_ascii_case("[Main]");
+                continue;
+            }
+            if !main || line.starts_with(';') || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.split(';').next().unwrap_or("").trim();
+            let int = || value.parse::<u32>().ok();
+            match key.trim().to_ascii_lowercase().as_str() {
+                "benabled" => s.enabled = value != "0",
+                "iminfps" => s.min_fps = int().filter(|v| *v > 0).unwrap_or(s.min_fps),
+                "imaxsubsteps" => {
+                    s.max_substeps = int().filter(|v| *v > 0).unwrap_or(s.max_substeps)
+                }
+                "isolveriterations" => {
+                    s.iterations = int().filter(|v| *v > 0).unwrap_or(s.iterations)
+                }
+                "fgravityscale" => {
+                    s.gravity_scale = crate::smp::flex_float(value).unwrap_or(s.gravity_scale)
+                }
+                _ => {}
+            }
+        }
+        s
     }
 }
 
@@ -201,6 +246,9 @@ impl Rig {
     /// Advance by a frame of `dt` seconds: kinematic bodies go to the
     /// bones' animated poses (game units, model space) first.
     pub fn step(&mut self, dt: f32, bone: &dyn Fn(&str) -> Option<Pose>, settings: &Settings) {
+        if !settings.enabled {
+            return;
+        }
         for (name, body) in &self.bones {
             if self.world.bodies[*body].is_kinematic() {
                 if let Some(p) = bone(name) {
@@ -318,6 +366,18 @@ mod tests {
             (d(tail1, [0.0, 0.0, 150.0]) - 20.0).abs() < 1.0,
             "{tail1:?}"
         );
+    }
+
+    #[test]
+    fn settings_come_from_the_plugins_ini() {
+        let ini = "; comment\n[Main]\nbEnabled=1\niMinFps=120 ; steps\niMaxSubSteps=6\n\
+                   iSolverIterations=x\nfGravityScale=0,5\n[Other]\niMinFps=1\n";
+        let s = Settings::from_ini(ini);
+        assert!(s.enabled);
+        assert_eq!((s.min_fps, s.max_substeps), (120, 6));
+        assert_eq!(s.iterations, 10, "unreadable: the default");
+        assert_eq!(s.gravity_scale, 0.5);
+        assert!(!Settings::from_ini("[Main]\nbEnabled=0").enabled);
     }
 
     #[test]

@@ -109,6 +109,21 @@ pub struct CharacterPart {
     pub head: std::sync::Arc<Vec<Batch>>,
     /// The mesh's root rotation (see [`crate::actor::head_frame`]).
     pub root: fnv_nif::Xf,
+    /// Its skinned-mesh physics, if its root links a physics file
+    /// ([`crate::actor::PHYSICS_NOTE`]) that reads.
+    pub physics: Option<std::sync::Arc<fnv_physics::smp::System>>,
+}
+
+/// A physics file named by a mesh: looked up in the Data folder (the path
+/// may start with `Data\`). `None` if missing or not a physics system.
+fn physics_file(vfs: &Vfs, path: &str) -> Option<fnv_physics::smp::System> {
+    let lower = path.trim().to_ascii_lowercase();
+    let in_data = lower
+        .strip_prefix("data\\")
+        .or_else(|| lower.strip_prefix("data/"))
+        .unwrap_or(&lower);
+    let bytes = vfs.read(in_data).ok().flatten()?;
+    fnv_physics::smp::parse(&bytes).ok()
 }
 
 impl MeshCache {
@@ -216,18 +231,26 @@ impl MeshCache {
             .filter(|b| !(part.on_head && b.name.eq_ignore_ascii_case(unwanted)))
             .cloned()
             .partition(|b| part.on_head && b.skin.is_none());
-        let root = part
-            .on_head
-            .then(|| vfs.read(&part.path).ok().flatten())
+        let nif = vfs
+            .read(&part.path)
+            .ok()
             .flatten()
-            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
-            .map_or(fnv_nif::Xf::IDENTITY, |nif| {
-                crate::actor::root_rotation(&nif)
-            });
+            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok());
+        let root = match (&nif, part.on_head) {
+            (Some(nif), true) => crate::actor::root_rotation(nif),
+            _ => fnv_nif::Xf::IDENTITY,
+        };
+        let physics = nif
+            .as_ref()
+            .and_then(|n| n.root_string(crate::actor::PHYSICS_NOTE))
+            .filter(|p| !p.trim().is_empty())
+            .and_then(|p| physics_file(vfs, p))
+            .map(std::sync::Arc::new);
         let loaded = std::sync::Arc::new(CharacterPart {
             body: std::sync::Arc::new(body),
             head: std::sync::Arc::new(head),
             root,
+            physics,
         });
         lock().entry(key).or_insert(Some(loaded)).clone()
     }
@@ -302,6 +325,8 @@ pub struct Character {
     /// Head-bone shapes: (group, placement index in it, mesh root
     /// rotation).
     pub head: Vec<(usize, usize, fnv_nif::Xf)>,
+    /// The skinned-mesh physics of what it wears.
+    pub physics: Vec<std::sync::Arc<fnv_physics::smp::System>>,
 }
 
 impl Character {
@@ -359,11 +384,13 @@ pub fn assemble_cell(
             let animation = cache.animation(vfs, crate::actor::IDLE);
             let mut body = Vec::new();
             let mut head = Vec::new();
+            let mut physics = Vec::new();
             for part in &look.parts {
                 let path = part.path.to_ascii_lowercase();
                 let Some(split) = cache.character_part(vfs, part, look.hat(), &mut stats) else {
                     continue;
                 };
+                physics.extend(split.physics.clone());
                 if !split.body.is_empty() {
                     let key = format!("{path}|{}|{reference:?}", look.hat());
                     add(key.clone(), &path, split.body.clone(), placement);
@@ -375,7 +402,9 @@ pub fn assemble_cell(
                     head.push((key, at, split.root));
                 }
             }
-            characters.push((reference, placement, skeleton, animation, body, head));
+            characters.push((
+                reference, placement, skeleton, animation, body, head, physics,
+            ));
             stats.actors += 1;
             continue;
         }
@@ -436,32 +465,36 @@ pub fn assemble_cell(
     let mut head_start = Vec::new();
     let characters: Vec<Character> = characters
         .into_iter()
-        .map(|(reference, placement, skeleton, animation, body, head)| {
-            let character = Character {
-                reference,
-                placement,
-                skeleton,
-                animation,
-                body: body
-                    .into_iter()
-                    .map(|(k, batches)| (group_of(&k), batches))
-                    .collect(),
-                head: head
-                    .into_iter()
-                    .map(|(k, at, root)| (group_of(&k), at, root))
-                    .collect(),
-            };
-            // Head shapes start where the animation's first moment
-            // puts the head.
-            let pose = match &character.animation {
-                Some(a) => crate::actor::pose_at(&character.skeleton, a, 0.0),
-                None => character.skeleton.pose(&|_| None),
-            };
-            for (&(g, at, _), xf) in character.head.iter().zip(character.head_placements(&pose)) {
-                head_start.push((g, at, xf));
-            }
-            character
-        })
+        .map(
+            |(reference, placement, skeleton, animation, body, head, physics)| {
+                let character = Character {
+                    reference,
+                    placement,
+                    skeleton,
+                    animation,
+                    body: body
+                        .into_iter()
+                        .map(|(k, batches)| (group_of(&k), batches))
+                        .collect(),
+                    head: head
+                        .into_iter()
+                        .map(|(k, at, root)| (group_of(&k), at, root))
+                        .collect(),
+                    physics,
+                };
+                // Head shapes start where the animation's first moment
+                // puts the head.
+                let pose = match &character.animation {
+                    Some(a) => crate::actor::pose_at(&character.skeleton, a, 0.0),
+                    None => character.skeleton.pose(&|_| None),
+                };
+                for (&(g, at, _), xf) in character.head.iter().zip(character.head_placements(&pose))
+                {
+                    head_start.push((g, at, xf));
+                }
+                character
+            },
+        )
         .collect();
     let mut groups: Vec<Instanced> = groups.into_values().collect();
     for (g, at, xf) in head_start {

@@ -150,8 +150,11 @@ to reach them.
       bodies from skeleton + worn meshes (started: `fnv-physics::rig` builds a system's bones
       and generic constraints on a skeleton's posed bones, rest frames when none are given, game
       units to metres at 1/70 (to confirm), fixed-rate stepping with the plugin's min-fps,
-      max-substeps, iterations and gravity scale; next: hook it into `fnv_stream::actors`
-      between sampling and skinning, merge an item's own bones into the skeleton); 3. the
+      max-substeps, iterations and gravity scale, read from the plugin's own
+      `nvse\plugins\NVSMPPhysics.ini` when installed; hooked into `fnv_stream::actors`: a worn
+      mesh whose root links a physics file gets its rig built on the character and stepped
+      between animation and skinning, moved bones carrying their children; next: merge an item's
+      own bones into the skeleton, simulate in world space so moving characters swing); 3. the
       solver (started: `fnv-physics::sim`, position-based rigid bodies with kinematic bodies,
       generic 6DOF joints: locked/limited/free axes, springs, damping; tested on falling,
       pendulum, spring and limit cases; next: stiff-spring and cone-twist joints, motors,
