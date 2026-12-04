@@ -112,6 +112,9 @@ pub struct CharacterPart {
     /// Its skinned-mesh physics, if its root links a physics file
     /// ([`crate::actor::PHYSICS_NOTE`]) that reads.
     pub physics: Option<std::sync::Arc<fnv_physics::smp::System>>,
+    /// The mesh's named nodes, for the bones it brings that a skeleton
+    /// lacks ([`Skeleton::merged`]).
+    pub nodes: Vec<(String, Option<String>, fnv_nif::Transform)>,
 }
 
 /// A physics file named by a mesh: looked up in the Data folder (the path
@@ -246,11 +249,13 @@ impl MeshCache {
             .filter(|p| !p.trim().is_empty())
             .and_then(|p| physics_file(vfs, p))
             .map(std::sync::Arc::new);
+        let nodes = nif.as_ref().map(Skeleton::nodes_of).unwrap_or_default();
         let loaded = std::sync::Arc::new(CharacterPart {
             body: std::sync::Arc::new(body),
             head: std::sync::Arc::new(head),
             root,
             physics,
+            nodes,
         });
         lock().entry(key).or_insert(Some(loaded)).clone()
     }
@@ -375,7 +380,7 @@ pub fn assemble_cell(
     for &(reference, loc) in index.refs(cell) {
         stats.references += 1;
         if let Some((look, placement)) = resolve_actor(lo, loc, &mut stats)? {
-            let Some(skeleton) = cache.skeleton(vfs, &look.skeleton) else {
+            let Some(mut skeleton) = cache.skeleton(vfs, &look.skeleton) else {
                 stats
                     .missing_meshes
                     .push(look.skeleton.to_ascii_lowercase());
@@ -391,6 +396,10 @@ pub fn assemble_cell(
                     continue;
                 };
                 physics.extend(split.physics.clone());
+                // Bones the item brings join this character's skeleton.
+                if let Some(worn) = skeleton.merged(&split.nodes) {
+                    skeleton = std::sync::Arc::new(worn);
+                }
                 if !split.body.is_empty() {
                     let key = format!("{path}|{}|{reference:?}", look.hat());
                     add(key.clone(), &path, split.body.clone(), placement);

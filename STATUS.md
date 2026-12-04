@@ -153,8 +153,10 @@ to reach them.
       max-substeps, iterations and gravity scale, read from the plugin's own
       `nvse\plugins\NVSMPPhysics.ini` when installed; hooked into `fnv_stream::actors`: a worn
       mesh whose root links a physics file gets its rig built on the character and stepped
-      between animation and skinning, moved bones carrying their children; next: merge an item's
-      own bones into the skeleton, simulate in world space so moving characters swing); 3. the
+      between animation and skinning, moved bones carrying their children; an item's own bones
+      join the character's skeleton while worn (`Skeleton::merged`; in the game data this binds
+      2 more of the 33 unbound shapes: the rest are bodies on the wrong skeleton); next:
+      simulate in world space so moving characters swing); 3. the
       solver (started: `fnv-physics::sim`, position-based rigid bodies with kinematic bodies,
       generic 6DOF joints: locked/limited/free axes, springs, damping; tested on falling,
       pendulum, spring and limit cases; next: stiff-spring and cone-twist joints, motors,

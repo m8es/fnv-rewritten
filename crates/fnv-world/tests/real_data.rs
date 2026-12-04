@@ -311,6 +311,7 @@ fn indexes_the_game_and_assembles_cells() {
     let mut unbound = std::collections::BTreeMap::new();
     let mut unbound_parts = std::collections::BTreeSet::new();
     let mut loose_shapes = 0usize;
+    let mut bound_worn = 0usize;
     let mut stats = scene::AssemblyStats::default();
     for id in lo.form_ids() {
         let Some(look) = fnv_world::actor::appearance(&lo, id).unwrap() else {
@@ -336,10 +337,24 @@ fn indexes_the_game_and_assembles_cells() {
             // Unskinned shapes are expected only in head parts (they hang
             // from the head bone).
             loose_shapes += mesh.iter().filter(|b| b.skin.is_none() && !on_head).count();
+            let mut nodes_of = None;
             for b in mesh.iter().filter_map(|b| b.skin.as_ref()) {
                 skinned += 1;
                 let ok = skeleton.as_ref().and_then(|s| s.bind(b)).is_some();
                 bound += ok as usize;
+                // With the item's own bones joined to the skeleton.
+                let worn = skeleton.as_ref().and_then(|s| {
+                    let nodes = nodes_of.get_or_insert_with(|| {
+                        vfs.read(part)
+                            .ok()
+                            .flatten()
+                            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
+                            .map(|nif| fnv_nif::skin::Skeleton::nodes_of(&nif))
+                            .unwrap_or_default()
+                    });
+                    s.merged(nodes)
+                });
+                bound_worn += (ok || worn.as_ref().and_then(|w| w.bind(b)).is_some()) as usize;
                 if !ok {
                     let lacking: Vec<&String> = b
                         .bones
@@ -361,6 +376,7 @@ fn indexes_the_game_and_assembles_cells() {
         missing_paths.iter().take(20).collect::<Vec<_>>()
     );
     eprintln!("{loose_shapes} unskinned shapes outside head parts");
+    eprintln!("{bound_worn} of {skinned} bind with the item's own bones joined");
     eprintln!("bones lacking: {unbound:?}");
     eprintln!(
         "unbound parts: {:?}",

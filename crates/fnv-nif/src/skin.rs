@@ -371,6 +371,56 @@ impl Skeleton {
             .map(|i| self.names[i].1)
     }
 
+    /// Every named node of a mesh, parents first: (name, parent's name,
+    /// local transform), the root's own transform left out. What
+    /// [`Skeleton::merged`] adds from.
+    pub fn nodes_of(nif: &Nif) -> Vec<(String, Option<String>, Transform)> {
+        let all = Skeleton::new(nif);
+        all.nodes
+            .iter()
+            .filter(|n| !n.name.is_empty())
+            .map(|n| {
+                let parent = n
+                    .parent
+                    .and_then(|p| all.nodes.get(p))
+                    .map(|p| p.name.clone());
+                (n.name.clone(), parent, n.local)
+            })
+            .collect()
+    }
+
+    /// This skeleton with the nodes of a worn mesh it lacks (a cape's own
+    /// bones), each under its parent from the mesh, as the game adds an
+    /// item's bones while it is worn. `None` when nothing is missing.
+    /// Nodes whose parent is neither here nor added are skipped.
+    pub fn merged(&self, nodes: &[(String, Option<String>, Transform)]) -> Option<Skeleton> {
+        let mut out = self.clone();
+        let mut added = false;
+        for (name, parent, local) in nodes {
+            if out.index(name).is_some() {
+                continue;
+            }
+            let Some(p) = parent.as_deref().and_then(|p| out.index(p)) else {
+                continue;
+            };
+            let rest = out.nodes[p].rest.then_local(local);
+            out.nodes.push(SkeletonNode {
+                name: name.clone(),
+                parent: Some(p),
+                local: *local,
+                rest,
+            });
+            let key = name.to_ascii_lowercase();
+            let at = out
+                .names
+                .binary_search_by(|n| n.0.as_str().cmp(&key))
+                .unwrap_or_else(|i| i);
+            out.names.insert(at, (key, out.nodes.len() - 1));
+            added = true;
+        }
+        added.then_some(out)
+    }
+
     /// Where a node comes in the skeleton's order (parents before
     /// children), by name (case ignored).
     pub fn order(&self, name: &str) -> Option<usize> {

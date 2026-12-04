@@ -996,6 +996,42 @@ fn skeletons_pose_children_with_their_parents() {
     let hand_now = skeleton.posed_bone("Hand", &moved).unwrap();
     assert!((hand_now.t[2] - 13.0).abs() < 1e-5 && (hand_now.t[1] - 5.0).abs() < 1e-5);
     assert!(!skeleton.place_bone(&mut moved, "Tail", up));
+    // A worn item's own bone, under the hand: added while worn.
+    let cape = vec![
+        (
+            "Hand".to_string(),
+            Some("Pelvis".to_string()),
+            Transform::default(),
+        ),
+        (
+            "Tail".to_string(),
+            Some("Hand".to_string()),
+            Transform {
+                translation: [0.0, 0.0, -4.0],
+                ..Default::default()
+            },
+        ),
+        (
+            "Orphan".to_string(),
+            Some("Nowhere".to_string()),
+            Transform::default(),
+        ),
+    ];
+    let worn = skeleton.merged(&cape).unwrap();
+    assert_eq!(worn.len(), 4);
+    assert_eq!(worn.bone("tail").unwrap().t, [5.0, 0.0, 6.0]);
+    assert!(worn.bone("Orphan").is_none());
+    let posed = worn.pose(&|n| {
+        (n == "Pelvis").then_some(crate::anim::Pose {
+            rotation: Some(quarter),
+            ..Default::default()
+        })
+    });
+    let tail = worn.posed_bone("Tail", &posed).unwrap();
+    assert!((tail.t[1] - 5.0).abs() < 1e-5 && (tail.t[2] - 6.0).abs() < 1e-5);
+    // Nothing missing: no new skeleton.
+    assert!(skeleton.merged(&cape[..1]).is_none());
+    assert_eq!(Skeleton::nodes_of(&nif).len(), 3);
     // A bone the skeleton lacks.
     let missing = SkinBinding {
         bones: vec!["Tail".into()],
