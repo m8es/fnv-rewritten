@@ -185,9 +185,28 @@ pub struct Npc {
     pub voice: Option<GlobalFormId>,
     pub height: f32,
     pub weight: f32,
+    /// The skeleton (`MODL`), e.g. `Characters\_Male\Skeleton.nif`.
+    pub skeleton: Option<String>,
+    /// Hair (`HNAM`, a `HAIR`), its length (`LNAM`) and colour (`HCLR`,
+    /// RGB bytes).
+    pub hair: Option<GlobalFormId>,
+    pub hair_length: f32,
+    pub hair_color: [u8; 3],
+    /// Eyes (`ENAM`, an `EYES`).
+    pub eyes: Option<GlobalFormId>,
+    /// Extra head parts (`PNAM`, `HDPT`s: beards and the like).
+    pub head_parts: Vec<GlobalFormId>,
 }
 
+/// `ACBS` flag: female.
+pub const ACTOR_FEMALE: u32 = 0x1;
+
 impl Npc {
+    /// Whether the character is a woman (`ACBS` flag 0x1).
+    pub fn is_female(&self) -> bool {
+        self.common.flags & ACTOR_FEMALE != 0
+    }
+
     pub fn parse(rec: &Record<'_>, owner: &LoadedPlugin) -> Result<Self> {
         const NAMES: Names = Names {
             acbs: "NPC_/ACBS",
@@ -220,6 +239,15 @@ impl Npc {
                 b"VTCK" => n.voice = form(owner, &s, "NPC_/VTCK")?,
                 b"NAM6" => n.height = sized(&s, "NPC_/NAM6", 4)?.f32()?,
                 b"NAM7" => n.weight = sized(&s, "NPC_/NAM7", 4)?.f32()?,
+                b"MODL" => n.skeleton = Some(s.as_zstring()),
+                b"HNAM" => n.hair = form(owner, &s, "NPC_/HNAM")?,
+                b"LNAM" => n.hair_length = sized(&s, "NPC_/LNAM", 4)?.f32()?,
+                b"HCLR" => {
+                    let mut r = sized(&s, "NPC_/HCLR", 4)?;
+                    n.hair_color = [r.u8()?, r.u8()?, r.u8()?];
+                }
+                b"ENAM" => n.eyes = form(owner, &s, "NPC_/ENAM")?,
+                b"PNAM" => n.head_parts.extend(form(owner, &s, "NPC_/PNAM")?),
                 _ => {}
             }
         }
@@ -413,10 +441,25 @@ impl Faction {
     }
 }
 
+/// A race (`RACE`): the models its people are made of. After the `NAM0`
+/// marker come the head parts, after `NAM1` the body parts, each for men
+/// (after `MNAM`) then women (after `FNAM`), as `INDX` numbers each
+/// followed by that part's `MODL` (and `ICON` texture). Head parts: 0
+/// head, 1 ears, 2 mouth, 3 lower teeth, 4 upper teeth, 5 tongue, 6 left
+/// eye, 7 right eye. Body parts: 0 upper body, 1 left hand, 2 right hand,
+/// 3 the body's FaceGen tint file. `HNAM` and `ENAM` list the hair and
+/// eyes its people may have.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Race {
     pub editor_id: Option<String>,
     pub name: Option<String>,
+    /// Head part models, men then women (see the type's notes).
+    pub head: [[Option<String>; 8]; 2],
+    /// Body part models, men then women.
+    pub body: [[Option<String>; 4]; 2],
+    /// Hair and eyes its people may have.
+    pub hair: Vec<GlobalFormId>,
+    pub eyes: Vec<GlobalFormId>,
     /// (actor value, boost) pairs; unused slots (actor value -1) dropped.
     pub skill_boosts: Vec<(i8, i8)>,
     /// Male, female.
@@ -426,10 +469,29 @@ pub struct Race {
 }
 
 impl Race {
-    pub fn parse(rec: &Record<'_>, _owner: &LoadedPlugin) -> Result<Self> {
+    pub fn parse(rec: &Record<'_>, owner: &LoadedPlugin) -> Result<Self> {
         let mut race = Race::default();
+        // Which list (head or body), whose (men 0, women 1), which part.
+        let (mut body, mut sex, mut part) = (false, 0usize, None::<usize>);
         for s in rec.subrecords()? {
             match &s.sig.0 {
+                b"NAM0" => (body, part) = (false, None),
+                b"NAM1" => (body, part) = (true, None),
+                b"MNAM" => (sex, part) = (0, None),
+                b"FNAM" => (sex, part) = (1, None),
+                b"INDX" => part = Some(sized(&s, "RACE/INDX", 4)?.u32()? as usize),
+                b"MODL" => {
+                    let slot = match (body, part) {
+                        (false, Some(i)) => race.head[sex].get_mut(i),
+                        (true, Some(i)) => race.body[sex].get_mut(i),
+                        _ => None,
+                    };
+                    if let Some(slot) = slot {
+                        *slot = Some(s.as_zstring());
+                    }
+                }
+                b"HNAM" => race.hair = forms(owner, &s, "RACE/HNAM")?,
+                b"ENAM" => race.eyes = forms(owner, &s, "RACE/ENAM")?,
                 b"EDID" => race.editor_id = Some(s.as_zstring()),
                 b"FULL" => race.name = Some(s.as_zstring()),
                 b"DATA" => {
@@ -451,4 +513,21 @@ impl Race {
         }
         Ok(race)
     }
+}
+
+/// A list of form IDs filling a subrecord.
+fn forms(
+    owner: &LoadedPlugin,
+    s: &fnv_esm::Subrecord<'_>,
+    what: &'static str,
+) -> Result<Vec<GlobalFormId>> {
+    if !s.data.len().is_multiple_of(4) {
+        return Err(Error::BadSize { offset: 0, what });
+    }
+    Ok(s.data
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .filter(|&id| id != 0)
+        .map(|id| owner.resolve(fnv_esm::FormId(id)))
+        .collect())
 }

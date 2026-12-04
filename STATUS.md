@@ -237,7 +237,12 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          posed vertices over the batch's in the model's vertex buffer; draw pipelines unchanged;
          tested on both paths. Later: per-object motion for posed vertices; batching many actors'
          poses into one dispatch.
-      4. What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
+      4. Records done: `Race` head parts (head, ears, mouth, teeth, tongue, eyes) and body parts
+         (upper body, hands) for men and women, hair and eyes lists; `Npc` skeleton, hair (+ length,
+         colour), eyes, head parts, `is_female`; `Armor` worn models for men (`MODL`) and women
+         (`MOD3`) and ground models (`MOD2`/`MOD4`). Game data: 4,214 NPCs name a skeleton, 2,969
+         hair, 1,098 are women; 474 armours have a worn model. Next: assemble.
+         What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.
       5. Idle animation (`.kf` clips, same `NiControllerSequence` reader) so they are not in

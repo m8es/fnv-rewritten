@@ -835,7 +835,23 @@ fn npcs_classes_factions_and_races() {
         race_data.extend_from_slice(&v.to_le_bytes());
     }
     race_data.extend_from_slice(&1u32.to_le_bytes());
-    let race = sub(b"DATA", &race_data);
+    let mut race = sub(b"DATA", &race_data);
+    // Head parts, then body parts, each men then women; hair and eyes.
+    for (marker, sex, index, model) in [
+        (Some(b"NAM0"), b"MNAM", 0u32, "Head.nif"),
+        (None, b"FNAM", 7, "EyeRightF.nif"),
+        (Some(b"NAM1"), b"MNAM", 0, "UpperBody.nif"),
+        (None, b"FNAM", 2, "FemaleRightHand.nif"),
+    ] {
+        if let Some(m) = marker {
+            race.extend(sub(m, &[]));
+        }
+        race.extend(sub(sex, &[]));
+        race.extend(sub(b"INDX", &index.to_le_bytes()));
+        race.extend(sub(b"MODL", format!("{model}\0").as_bytes()));
+    }
+    race.extend(sub(b"HNAM", &[0x10, 0, 0, 1, 0x11, 0, 0, 1]));
+    race.extend(sub(b"ENAM", &[0x12, 0, 0, 1]));
     let lo = load(&[
         record(b"NPC_", 0, 0x0100_0800, &npc),
         record(b"CLAS", 0, 0x0100_0801, &class),
@@ -852,6 +868,12 @@ fn npcs_classes_factions_and_races() {
         .unwrap();
     let rec = |i: usize| p.plugin.record_at(recs[i]).unwrap();
     let n = Npc::parse(&rec(0), p).unwrap();
+    let race = Race::parse(&rec(3), p).unwrap();
+    assert_eq!(race.head[0][0].as_deref(), Some("Head.nif"));
+    assert_eq!(race.head[1][7].as_deref(), Some("EyeRightF.nif"));
+    assert_eq!(race.body[0][0].as_deref(), Some("UpperBody.nif"));
+    assert_eq!(race.body[1][2].as_deref(), Some("FemaleRightHand.nif"));
+    assert_eq!((race.hair.len(), race.eyes.len()), (2, 1));
     assert!(n.common.levels_with_player());
     assert_eq!(
         (

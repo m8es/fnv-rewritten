@@ -141,8 +141,14 @@ pub struct Armor {
     pub damage_resistance: i16,
     pub damage_threshold: f32,
     pub flags: u16,
-    /// Male world model (`MODL`), for the inventory and the ground.
+    /// What a man wears (`MODL`: the biped model, skinned to the skeleton).
     pub model: Option<String>,
+    /// The male world model (`MOD2`), lying on the ground.
+    pub world_model: Option<String>,
+    /// What a woman wears (`MOD3`); without one, the male model.
+    pub female_model: Option<String>,
+    /// The female world model (`MOD4`).
+    pub female_world_model: Option<String>,
 }
 
 impl Armor {
@@ -153,6 +159,9 @@ impl Armor {
                 b"EDID" => a.editor_id = Some(s.as_zstring()),
                 b"FULL" => a.name = Some(s.as_zstring()),
                 b"MODL" if a.model.is_none() => a.model = Some(s.as_zstring()),
+                b"MOD2" => a.world_model = Some(s.as_zstring()),
+                b"MOD3" => a.female_model = Some(s.as_zstring()),
+                b"MOD4" => a.female_world_model = Some(s.as_zstring()),
                 b"BMDT" => {
                     let mut r = sized(&s, "ARMO/BMDT", 8)?;
                     a.biped_slots = r.u32()?;

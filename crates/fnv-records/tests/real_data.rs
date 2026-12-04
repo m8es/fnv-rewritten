@@ -393,6 +393,15 @@ fn every_item_parses() {
         leather.damage_threshold, leather.damage_resistance, leather.weight, leather.biped_slots
     );
     assert!(ammo.len() > 100 && armor.len() > 300 && aid.len() > 200);
+    // Worn (biped) and ground models.
+    let count = |f: &dyn Fn(&Armor) -> bool| armor.iter().filter(|a| f(a)).count();
+    eprintln!(
+        "armour: worn {}, on the ground {}, worn by women {}",
+        count(&|a| a.model.is_some()),
+        count(&|a| a.world_model.is_some()),
+        count(&|a| a.female_model.is_some())
+    );
+    assert!(leather.model.is_some() && leather.world_model.is_some());
     assert!(!stim.effects.is_empty() && stim.effects.iter().all(|e| e.base.is_some()));
     assert_eq!(stim.value, 75);
     assert!(leather.damage_threshold > 0.0);
@@ -535,6 +544,31 @@ fn every_actor_record_parses() {
     assert!(races
         .iter()
         .any(|r| r.editor_id.as_deref() == Some("Caucasian") && r.height[0] > 0.9));
+    // What people are made of: every playable-looking race names its
+    // heads and bodies; characters name their skeleton, most their hair.
+    let caucasian = races
+        .iter()
+        .find(|r| r.editor_id.as_deref() == Some("Caucasian"))
+        .unwrap();
+    eprintln!(
+        "Caucasian head {:?} body {:?}",
+        caucasian.head[0][0], caucasian.body[0][0]
+    );
+    assert!(caucasian.body[0][0]
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("characters\\_Male\\UpperBody.nif")));
+    assert!(caucasian.body[1][1].is_some() && caucasian.head[1][0].is_some());
+    assert!(!caucasian.hair.is_empty() && !caucasian.eyes.is_empty());
+    let with = |f: &dyn Fn(&Npc) -> bool| npcs.iter().filter(|n| f(n)).count();
+    eprintln!(
+        "NPCs with a skeleton {}, hair {}, eyes {}, head parts {}, women {}",
+        with(&|n| n.skeleton.is_some()),
+        with(&|n| n.hair.is_some()),
+        with(&|n| n.eyes.is_some()),
+        with(&|n| !n.head_parts.is_empty()),
+        with(&|n| n.is_female())
+    );
+    assert!(with(&|n| n.skeleton.is_some()) > 3000);
 }
 
 /// Every quest in the large masters parses with its stages and objectives.
