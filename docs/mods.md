@@ -94,6 +94,29 @@ Order of work this implies:
 "Without issue" is the bar; these mods also have bugs of their own, which the engine must reproduce
 rather than fix, unless a setting says otherwise.
 
+## Built-in content: quest mods as part of the game
+
+The owner wants chosen quest mods (New California, The Frontier, Dry Wells Legion Expansion, Long 15
+NCR Expansion, more later) to be part of the experience rather than entries in a mod list. The
+engine supports that as **content sets**, without ever shipping the mods' files:
+
+- **The files stay the player's own downloads.** Mods are their authors' work, under their terms;
+  this public repository never contains them or bytes from them (see `CLAUDE.md`). The engine
+  finds them where the player installed them (the Data folder, an MO2 instance, or a folder the
+  engine manages) and checks each by name and size or hash against what the set expects.
+- **A content set is a small engine file** naming the plugins in order, the archives they bring,
+  which optional patches go with them, and what the player sees: they load with the base game
+  without a mod list, appear in the main menu's content screen (on/off per set, with what a set
+  needs that is missing), and are on by default once present.
+- **Integration lives in the engine, not in patches of the mods.** Where two sets clash (two
+  overhauls replacing the opening, worldspace edges, the same NPC edited twice) the engine's own
+  rules for that set resolve it at load time, written as data next to the set, and never written
+  into the mods (they stay editable with GECK/FNVEdit).
+- **Saves record the sets and their versions**, so a save made with a set says so when loaded
+  without it, as the game does with missing masters.
+- **Later**, the engine can also offer a set's download link and verify it, but downloading stays
+  the player's action from the author's page.
+
 ## How it is checked
 
 - Each format reader runs over the owner's whole install in tests (`FNV_DATA`), and over a growing

@@ -135,6 +135,11 @@ to reach them.
       on the GPU; one scene-wide set of buffers so cells stream in and out without rebuilding. (Terrain
       batches are no longer a CPU cost on this path: a batch is a 20-byte command. A splat shader would
       cut GPU overdraw of blended layers and waits for a measurement on the owner's GPU.)
+- [ ] Content sets (owner asked; docs/mods.md "Built-in content"): New California, The Frontier, Dry
+      Wells and Long 15 load as part of the game without a mod list, from the player's own
+      downloads (never shipped). First piece: a content-set file format and loader in
+      `fnv-install` (plugins, archives, expected sizes/hashes, found in Data, MO2 mods or an engine
+      folder), then the menu screen, then per-set integration rules for clashes between sets.
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form
       ID as 32 bits whose top byte is an index into their own master list, and scripts, the console,
       NVSE (`GetModIndex`, `BuildRef`, form IDs as numbers) and saves all see that layout. Plan: inside
