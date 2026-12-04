@@ -54,6 +54,9 @@ pub(crate) struct DrivenPath {
 pub(crate) struct DrivenBatch {
     /// The mesh's instance set in the model.
     pub set: usize,
+    /// Mesh and batch it came from, and its vertex count.
+    pub origin: (usize, usize),
+    pub vertex_count: u32,
     pub index_count: u32,
     pub first_index: u32,
     pub base_vertex: i32,

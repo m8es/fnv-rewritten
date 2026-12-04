@@ -121,6 +121,9 @@ pub struct Target<'a> {
 
 struct DrawItem {
     vertices: wgpu::Buffer,
+    /// Mesh and batch it came from, and its vertex count.
+    origin: (usize, usize),
+    vertex_count: u32,
     indices: wgpu::Buffer,
     index_count: u32,
     /// Per-instance model matrices, shared by every batch of one mesh.
@@ -180,6 +183,9 @@ struct InstanceSet {
 /// A batch read and packed, before it goes to the GPU on either path.
 struct Prepared {
     set: usize,
+    /// The mesh it came from (index into the meshes given) and its index
+    /// among that mesh's batches.
+    origin: (usize, usize),
     vertices: Vec<u8>,
     indices: Vec<u8>,
     params: [f32; MATERIAL_FLOATS],
@@ -263,6 +269,28 @@ impl Model {
         // The per-draw path must send its instances again.
         set.holds_all.set(false);
         true
+    }
+
+    /// Where batch `batch` of mesh `mesh` (as given to [`prepare`]) has
+    /// its vertices: the buffer, the first vertex and how many. Skinning
+    /// writes posed vertices there.
+    pub(crate) fn vertex_target(
+        &self,
+        mesh: usize,
+        batch: usize,
+    ) -> Option<(&wgpu::Buffer, u32, u32)> {
+        match &self.driven {
+            Some(d) => d
+                .batches
+                .iter()
+                .find(|b| b.origin == (mesh, batch))
+                .map(|b| (&d.vertices, b.base_vertex as u32, b.vertex_count)),
+            None => self
+                .items
+                .iter()
+                .find(|i| i.origin == (mesh, batch))
+                .map(|i| (&i.vertices, 0, i.vertex_count)),
+        }
     }
 
     /// What was attached with [`PreparedModel::with_payload`], if it is a
@@ -382,6 +410,7 @@ pub struct Renderer {
     /// doorway).
     sky_follow: Vec<wgpu::Buffer>,
     portal_pipelines: crate::portal::PortalPipelines,
+    pub(crate) skin_pipeline: crate::skinning::SkinPipeline,
 }
 
 /// A model read, packed and bounded on the CPU, ready to be sent to the
@@ -495,7 +524,7 @@ pub fn prepare_sharing(
     let mut prepared: Vec<Prepared> = Vec::new();
     let mut files: HashMap<pool::Key, File> = HashMap::new();
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for m in meshes {
+    for (mesh_index, m) in meshes.iter().enumerate() {
         if m.transforms.is_empty() {
             mesh_sets.push(None);
             continue;
@@ -528,7 +557,7 @@ pub fn prepare_sharing(
                 .collect(),
             local,
         });
-        for b in m.batches {
+        for (batch_index, b) in m.batches.iter().enumerate() {
             let indices = mesh::pack_indices(b);
             if indices.is_empty() {
                 continue;
@@ -569,6 +598,7 @@ pub fn prepare_sharing(
             let (diffuse, normal) = (load(0, true), load(1, false));
             prepared.push(Prepared {
                 set: sets.len() - 1,
+                origin: (mesh_index, batch_index),
                 vertices: mesh::pack_vertices(b),
                 indices,
                 params: material_params(b),
@@ -930,6 +960,7 @@ impl Renderer {
                 },
             ],
         });
+        let skin_pipeline = crate::skinning::SkinPipeline::new(device);
         let portal_frames = (0..crate::portal::MAX_PORTALS)
             .map(|_| FrameSlot::new(device, &frame_layout))
             .collect();
@@ -990,6 +1021,7 @@ impl Renderer {
             portal_frames,
             sky_follow,
             portal_pipelines,
+            skin_pipeline,
         }
     }
 
@@ -1217,8 +1249,10 @@ impl Renderer {
                 vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("vertices"),
                     contents: &p.vertices,
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
                 }),
+                origin: p.origin,
+                vertex_count: (p.vertices.len() as u64 / mesh::VERTEX_STRIDE) as u32,
                 index_count: (p.indices.len() / 4) as u32,
                 indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("indices"),
@@ -1280,6 +1314,8 @@ impl Renderer {
             }
             batches.push(DrivenBatch {
                 set: p.set,
+                origin: p.origin,
+                vertex_count: (p.vertices.len() as u64 / mesh::VERTEX_STRIDE) as u32,
                 index_count: (p.indices.len() / 4) as u32,
                 first_index: (indices.len() / 4) as u32,
                 base_vertex: (vertices.len() as u64 / mesh::VERTEX_STRIDE) as i32,
@@ -1321,7 +1357,7 @@ impl Renderer {
             vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("vertices"),
                 contents: &vertices,
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
             }),
             indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("indices"),

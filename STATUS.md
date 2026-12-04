@@ -231,16 +231,12 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          bone nodes put them at rest (the rest within ~10 units). `skin::Skeleton` gives bones by
          name from a skeleton file (`characters/_male/skeleton.nif`: 66 bones); the male and female
          upper bodies rest on it within 0.3 units. Next: creature skeletons from `CREA` models.
-      3. GPU skinning in the renderer, as a compute pass so the draw pipelines and both drawing
-         paths stay as they are: each skinned batch keeps its rest vertices (the 72-byte layout)
-         and a skin stream (4 bone indices u8x4, 4 weights f32x4) in storage buffers; a compute
-         shader (`skin.wgsl`) writes the posed vertices (position, normal, both tangent
-         directions = sum of weight * palette[base + index] * attribute) into the model's vertex
-         buffer (needs STORAGE usage) before the scene pass. The palette (bone_world(pose) *
-         offset per bone, from `SkinBinding` and `Skeleton`) is written per frame. One posed copy
-         per actor (instances of a skinned mesh are separate meshes). Test: at rest equals the
-         static draw; bending one bone moves only its vertices; both paths. Per-object motion
-         for posed vertices later (keep last frame's palette).
+      3. Done: GPU skinning as a compute pass (`fnv_render::skinning`, `skin.wgsl`):
+         `Renderer::skinned(model, mesh, batch, source)` readies a skinned batch (rest vertices and
+         bone indices/weights in storage buffers), `Renderer::pose(skinned, palette)` writes the
+         posed vertices over the batch's in the model's vertex buffer; draw pipelines unchanged;
+         tested on both paths. Later: per-object motion for posed vertices; batching many actors'
+         poses into one dispatch.
       4. What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.

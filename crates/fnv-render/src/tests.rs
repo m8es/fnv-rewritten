@@ -1452,3 +1452,52 @@ fn portals_show_the_far_side_through_the_opening() {
     let past = v(150.0, 0.0, 0.0);
     assert_eq!(shoot(past, &[portal()]), shoot(past, &[]));
 }
+
+/// A skinned batch posed on the GPU: at rest it draws as the same batch
+/// unskinned; with its bones moved out of view it is gone; back at rest
+/// it is back. On both drawing paths.
+#[test]
+fn skinned_batches_follow_their_pose() {
+    let (Ok(a), Ok(b)) = (Gpu::headless(), Gpu::headless()) else {
+        eprintln!("no adapter, skipping");
+        return;
+    };
+    for r in [
+        Renderer::with_path(a, renderer::COLOR_FORMAT, false),
+        Renderer::with_path(b, renderer::COLOR_FORMAT, true),
+    ] {
+        let mut plain = wall(1.0, 0);
+        plain.material.alpha = None;
+        let mut skinned = plain.clone();
+        skinned.skin = Some(fnv_nif::skin::SkinBinding {
+            bones: vec!["A".into(), "B".into()],
+            offsets: vec![fnv_nif::Xf::IDENTITY; 2],
+            indices: vec![[0, 0, 0, 0], [0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]],
+            weights: vec![[1.0, 0.0, 0.0, 0.0]; 4],
+        });
+        let cam = FlyCamera {
+            position: glam::Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_y: 0.5,
+        };
+        let light = Lighting::default();
+        let shot = |m: &Model| r.render_to_rgba(m, &cam, 32, 32, &light);
+        let reference = shot(&r.load_model(&[plain], &mut |_| None));
+        let empty = shot(&r.load_model(&[], &mut |_| None));
+        let model = r.load_model(std::slice::from_ref(&skinned), &mut |_| None);
+        let pose = r.skinned(&model, 0, 0, &skinned).expect("a skinned batch");
+        assert_eq!(pose.bones(), 2);
+        r.pose(&pose, &[glam::Mat4::IDENTITY; 2]);
+        assert_eq!(shot(&model), reference, "at rest");
+        let away = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 50_000.0));
+        r.pose(&pose, &[away, away]);
+        assert_eq!(shot(&model), empty, "moved out of view");
+        r.pose(&pose, &[]);
+        assert_eq!(shot(&model), reference, "back at rest");
+        assert!(
+            r.skinned(&model, 0, 0, &Batch::default()).is_none(),
+            "no skin"
+        );
+    }
+}
