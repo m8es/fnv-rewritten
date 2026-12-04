@@ -231,7 +231,14 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          bone nodes put them at rest (the rest within ~10 units). `skin::Skeleton` gives bones by
          name from a skeleton file (`characters/_male/skeleton.nif`: 66 bones); the male and female
          upper bodies rest on it within 0.3 units. Next: creature skeletons from `CREA` models.
-      3. GPU skinning in the renderer (bone matrices per instance, up to 4 weights per vertex).
+      3. GPU skinning in the renderer. Design: a skinned batch gets a second per-vertex stream
+         (4 bone indices as u8x4, 4 weights as f32x4) bound as vertex buffer slot 2, drawn by a
+         skinned variant of the mesh pipelines (vs_skinned in shader.wgsl: position, normal and
+         tangents = sum of weight * palette[base + index] * attribute, then the instance matrix);
+         a storage buffer of bone matrices (bone_world(pose) * offset, from `SkinBinding`) per
+         frame, and each instance's palette base in its instance data. Static batches unchanged.
+         Test: a two-bone strip drawn at rest equals the static draw; bending one bone moves only
+         its vertices; both drawing paths.
       4. What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.
