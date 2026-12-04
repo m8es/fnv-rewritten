@@ -13,6 +13,7 @@ fnv-script = { path = "../fnv-script" }
 fnv-bsa = { path = "../fnv-bsa" }
 fnv-nif = { path = "../fnv-nif" }
 fnv-dds = { path = "../fnv-dds" }
+fnv-physics = { path = "../fnv-physics" }
 fnv-jobs = { path = "../fnv-jobs" }
 fnv-profile = { path = "../fnv-profile" }
 fnv-testkit = { path = "../fnv-testkit" }

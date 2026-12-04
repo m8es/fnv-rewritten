@@ -361,19 +361,26 @@ impl World {
     }
 
     fn solve(&mut self, j: usize, h: f32) {
-        let joint = self.joints[j].clone();
-        let Some((a, b)) = self.pair(joint.a, joint.b) else {
+        let Some(joint) = self.joints.get(j) else {
             return;
         };
-        // Rotation axes first, then position (rotation moves the anchors).
-        for axis in 0..3 {
-            let fa = a.pose.then(&joint.frame_a);
-            let fb = b.pose.then(&joint.frame_b);
-            let rel = log(qmul(conj(fa.rotation), fb.rotation));
-            let n = rotate(fa.rotation, unit(axis));
-            if let Some((c, compliance)) = target(&joint.angular[axis], rel[axis]) {
+        let (ia, ib) = (joint.a, joint.b);
+        let (frame_a, frame_b) = (joint.frame_a, joint.frame_b);
+        let (linear, angular) = (joint.linear, joint.angular);
+        let Some((a, b)) = self.pair(ia, ib) else {
+            return;
+        };
+        let alpha = 1.0 / (h * h);
+        // Rotation first (it moves the anchors), then position; each
+        // block measures once and corrects its three axes in turn.
+        let fa = a.pose.then(&frame_a);
+        let fb_rot = qmul(b.pose.rotation, frame_b.rotation);
+        let rel = log(qmul(conj(fa.rotation), fb_rot));
+        for (axis, limits) in angular.iter().enumerate() {
+            if let Some((c, compliance)) = target(limits, rel[axis]) {
+                let n = rotate(fa.rotation, unit(axis));
                 let w = a.angular_weight(n) + b.angular_weight(n);
-                let alpha = compliance / (h * h);
+                let alpha = compliance * alpha;
                 if w + alpha > 0.0 {
                     let lambda = -c / (w + alpha);
                     a.twist(scale(n, -lambda));
@@ -381,16 +388,16 @@ impl World {
                 }
             }
         }
-        for axis in 0..3 {
-            let fa = a.pose.then(&joint.frame_a);
-            let pb = b.pose.point(joint.frame_b.position);
-            let d = rotate(conj(fa.rotation), sub(pb, fa.position));
-            let n = rotate(fa.rotation, unit(axis));
-            if let Some((c, compliance)) = target(&joint.linear[axis], d[axis]) {
-                let ra = sub(fa.position, a.pose.position);
-                let rb = sub(pb, b.pose.position);
+        let fa = a.pose.then(&frame_a);
+        let pb = b.pose.point(frame_b.position);
+        let d = rotate(conj(fa.rotation), sub(pb, fa.position));
+        let ra = sub(fa.position, a.pose.position);
+        let rb = sub(pb, b.pose.position);
+        for (axis, limits) in linear.iter().enumerate() {
+            if let Some((c, compliance)) = target(limits, d[axis]) {
+                let n = rotate(fa.rotation, unit(axis));
                 let w = a.weight(ra, n) + b.weight(rb, n);
-                let alpha = compliance / (h * h);
+                let alpha = compliance * alpha;
                 if w + alpha > 0.0 {
                     let lambda = -c / (w + alpha);
                     a.push(scale(n, -lambda), ra);
@@ -403,14 +410,21 @@ impl World {
     /// Joint damping: remove a fraction of the relative velocity along
     /// each damped axis.
     fn damp(&mut self, j: usize, h: f32) {
-        let joint = self.joints[j].clone();
-        let Some((a, b)) = self.pair(joint.a, joint.b) else {
+        let Some(joint) = self.joints.get(j) else {
             return;
         };
-        let fa = a.pose.then(&joint.frame_a);
+        let (ia, ib, frame_a) = (joint.a, joint.b, joint.frame_a);
+        let (linear, angular) = (joint.linear, joint.angular);
+        if linear.iter().chain(&angular).all(|x| x.damping <= 0.0) {
+            return;
+        }
+        let Some((a, b)) = self.pair(ia, ib) else {
+            return;
+        };
+        let fa = a.pose.then(&frame_a);
         for axis in 0..3 {
             let n = rotate(fa.rotation, unit(axis));
-            let lin = joint.linear[axis].damping;
+            let lin = linear[axis].damping;
             if lin > 0.0 {
                 let rel = dot(sub(b.velocity, a.velocity), n);
                 let w = a.inverse_mass + b.inverse_mass;
@@ -420,7 +434,7 @@ impl World {
                     b.velocity = sub(b.velocity, scale(n, dv * b.inverse_mass / w));
                 }
             }
-            let ang = joint.angular[axis].damping;
+            let ang = angular[axis].damping;
             if ang > 0.0 {
                 let rel = dot(sub(b.angular_velocity, a.angular_velocity), n);
                 let (wa, wb) = (a.angular_weight(n), b.angular_weight(n));

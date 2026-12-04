@@ -552,6 +552,7 @@ dependencies = [
  "fnv-game",
  "fnv-jobs",
  "fnv-nif",
+ "fnv-physics",
  "fnv-profile",
  "fnv-script",
  "fnv-testkit",

@@ -105,19 +105,69 @@ impl ActorMotion {
 
     /// Pose every character of `models` for the current moment.
     pub fn apply(&self, renderer: &Renderer, models: &[&Model]) {
-        for model in models {
-            let Some(actors) = model.payload::<crate::CellPayload>().map(|p| &p.actors) else {
-                continue;
-            };
-            for slot in &actors.0 {
-                pose(renderer, model, slot, self);
-            }
+        let slots: Vec<(&Model, &ActorSlot)> = models
+            .iter()
+            .filter_map(|m| Some((*m, &m.payload::<crate::CellPayload>()?.actors)))
+            .flat_map(|(m, actors)| actors.0.iter().map(move |s| (m, s)))
+            .collect();
+        if slots.is_empty() {
+            return;
+        }
+        // Animation and physics for every character, spread over the
+        // CPU's cores (each character is independent); then their GPU
+        // work, which belongs to this thread.
+        let workers = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(slots.len());
+        let chunk = slots.len().div_ceil(workers);
+        let characters: Vec<&ActorSlot> = slots.iter().map(|(_, s)| *s).collect();
+        let poses: Vec<fnv_nif::skin::SkeletonPose> = std::thread::scope(|scope| {
+            let handles: Vec<_> = characters
+                .chunks(chunk)
+                .map(|part| {
+                    let handle = scope.spawn(move || {
+                        part.iter()
+                            .map(|slot| animate(slot, self))
+                            .collect::<Vec<_>>()
+                    });
+                    (part, handle)
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|(part, h)| {
+                    // A worker that failed leaves its characters at rest.
+                    h.join().unwrap_or_else(|_| {
+                        part.iter()
+                            .map(|slot| slot.character.skeleton.pose(&|_| None))
+                            .collect()
+                    })
+                })
+                .collect()
+        });
+        for ((model, slot), pose) in slots.iter().zip(&poses) {
+            show(renderer, model, slot, pose);
         }
     }
 }
 
-fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, motion: &ActorMotion) {
-    let seconds = motion.seconds;
+/// A character's skeleton at the current moment: its animation sampled,
+/// then its physics stepped.
+fn animate(slot: &ActorSlot, motion: &ActorMotion) -> fnv_nif::skin::SkeletonPose {
+    let c = &slot.character;
+    let pose = match &c.animation {
+        Some(a) => {
+            let length = a.clips().first().map_or(0.0, |clip| clip.stop - clip.start);
+            fnv_world::actor::pose_at(&c.skeleton, a, motion.seconds + phase(c.reference) * length)
+        }
+        None => c.skeleton.pose(&|_| None),
+    };
+    simulate(slot, pose, motion)
+}
+
+/// Pose a character's skinned shapes on the GPU and move its head-bone
+/// shapes, for skeleton pose `pose`.
+fn show(renderer: &Renderer, model: &Model, slot: &ActorSlot, pose: &fnv_nif::skin::SkeletonPose) {
     let c = &slot.character;
     let skinned = slot.gpu.get_or_init(|| {
         c.body
@@ -129,14 +179,6 @@ fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, motion: &ActorMoti
             })
             .collect()
     });
-    let pose = match &c.animation {
-        Some(a) => {
-            let length = a.clips().first().map_or(0.0, |clip| clip.stop - clip.start);
-            fnv_world::actor::pose_at(&c.skeleton, a, seconds + phase(c.reference) * length)
-        }
-        None => c.skeleton.pose(&|_| None),
-    };
-    let pose = simulate(slot, pose, motion);
     for (mesh, i, gpu) in skinned {
         let Some(skin) = c
             .body
@@ -147,7 +189,7 @@ fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, motion: &ActorMoti
         else {
             continue;
         };
-        let Some(bones) = c.skeleton.bind_posed(skin, &pose) else {
+        let Some(bones) = c.skeleton.bind_posed(skin, pose) else {
             continue;
         };
         let palette: Vec<Mat4> = bones
@@ -157,7 +199,7 @@ fn pose(renderer: &Renderer, model: &Model, slot: &ActorSlot, motion: &ActorMoti
             .collect();
         renderer.pose(gpu, &palette);
     }
-    for (&(mesh, at, _), place) in c.head.iter().zip(c.head_placements(&pose)) {
+    for (&(mesh, at, _), place) in c.head.iter().zip(c.head_placements(pose)) {
         model.move_instance(mesh, at, Mat4::from_cols_array(&place.to_cols_array()));
     }
 }

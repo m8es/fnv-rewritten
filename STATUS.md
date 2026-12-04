@@ -159,8 +159,11 @@ to reach them.
       simulate in world space so moving characters swing); 3. the
       solver (started: `fnv-physics::sim`, position-based rigid bodies with kinematic bodies,
       generic 6DOF joints: locked/limited/free axes, springs, damping; tested on falling,
-      pendulum, spring and limit cases; next: stiff-spring and cone-twist joints, motors,
-      benchmark); 4. collisions; 5. wind, resets, limits, worker threads, benchmark; 6. placed objects,
+      pendulum, spring and limit cases; benchmark `physics/100_capes_one_frame` (100 characters ×
+      a 24-bone cape, one 60 fps frame at the plugin's defaults): 24 ms on one cloud core, so
+      characters' animation and physics now run spread over all cores each frame; next: cut the
+      per-joint cost (cache frames and inverse inertia per sub-step), stiff-spring and
+      cone-twist joints, motors); 4. collisions; 5. wind, resets, limits, worker threads, benchmark; 6. placed objects,
       first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
       yet (the "Vanilla Outfits for SMP" mod would give real files to test).
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form

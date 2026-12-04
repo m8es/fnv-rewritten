@@ -63,6 +63,58 @@ fn synthetic() -> Vec<Bench> {
         }),
     });
 
+    // Skinned-mesh physics: 100 characters, each with a 3-strand cape of 8
+    // bones, stepped through one 60 fps frame (2 sub-steps at 100 steps
+    // per second, 10 iterations), as the framework's defaults have it.
+    let mut cape = String::from(
+        "<system><bone-default><mass>1</mass></bone-default><bone name='Spine'><mass>0</mass></bone>",
+    );
+    for strand in 0..3 {
+        for b in 0..8 {
+            cape.push_str(&format!("<bone name='S{strand}B{b}'/>"));
+        }
+    }
+    cape.push_str("<generic-constraint-default><linearLowerLimit x='0' y='0' z='0'/><linearUpperLimit x='0' y='0' z='0'/><angularStiffness x='50' y='50' z='50'/><angularDamping x='0.5' y='0.5' z='0.5'/></generic-constraint-default>");
+    for strand in 0..3 {
+        for b in 0..8 {
+            let parent = if b == 0 {
+                "Spine".to_string()
+            } else {
+                format!("S{strand}B{}", b - 1)
+            };
+            cape.push_str(&format!(
+                "<generic-constraint bodyA='{parent}' bodyB='S{strand}B{b}'/>"
+            ));
+        }
+    }
+    cape.push_str("</system>");
+    let system = fnv_physics::smp::parse(cape.as_bytes()).expect("benchmark cape reads");
+    let settings = fnv_physics::rig::Settings::default();
+    let bone = |name: &str| {
+        let (strand, b) = match name.strip_prefix('S').and_then(|r| r.split_once('B')) {
+            Some((s, b)) => (s.parse::<f32>().ok()?, b.parse::<f32>().ok()? + 1.0),
+            None => (1.0, 0.0),
+        };
+        Some(fnv_physics::sim::Pose {
+            position: [(strand - 1.0) * 10.0, -5.0, 120.0 - b * 8.0],
+            ..fnv_physics::sim::Pose::IDENTITY
+        })
+    };
+    let mut rigs: Vec<fnv_physics::rig::Rig> = (0..100)
+        .map(|_| {
+            fnv_physics::rig::Rig::new(&system, &bone, fnv_physics::rig::DEFAULT_SCALE, &settings)
+        })
+        .collect();
+    v.push(Bench {
+        name: "physics/100_capes_one_frame",
+        run: Box::new(move || {
+            for rig in &mut rigs {
+                rig.step(1.0 / 60.0, &bone, &settings);
+            }
+            rigs.iter().map(|r| r.world.bodies.len() as u64).sum()
+        }),
+    });
+
     // Job system: 20,000 tiny jobs through 4 workers.
     let jobs = fnv_jobs::JobSystem::new(4);
     v.push(Bench {
