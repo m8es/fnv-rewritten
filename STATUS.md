@@ -212,8 +212,15 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       4. While a portal shows, open the far door too (`DoorMotion` on the interior model; it is
          usually the same mesh) so the leaf seen in the doorway is the far side's.
       5. `draw_scene` gains a list of portals; meshview passes the open doors within reach.
-- [ ] Walk through: crossing the door plane changes the player's cell with the original's activation
-      and events (no camera cut); locked and scripted doors keep their rules.
+- [x] Walk through (viewer): Enter opens a swinging door (and its far door) and leaves it open; walking
+      through the doorway carries the camera into the far side by the door's link with no cut, and
+      the door behind shows where it came from (the street from inside, with its sky: `Travel::
+      world_models`, sky drawn per doorway pass). Enter again closes; walking away closes it. Doors
+      that do not swing still go through at once. `--enter-door --look-back --open-door S` pictures
+      the street through the door from inside.
+- [ ] The game's side of walking through: run the door's activation (OnActivate, locks, keys,
+      `sim.use_door`) when it is opened rather than when crossed, and change the player's cell with
+      the original's events when the doorway is crossed; locked and scripted doors keep their rules.
 - [ ] People: actors drawn (skinned bodies, heads, equipment) and placed as the original places them
       when their cell is about to be entered; followers and AI going through doors.
 

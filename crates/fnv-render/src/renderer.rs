@@ -378,6 +378,9 @@ pub struct Renderer {
     frame_group: wgpu::BindGroup,
     /// Frame uniforms and point lights for each doorway's far side.
     portal_frames: Vec<FrameSlot>,
+    /// The sky's eye-following placement, one per pass (main, then each
+    /// doorway).
+    sky_follow: Vec<wgpu::Buffer>,
     portal_pipelines: crate::portal::PortalPipelines,
 }
 
@@ -930,6 +933,16 @@ impl Renderer {
         let portal_frames = (0..crate::portal::MAX_PORTALS)
             .map(|_| FrameSlot::new(device, &frame_layout))
             .collect();
+        let sky_follow = (0..=crate::portal::MAX_PORTALS)
+            .map(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("sky placement"),
+                    size: 64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
         let mut pass_targets = vec![SCENE_FORMAT];
         pass_targets.extend(EXTRA_FORMATS);
         let portal_pipelines = crate::portal::PortalPipelines::new(
@@ -975,6 +988,7 @@ impl Renderer {
             frame_buffer,
             frame_group,
             portal_frames,
+            sky_follow,
             portal_pipelines,
         }
     }
@@ -1409,16 +1423,53 @@ impl Renderer {
     /// Draw sky geometry around the camera, behind the scene. `adjust`
     /// edits each item's material values for this frame, or returns false
     /// to skip the item.
+    /// The sky of `light`, if it has one: the dome (or, without one, the
+    /// gradient), the sun, the clouds. `pass_index`: 0 for the main pass,
+    /// k for doorway k (each has its own copy of the eye-following
+    /// placement), whose frame uniforms are `group`.
+    fn draw_sky(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pass_index: usize,
+        eye: Vec3,
+        light: &Lighting,
+        group: &wgpu::BindGroup,
+    ) {
+        let Some(sky) = &light.sky else { return };
+        let follow = &self.sky_follow[pass_index];
+        let dome = self.sky_dome.borrow();
+        match dome.as_ref() {
+            Some(model) => {
+                self.draw_sky_items(pass, eye, follow, model, &|_, _| true);
+                pass.set_pipeline(&self.sun);
+            }
+            None => pass.set_pipeline(&self.sky),
+        }
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
+        if let Some(model) = self.clouds.borrow().as_ref() {
+            self.draw_sky_items(pass, eye, follow, model, &|i, params| {
+                let Some(layer) = sky.clouds.get(i).filter(|l| l.color != Vec3::ZERO) else {
+                    return false;
+                };
+                params[8..11].copy_from_slice(&layer.color.to_array());
+                params[12..14].copy_from_slice(&layer.scroll.to_array());
+                true
+            });
+        }
+    }
+
     fn draw_sky_items(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        camera: &dyn Camera,
+        eye: Vec3,
+        follow_buffer: &wgpu::Buffer,
         model: &Model,
         adjust: &dyn Fn(usize, &mut [f32; MATERIAL_FLOATS]) -> bool,
     ) {
         // Centred on the eye; size does not matter with depth off, as long
         // as it stays inside the far plane.
-        let follow = glam::Mat4::from_translation(camera.position());
+        let follow = glam::Mat4::from_translation(eye);
         let mut matrix = [0u8; 64];
         for (dst, v) in matrix
             .as_chunks_mut::<4>()
@@ -1428,6 +1479,7 @@ impl Renderer {
         {
             *dst = v.to_le_bytes();
         }
+        self.gpu.queue.write_buffer(follow_buffer, 0, &matrix);
         pass.set_pipeline(&self.cloud_pipeline);
         for (i, item) in model.items.iter().enumerate() {
             let mut params = item.params;
@@ -1441,10 +1493,9 @@ impl Renderer {
             self.gpu
                 .queue
                 .write_buffer(&item.material_buffer, 0, &bytes);
-            self.gpu.queue.write_buffer(&item.instances, 0, &matrix);
             pass.set_bind_group(1, &item.material, &[]);
             pass.set_vertex_buffer(0, item.vertices.slice(..));
-            pass.set_vertex_buffer(1, item.instances.slice(..));
+            pass.set_vertex_buffer(1, follow_buffer.slice(..));
             pass.set_index_buffer(item.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..item.index_count, 0, 0..1);
         }
@@ -1796,29 +1847,7 @@ impl Renderer {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &self.frame_group, &[]);
-        if let Some(sky) = &light.sky {
-            // The dome (or, without one, the gradient), the sun, the clouds.
-            let dome = self.sky_dome.borrow();
-            match dome.as_ref() {
-                Some(model) => {
-                    self.draw_sky_items(&mut pass, camera, model, &|_, _| true);
-                    pass.set_pipeline(&self.sun);
-                }
-                None => pass.set_pipeline(&self.sky),
-            }
-            pass.set_bind_group(0, &self.frame_group, &[]);
-            pass.draw(0..3, 0..1);
-            if let Some(model) = self.clouds.borrow().as_ref() {
-                self.draw_sky_items(&mut pass, camera, model, &|i, params| {
-                    let Some(layer) = sky.clouds.get(i).filter(|l| l.color != Vec3::ZERO) else {
-                        return false;
-                    };
-                    params[8..11].copy_from_slice(&layer.color.to_array());
-                    params[12..14].copy_from_slice(&layer.scroll.to_array());
-                    true
-                });
-            }
-        }
+        self.draw_sky(&mut pass, 0, camera.position(), light, &self.frame_group);
         if let Some(group) = scene_group.as_ref() {
             pass.set_bind_group(1, group, &[]);
         }
@@ -1846,7 +1875,10 @@ impl Renderer {
             pass.draw(vertices.clone(), 0..1);
             pass.set_pipeline(&self.portal_pipelines.punch);
             pass.draw(vertices, 0..1);
-            pass.set_bind_group(0, &self.portal_frames[k].group, &[]);
+            let slot = &self.portal_frames[k];
+            pass.set_bind_group(0, &slot.group, &[]);
+            let eye = portal.link.transform_point3(camera.position());
+            self.draw_sky(&mut pass, k + 1, eye, &portal.light, &slot.group);
             if let Some(group) = scene_group.as_ref() {
                 pass.set_bind_group(1, group, &[]);
             }

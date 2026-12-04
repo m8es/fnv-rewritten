@@ -265,6 +265,18 @@ impl Travel {
         self.portals.model(cell)
     }
 
+    /// The loaded cells of a worldspace: around the traveller, or around
+    /// the arrival point of a door within reach that leads there (what is
+    /// seen through that door from inside).
+    pub fn world_models(&self, world: GlobalFormId) -> Vec<&Model> {
+        [&self.here, &self.ahead]
+            .into_iter()
+            .flatten()
+            .find(|a| a.world == world)
+            .map(|a| a.streamer.models())
+            .unwrap_or_default()
+    }
+
     /// The cells and doors of the load order.
     pub fn index(&self) -> &fnv_world::CellIndex {
         self.source.index()
