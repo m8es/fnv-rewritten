@@ -8,7 +8,7 @@
 //! moment simply is not drawn moving; its clip keeps time.
 
 use fnv_esm::GlobalFormId;
-use fnv_render::camera::Mat4;
+use fnv_render::camera::{Mat4, Vec3, Vec4};
 use fnv_render::Model;
 use fnv_world::animated::AnimatedMesh;
 use fnv_world::transform::Placement;
@@ -143,4 +143,52 @@ impl DoorMotion {
     pub fn refresh(&mut self) {
         self.dirty.extend(self.doors.keys().copied());
     }
+}
+
+/// How far beyond the door's plane the far side starts to show: the far
+/// side's own wall and painted doorway stand within this of its door.
+pub const DOORWAY_DEPTH: f32 = 16.0;
+
+/// A swinging door's opening in the world: the four corners of its leaf
+/// at rest, across the middle of the leaf's thickness, and the doorway's
+/// plane pushed [`DOORWAY_DEPTH`] away from `outside` (a point on the
+/// near side), positive beyond. `None` if no loaded model has the door.
+pub fn opening(
+    models: &[&Model],
+    door: GlobalFormId,
+    outside: [f32; 3],
+) -> Option<([Vec3; 4], Vec4)> {
+    let (_, slot) = find(models, door)?;
+    let leaf = slot.mesh.parts.first()?;
+    let (lo, hi) = fnv_nif::mesh::bounds(leaf)?;
+    let rest = slot.mesh.pose(None, 0.0);
+    let place = slot.placement.then(rest.first()?);
+    // The leaf's thin axis is across the doorway's plane.
+    let size: [f32; 3] = std::array::from_fn(|i| hi[i] - lo[i]);
+    let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b]))?;
+    let (u, w) = ((thin + 1) % 3, (thin + 2) % 3);
+    let mid = (lo[thin] + hi[thin]) / 2.0;
+    let corner = |a: f32, b: f32| {
+        let mut p = [0.0; 3];
+        p[thin] = mid;
+        p[u] = a;
+        p[w] = b;
+        Vec3::from(place.point(p))
+    };
+    let corners = [
+        corner(lo[u], lo[w]),
+        corner(hi[u], lo[w]),
+        corner(hi[u], hi[w]),
+        corner(lo[u], hi[w]),
+    ];
+    let normal = (corners[1] - corners[0])
+        .cross(corners[3] - corners[0])
+        .normalize_or_zero();
+    let normal = if normal.dot(Vec3::from(outside) - corners[0]) > 0.0 {
+        -normal
+    } else {
+        normal
+    };
+    let plane = normal.extend(-normal.dot(corners[0]) - DOORWAY_DEPTH);
+    Some((corners, plane))
 }

@@ -12,8 +12,8 @@ fnv-esm = { path = "../fnv-esm" }
 fnv-records = { path = "../fnv-records" }
 fnv-vfs = { path = "../fnv-vfs" }
 fnv-world = { path = "../fnv-world" }
+fnv-nif = { path = "../fnv-nif" }
 
 [dev-dependencies]
 fnv-install = { path = "../fnv-install" }
-fnv-nif = { path = "../fnv-nif" }
 glam = "0.34"

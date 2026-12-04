@@ -719,6 +719,52 @@ fn interior_lighting(world: &GameWorld, cell: fnv_esm::GlobalFormId) -> Lighting
     lighting_of(&fnv_world::sky::SkyState::from_cell(&light), false)
 }
 
+/// What is seen through a door while it is open: the far side's model
+/// drawn in the doorway (see `fnv_render::portal`), if the door swings,
+/// leads to an interior and that interior is loaded. `eye` is where the
+/// camera is (on the near side).
+fn door_portal<'a>(
+    travel: &'a Travel,
+    door: fnv_esm::GlobalFormId,
+    eye: [f32; 3],
+    light: Lighting,
+) -> Option<fnv_render::Portal<'a>> {
+    let index = travel.index();
+    let near = index
+        .doors(travel.space())
+        .iter()
+        .find(|d| d.reference == door)?;
+    let link = index.link(near)?;
+    let Space::Interior(cell) = link.to else {
+        return None;
+    };
+    let far = travel.interior(cell)?;
+    let (opening, plane) = fnv_stream::doors::opening(&travel.models(), door, eye)?;
+    Some(fnv_render::Portal {
+        opening,
+        plane,
+        link: fnv_render::camera::Mat4::from_cols_array(&link.to_cols_array()),
+        models: vec![far],
+        light,
+    })
+}
+
+/// The door on the far side of `door`, and the interior it stands in.
+fn far_door(
+    travel: &Travel,
+    door: fnv_esm::GlobalFormId,
+) -> Option<(fnv_esm::GlobalFormId, fnv_esm::GlobalFormId)> {
+    let index = travel.index();
+    let near = index
+        .doors(travel.space())
+        .iter()
+        .find(|d| d.reference == door)?;
+    match index.destination(near)?.space {
+        Space::Interior(cell) => Some((near.teleport.door, cell)),
+        Space::World(_) => None,
+    }
+}
+
 /// Lighting from a sky state, under an open sky or a ceiling.
 fn lighting_of(sky: &fnv_world::sky::SkyState, open_sky: bool) -> Lighting {
     let v = fnv_render::camera::Vec3::from;
@@ -808,6 +854,8 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             t.elapsed()
         );
     }
+    // With --open-door: the light of the room seen through the doorway.
+    let mut far_light = None;
     if let (Some(seconds), Scene::Streamed(travel), Some(eye)) = (args.open_door, &mut scene, &eye)
     {
         travel.settle(&r, eye.position.to_array());
@@ -815,9 +863,18 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
             .crossing(eye.position.to_array(), DOOR_REACH)
             .ok_or("no door within reach of --eye")?;
         let mut doors = DoorMotion::default();
-        let length = doors.open(&travel.models(), door.door);
+        let far = far_door(travel, door.door);
+        let mut models = travel.models();
+        models.extend(far.and_then(|(_, cell)| travel.interior(cell)));
+        let length = doors.open(&models, door.door);
+        if let Some((far_door, cell)) = far {
+            doors.open(&models, far_door);
+            if let Files::World(world) = &src.files {
+                far_light = Some(interior_lighting(world, cell));
+            }
+        }
         doors.advance(seconds);
-        doors.apply(&travel.models());
+        doors.apply(&models);
         log!(
             "door {}: {} for {seconds} s",
             door.door,
@@ -843,7 +900,13 @@ fn render_png(args: &Args, src: &Source, out: &PathBuf) -> Result<(), String> {
         };
         r.render_scene_to_rgba(&scene.models(), &before, w, h, &light);
     }
-    let mut img = r.render_scene_to_rgba(&scene.models(), cam, w, h, &light);
+    let portal = match (&scene, &eye, far_light) {
+        (Scene::Streamed(travel), Some(eye), Some(far_light)) => travel
+            .crossing(eye.position.to_array(), DOOR_REACH)
+            .and_then(|door| door_portal(travel, door.door, eye.position.to_array(), far_light)),
+        _ => None,
+    };
+    let mut img = r.render_through_to_rgba(&scene.models(), cam, (w, h), &light, portal.as_slice());
     if let Some(which) = args.show {
         // Full red or green for a move of a tenth of the screen.
         img = r.extra_to_rgba(which, 10.0);
@@ -1022,6 +1085,8 @@ struct App {
     use_door: bool,
     /// A door swinging open, to be gone through once it is open.
     opening: Option<fnv_stream::travel::Crossing>,
+    /// The lighting of the interior behind the opening door.
+    far_light: Lighting,
     /// Doors swinging open or closed.
     doors: DoorMotion,
     /// When a door was gone through, until the next frame is shown.
@@ -1182,10 +1247,25 @@ impl App {
             let goes = wants_door && door_use.is_none_or(|u| u == sim::DoorUse::Through);
             // The door swings open first; the crossing waits until it is
             // open (a door that does not swing is gone through at once).
-            let models = travel.models();
+            // The models doors can be in: around the traveller, and the
+            // interior behind the door being opened.
+            let far = self
+                .opening
+                .or(self.door)
+                .and_then(|d| far_door(travel, d.door));
+            let mut models = travel.models();
+            models.extend(far.and_then(|(_, cell)| travel.interior(cell)));
             if let (Some(door), true, None) = (self.door, goes, self.opening) {
                 if self.doors.open(&models, door.door).is_some_and(|t| t > 0.0) {
                     self.opening = Some(door);
+                    // The far side's own door opens with it, and the far
+                    // side shows through the doorway with its own light.
+                    if let Some((far_door, cell)) = far {
+                        self.doors.open(&models, far_door);
+                        if let Some(Files::World(world)) = self.src.as_ref().map(|s| &s.files) {
+                            self.far_light = interior_lighting(world, cell);
+                        }
+                    }
                 }
             }
             self.doors.advance(self.frame_seconds);
@@ -1278,13 +1358,24 @@ impl App {
             Some(f) => f,
             None => &self.camera,
         };
+        // An opening door shows the room behind it.
+        let portal = match (&l.scene, self.opening) {
+            (Scene::Streamed(travel), Some(door)) => door_portal(
+                travel,
+                door.door,
+                camera.position().to_array(),
+                self.far_light,
+            ),
+            _ => None,
+        };
         self.profiler.scope("draw", || {
-            l.renderer.draw_scene(
+            l.renderer.draw_scene_through(
                 &mut encoder,
                 &target,
                 &l.scene.models(),
                 camera,
                 &self.light,
+                portal.as_slice(),
             );
             l.renderer.gpu.queue.submit([encoder.finish()]);
         });
@@ -1474,6 +1565,7 @@ fn run() -> Result<(), String> {
         door: None,
         use_door: false,
         opening: None,
+        far_light: Lighting::default(),
         doors: DoorMotion::default(),
         crossed: None,
         sim: None,

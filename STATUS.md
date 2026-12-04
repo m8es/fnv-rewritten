@@ -205,9 +205,10 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       3. Done in the renderer (`fnv_render::portal`, `Renderer::draw_scene_through`): portal k's
          opening is marked in the stencil where visible, its depth cleared to far, then its far side
          drawn with the camera carried through (`view * link^-1`) and the near plane on the doorway
-         (`camera::oblique_near`), lit by its own lighting. Still to do: the opening quad from the door
-         (leaf's rest bounds in the door's placement) and the doorway plane pushed ~16 units in so the
-         far side's own wall and painted doorway are clipped.
+         (`camera::oblique_near`), lit by its own lighting. The opening is the door leaf at rest
+         (`fnv_stream::doors::opening`), the plane pushed `DOORWAY_DEPTH` (16) in so the far side's
+         own wall and painted doorway are clipped. The viewer shows the interior while the door opens
+         (and `--open-door` pictures); the far door opens with it. To check with real interiors.
       4. While a portal shows, open the far door too (`DoorMotion` on the interior model; it is
          usually the same mesh) so the leaf seen in the doorway is the far side's.
       5. `draw_scene` gains a list of portals; meshview passes the open doors within reach.

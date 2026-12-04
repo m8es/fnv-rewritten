@@ -437,9 +437,10 @@ fn a_traveller_walks_through_doors_without_waiting() {
     assert!(t.errors().is_empty());
 }
 
-/// A door mesh in memory: a "Leaf" node holding a cube 1000 units along
-/// +Y, and an "Open" clip turning it a quarter about Z (taking the cube
-/// to -X) over one second; "Close" turns it back.
+/// A door mesh in memory: a "Leaf" node holding a slab (200 thick along X,
+/// 1000 wide and high) centred 1000 units along +Y, and an "Open" clip
+/// turning it a quarter about Z (taking it to -X) over one second;
+/// "Close" turns it back.
 fn swinging_door() -> fnv_world::animated::AnimatedMesh {
     use fnv_nif::anim::*;
     use fnv_nif::*;
@@ -504,7 +505,7 @@ fn swinging_door() -> fnv_world::animated::AnimatedMesh {
     let shifted: Vec<[f32; 3]> = c
         .positions
         .iter()
-        .map(|p| [p[0], p[1] + 1000.0, p[2]])
+        .map(|p| [p[0] / 5.0, p[1] + 1000.0, p[2]])
         .collect();
     let triangles: Vec<[u16; 3]> = c
         .indices
@@ -631,4 +632,47 @@ fn doors_swing_open_and_closed_in_their_cell_model() {
     motion.advance(1.0);
     motion.apply(&models);
     assert_eq!(shot(&model), closed);
+}
+
+#[test]
+fn a_swinging_doors_opening_is_its_leaf_at_rest() {
+    use crate::doors::{opening, CellDoors, DoorSlot, DOORWAY_DEPTH};
+    use fnv_esm::GlobalFormId;
+    let Some(r) = renderer() else { return };
+    let door = Arc::new(swinging_door());
+    // Placed 100 along +X.
+    let placement = fnv_world::transform::Placement::new([100.0, 0.0, 0.0], [0.0; 3], 1.0, false);
+    let rest = [glam::Mat4::IDENTITY];
+    let model = r.upload(
+        fnv_render::prepare(
+            &[MeshInstances {
+                batches: &door.parts[0],
+                transforms: &rest,
+            }],
+            &mut |_| None,
+        )
+        .with_payload(CellDoors(vec![DoorSlot {
+            reference: GlobalFormId(7),
+            mesh: door.clone(),
+            placement,
+            parts: vec![(0, 0)],
+        }])),
+    );
+    let (corners, plane) = opening(&[&model], GlobalFormId(7), [-900.0, 1000.0, 0.0]).unwrap();
+    // Across the slab's middle (x = 100), 500..1500 along Y, -500..500 up.
+    for c in corners {
+        assert!((c.x - 100.0).abs() < 1e-3, "{c}");
+        assert!(
+            (500.0..=1500.0).contains(&c.y) && (-500.0..=500.0).contains(&c.z),
+            "{c}"
+        );
+    }
+    let ys: Vec<f32> = corners.iter().map(|c| c.y).collect();
+    assert!(ys.contains(&500.0) && ys.contains(&1500.0));
+    // The plane faces away from the outside point, pushed in.
+    let side = |p: glam::Vec3| plane.dot(p.extend(1.0));
+    assert!(side(glam::Vec3::new(-900.0, 1000.0, 0.0)) < 0.0);
+    assert!(side(glam::Vec3::new(100.0 + DOORWAY_DEPTH + 1.0, 1000.0, 0.0)) > 0.0);
+    assert!(side(glam::Vec3::new(100.0 + DOORWAY_DEPTH - 1.0, 1000.0, 0.0)) < 0.0);
+    assert!(opening(&[&model], GlobalFormId(8), [0.0; 3]).is_none());
 }

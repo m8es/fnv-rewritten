@@ -259,6 +259,17 @@ impl Travel {
         self.space = crossing.to;
     }
 
+    /// An interior behind a door within reach (or the one the traveller
+    /// is in), if it is loaded.
+    pub fn interior(&self, cell: GlobalFormId) -> Option<&Model> {
+        self.portals.model(cell)
+    }
+
+    /// The cells and doors of the load order.
+    pub fn index(&self) -> &fnv_world::CellIndex {
+        self.source.index()
+    }
+
     /// What to draw: the cells around the traveller, or the interior
     /// they are in. Empty until it has loaded.
     pub fn models(&self) -> Vec<&Model> {
