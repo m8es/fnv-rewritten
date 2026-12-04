@@ -18,7 +18,8 @@
 //!
 //! Layouts are those of file version 20.2.0.7, Bethesda stream 34.
 
-use crate::{Reader, Result, Transform};
+use crate::mesh::Xf;
+use crate::{Block, Nif, Reader, Result, Transform};
 
 /// `NiSkinInstance` / `BSDismemberSkinInstance`.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,4 +165,112 @@ pub(crate) fn parse_partitions(r: &mut Reader) -> Result<Vec<Partition>> {
         }
         Ok(p)
     })
+}
+
+/// How a flattened skinned batch follows a skeleton: each vertex is
+/// `Σ weight · bone_world[i] · offsets[i] · position`, with `bone_world`
+/// the bone's transform in the model's space (from the skeleton's pose).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkinBinding {
+    /// The bones, by node name, as the skeleton names them.
+    pub bones: Vec<String>,
+    /// From the batch's (flattened) space to each bone's space at rest.
+    pub offsets: Vec<Xf>,
+    /// Up to four bones per vertex (indices into `bones`).
+    pub indices: Vec<[u8; 4]>,
+    /// Their weights, summing to 1 (all zero for a vertex no bone moves).
+    pub weights: Vec<[f32; 4]>,
+}
+
+/// The binding of a skinned shape whose skin instance is block `skin`,
+/// flattened with `placed` (its node chain), with `vertices` vertices.
+/// Each vertex keeps its four heaviest bones. `None` if the blocks are
+/// missing or name more than 256 bones.
+pub fn binding(nif: &Nif, skin: u32, placed: &Xf, vertices: usize) -> Option<SkinBinding> {
+    let Some(Block::SkinInstance(instance)) = nif.block(skin) else {
+        return None;
+    };
+    let Some(Block::SkinData(data)) = instance.data.and_then(|d| nif.block(d)) else {
+        return None;
+    };
+    if instance.bones.len() > 256 || data.bones.len() != instance.bones.len() {
+        return None;
+    }
+    let bones = instance
+        .bones
+        .iter()
+        .map(|&b| match nif.block(b) {
+            Some(Block::Node(n)) => nif.string(n.av.net.name).unwrap_or_default().to_string(),
+            _ => String::new(),
+        })
+        .collect();
+    // Vertices are stored in the skin's space and each bone's transform
+    // takes them from there into the bone's space; the skin transform
+    // (from the skeleton root's parent into the skin's space) only says
+    // where the shape stands when not posed.
+    let unplace = placed.inverse();
+    let offsets = data
+        .bones
+        .iter()
+        .map(|b| Xf::of(&b.transform).then(&unplace))
+        .collect();
+    let mut all: Vec<Vec<(u8, f32)>> = vec![Vec::new(); vertices];
+    for (i, bone) in data.bones.iter().enumerate() {
+        for &(v, w) in &bone.weights {
+            if let Some(slot) = all.get_mut(v as usize) {
+                slot.push((i as u8, w));
+            }
+        }
+    }
+    let mut indices = Vec::with_capacity(vertices);
+    let mut weights = Vec::with_capacity(vertices);
+    for mut list in all {
+        list.sort_by(|a, b| b.1.total_cmp(&a.1));
+        list.truncate(4);
+        let total: f32 = list.iter().map(|x| x.1).sum();
+        let mut idx = [0u8; 4];
+        let mut wts = [0.0f32; 4];
+        for (k, (i, w)) in list.into_iter().enumerate() {
+            idx[k] = i;
+            wts[k] = if total > 0.0 { w / total } else { 0.0 };
+        }
+        indices.push(idx);
+        weights.push(wts);
+    }
+    Some(SkinBinding {
+        bones,
+        offsets,
+        indices,
+        weights,
+    })
+}
+
+/// Every node's transform in the model's space at rest (the root's own
+/// transform ignored, as when the model is placed), by block index;
+/// `None` for blocks that are not nodes reachable from a root.
+pub fn node_rest(nif: &Nif) -> Vec<Option<Xf>> {
+    let mut out = vec![None; nif.blocks.len()];
+    let mut stack: Vec<(u32, Xf, bool)> =
+        nif.roots.iter().map(|&r| (r, Xf::IDENTITY, true)).collect();
+    while let Some((index, parent, root)) = stack.pop() {
+        let Some(Block::Node(n)) = nif.block(index) else {
+            continue;
+        };
+        let Some(slot) = out.get_mut(index as usize) else {
+            continue;
+        };
+        if slot.is_some() {
+            continue;
+        }
+        let xf = if root {
+            parent
+        } else {
+            parent.then_local(&n.av.transform)
+        };
+        *slot = Some(xf);
+        for &c in &n.children {
+            stack.push((c, xf, false));
+        }
+    }
+    out
 }

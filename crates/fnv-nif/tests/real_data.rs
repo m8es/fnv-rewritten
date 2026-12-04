@@ -271,3 +271,72 @@ fn every_animation_clip_samples() {
     eprintln!("clip names (top 20): {:?}", &names[..names.len().min(20)]);
     assert!(clips > 0 && door_open > 0);
 }
+
+/// Skinned shapes bound to their bones: posed at rest with the bone
+/// nodes in the same file, they land where the file draws them (the
+/// skin's rest pose and the nodes' agree), which checks the skinning
+/// formula on the game's own meshes.
+#[test]
+#[ignore = "needs FNV_DATA pointing at the game's Data folder"]
+fn skinned_meshes_rest_where_they_are_drawn() {
+    let Some(dir) = std::env::var_os("FNV_DATA") else {
+        eprintln!("FNV_DATA not set; skipping");
+        return;
+    };
+    let (mut shapes, mut matched, mut unnamed) = (0usize, 0usize, 0usize);
+    let mut worst: Vec<(f32, String)> = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("bsa")) {
+            continue;
+        }
+        let a = fnv_bsa::Archive::open(&p).unwrap();
+        for entry in a.entries().iter().filter(|e| e.path.ends_with(".nif")) {
+            let Ok(nif) = Nif::parse(&a.read(entry).unwrap()) else {
+                continue;
+            };
+            let rest = fnv_nif::skin::node_rest(&nif);
+            let by_name = |name: &str| {
+                nif.blocks.iter().enumerate().find_map(|(i, b)| match b {
+                    Block::Node(n) if nif.string(n.av.net.name) == Some(name) => rest[i],
+                    _ => None,
+                })
+            };
+            for b in fnv_nif::flatten(&nif) {
+                let Some(skin) = &b.skin else { continue };
+                shapes += 1;
+                let Some(bones) = skin
+                    .bones
+                    .iter()
+                    .map(|n| by_name(n))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    unnamed += 1;
+                    continue;
+                };
+                let mut err = 0.0f32;
+                for (v, p) in b.positions.iter().enumerate() {
+                    let mut out = [0.0f32; 3];
+                    for k in 0..4 {
+                        let (i, w) = (skin.indices[v][k] as usize, skin.weights[v][k]);
+                        let q = bones[i].then(&skin.offsets[i]).point(*p);
+                        for (o, x) in out.iter_mut().zip(q) {
+                            *o += w * x;
+                        }
+                    }
+                    if skin.weights[v].iter().sum::<f32>() > 0.0 {
+                        err = err.max((0..3).map(|k| (out[k] - p[k]).abs()).fold(0.0, f32::max));
+                    }
+                }
+                assert!(err.is_finite(), "{}", entry.path);
+                matched += (err < 1.0) as usize;
+                if worst.len() < 5 && err >= 1.0 {
+                    worst.push((err, entry.path.clone()));
+                }
+            }
+        }
+    }
+    eprintln!("{matched} of {shapes} skinned shapes rest where drawn; {unnamed} name bones not in their file");
+    eprintln!("some that do not: {worst:?}");
+    assert!(shapes > 0 && matched * 10 >= (shapes - unnamed) * 9);
+}

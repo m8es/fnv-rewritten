@@ -59,6 +59,8 @@ pub struct Batch {
     /// drawn straight after the solid geometry and before any other
     /// see-through surface, whatever model it belongs to.
     pub surface_layer: bool,
+    /// For a skinned shape, how its vertices follow the bones.
+    pub skin: Option<crate::skin::SkinBinding>,
 }
 
 /// An affine transform as a matrix + translation, for fast application.
@@ -99,6 +101,46 @@ impl Xf {
         } else {
             d
         }
+    }
+
+    /// The transform that undoes this one (identity if it cannot be
+    /// undone).
+    pub fn inverse(&self) -> Xf {
+        let m = &self.m;
+        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return Xf::IDENTITY;
+        }
+        let c = |r0: usize, r1: usize, c0: usize, c1: usize| {
+            m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+        };
+        let inv = [
+            [
+                c(1, 2, 1, 2) / det,
+                -c(0, 2, 1, 2) / det,
+                c(0, 1, 1, 2) / det,
+            ],
+            [
+                -c(1, 2, 0, 2) / det,
+                c(0, 2, 0, 2) / det,
+                -c(0, 1, 0, 2) / det,
+            ],
+            [
+                c(1, 2, 0, 1) / det,
+                -c(0, 2, 0, 1) / det,
+                c(0, 1, 0, 1) / det,
+            ],
+        ];
+        let t: [f32; 3] =
+            std::array::from_fn(|i| -(0..3).map(|k| inv[i][k] * self.t[k]).sum::<f32>());
+        Xf { m: inv, t }
+    }
+
+    /// The transform of a node's `Transform` alone.
+    pub fn of(t: &Transform) -> Xf {
+        Xf::IDENTITY.then_local(t)
     }
 
     /// `self ∘ other`: apply `other` first, then `self`.
@@ -350,6 +392,9 @@ impl Walker<'_> {
                             indices: d.triangles.iter().flat_map(|t| t.map(u32::from)).collect(),
                             material: material(nif, &g.av.properties, g.skin.is_some()),
                             surface_layer: false,
+                            skin: g
+                                .skin
+                                .and_then(|s| crate::skin::binding(nif, s, &xf, d.vertices.len())),
                         };
                         self.out(part).push(batch);
                     }

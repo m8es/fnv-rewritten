@@ -624,3 +624,135 @@ fn corrupted_skins_never_panic() {
         let _ = Nif::parse(&d);
     });
 }
+
+#[test]
+fn skinned_shapes_follow_their_bones() {
+    use crate::anim::quat_to_matrix;
+    use crate::skin::*;
+    let at = |translation: [f32; 3]| Transform {
+        translation,
+        ..Default::default()
+    };
+    let node = |name: u32, t: Transform, children: Vec<u32>| {
+        Block::Node(Node {
+            kind: "NiNode".into(),
+            av: AvObject {
+                net: ObjectNet {
+                    name: Some(name),
+                    ..Default::default()
+                },
+                transform: t,
+                ..Default::default()
+            },
+            children,
+            effects: Vec::new(),
+            extra: Vec::new(),
+        })
+    };
+    // Bones at x = 10 and x = -10; the skin data maps the skin's space
+    // into each bone's space at rest (so the inverse of where it stands).
+    let bone = |x: f32, weights: Vec<(u16, f32)>| SkinBone {
+        transform: at([-x, 0.0, 0.0]),
+        sphere: [0.0; 4],
+        weights,
+    };
+    let nif = Nif {
+        header: Header {
+            version: VERSION_20_2_0_7,
+            user_version: 11,
+            bs_version: 34,
+            author: String::new(),
+            process_script: String::new(),
+            export_script: String::new(),
+            block_types: Vec::new(),
+            strings: ["Root", "B0", "B1", "Body"].map(String::from).to_vec(),
+        },
+        blocks: vec![
+            node(0, Transform::default(), vec![1, 2, 3]),
+            node(1, at([10.0, 0.0, 0.0]), vec![]),
+            node(2, at([-10.0, 0.0, 0.0]), vec![]),
+            Block::Geometry(Geometry {
+                strips: false,
+                av: AvObject {
+                    net: ObjectNet {
+                        name: Some(3),
+                        ..Default::default()
+                    },
+                    // Where the shape's node puts it does not matter to
+                    // the skin, which uses its own transform.
+                    transform: at([0.0, 0.0, 7.0]),
+                    ..Default::default()
+                },
+                data: Some(4),
+                skin: Some(5),
+            }),
+            Block::GeometryData(GeometryData {
+                vertices: vec![[10.0, 0.0, 0.0], [-10.0, 0.0, 0.0], [0.0, 5.0, 0.0]],
+                triangles: vec![[0, 1, 2]],
+                ..Default::default()
+            }),
+            Block::SkinInstance(SkinInstance {
+                data: Some(6),
+                partition: None,
+                skeleton_root: Some(0),
+                bones: vec![1, 2],
+                body_parts: Vec::new(),
+            }),
+            Block::SkinData(SkinData {
+                transform: Transform::default(),
+                bones: vec![
+                    bone(10.0, vec![(0, 1.0), (2, 0.25)]),
+                    bone(-10.0, vec![(1, 1.0), (2, 0.75)]),
+                ],
+            }),
+        ],
+        roots: vec![0],
+    };
+    let batches = crate::flatten(&nif);
+    let b = &batches[0];
+    let skin = b.skin.as_ref().expect("bound");
+    assert_eq!(skin.bones, ["B0", "B1"]);
+    assert_eq!(skin.indices[2], [1, 0, 0, 0], "heaviest first");
+    assert_eq!(skin.weights[2], [0.75, 0.25, 0.0, 0.0]);
+    let rest = node_rest(&nif);
+    let bone_world: Vec<Xf> = [1usize, 2].iter().map(|&i| rest[i].unwrap()).collect();
+    let pose = |bones: &[Xf], v: usize| -> [f32; 3] {
+        let mut out = [0.0; 3];
+        for k in 0..4 {
+            let w = skin.weights[v][k];
+            let p = bones[skin.indices[v][k] as usize]
+                .then(&skin.offsets[skin.indices[v][k] as usize])
+                .point(b.positions[v]);
+            for (o, q) in out.iter_mut().zip(p) {
+                *o += w * q;
+            }
+        }
+        out
+    };
+    // At rest the skin puts every vertex where its data says, in the
+    // skin's space: the shape node's own offset (7 up) is not used, as in
+    // the game.
+    let raw = [[10.0, 0.0, 0.0], [-10.0, 0.0, 0.0], [0.0, 5.0, 0.0]];
+    for (v, want) in raw.iter().enumerate() {
+        let p = pose(&bone_world, v);
+        assert!(
+            p.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+            "{p:?}"
+        );
+    }
+    // Turning bone 1 a quarter about Z swings vertex 2 (three quarters
+    // bone 1, a quarter bone 0) round it; vertex 1 sits on the bone.
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let mut moved = bone_world.clone();
+    moved[1] = moved[1].then(&Xf::of(&Transform {
+        rotation: quat_to_matrix([h, 0.0, 0.0, h]),
+        ..Default::default()
+    }));
+    let p = pose(&moved, 2);
+    assert!(
+        (p[0] + 11.25).abs() < 1e-4 && (p[1] - 8.75).abs() < 1e-4,
+        "{p:?}"
+    );
+    let p = pose(&moved, 1);
+    assert!((p[0] + 10.0).abs() < 1e-4 && p[1].abs() < 1e-4, "{p:?}");
+}
