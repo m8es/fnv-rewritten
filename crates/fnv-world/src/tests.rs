@@ -685,16 +685,24 @@ fn characters_are_drawn_from_race_hair_and_worn_armour() {
     assert!(!man.female);
     assert_eq!(man.skeleton, "meshes\\Characters\\_Male\\Skeleton.nif");
     // The vest covers the upper body: the race's is not drawn.
+    let paths = |parts: &[crate::actor::Part]| {
+        parts
+            .iter()
+            .map(|p| (p.path.clone(), p.on_head))
+            .collect::<Vec<_>>()
+    };
+    let part = |p: &str, on_head| (p.to_string(), on_head);
     assert_eq!(
-        man.parts,
+        paths(&man.parts),
         [
-            "meshes\\LeftHand.nif",
-            "meshes\\RightHand.nif",
-            "meshes\\Head.nif",
-            "meshes\\Hair\\Short.nif",
-            "meshes\\Armor\\Vest.nif",
+            part("meshes\\LeftHand.nif", false),
+            part("meshes\\RightHand.nif", false),
+            part("meshes\\Head.nif", true),
+            part("meshes\\Hair\\Short.nif", true),
+            part("meshes\\Armor\\Vest.nif", false),
         ]
     );
+    assert!(!man.hat());
     assert_eq!(man.hair_color, [10, 20, 30]);
     assert_eq!(man.height, 1.25);
     assert_eq!(man.covered, crate::actor::slot::UPPER_BODY);
@@ -711,8 +719,11 @@ fn characters_are_drawn_from_race_hair_and_worn_armour() {
     let woman = look(0x502);
     assert!(woman.female);
     assert_eq!(
-        woman.parts,
-        ["meshes\\FemaleBody.nif", "meshes\\Armor\\FemaleHelmet.nif"]
+        paths(&woman.parts),
+        [
+            part("meshes\\FemaleBody.nif", false),
+            part("meshes\\Armor\\FemaleHelmet.nif", false)
+        ]
     );
 
     assert_eq!(look(0x503).skeleton, man.skeleton);
@@ -720,4 +731,42 @@ fn characters_are_drawn_from_race_hair_and_worn_armour() {
     // Not a character.
     assert!(appearance(&lo, GlobalFormId(0x400)).unwrap().is_none());
     assert!(appearance(&lo, GlobalFormId(0x999)).unwrap().is_none());
+}
+
+#[test]
+fn head_parts_land_in_the_models_axes_at_the_head_bone() {
+    use crate::actor::head_frame;
+    use fnv_nif::Xf;
+    // A head bone turned a quarter about Y (as people's are), standing
+    // 100 units up.
+    let bone = Xf {
+        m: [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+        t: [0.0, 0.0, 100.0],
+    };
+    let at = |xf: Xf, v| xf.point(v);
+    // Exported under the bone: the root undoes the bone's rotation, and
+    // the flattened geometry is already in the model's axes.
+    let undo = Xf {
+        m: [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+        t: [0.0; 3],
+    };
+    assert_eq!(
+        at(head_frame(&bone, &undo), [1.0, 2.0, 3.0]),
+        [1.0, 2.0, 103.0]
+    );
+    // In the model's axes with a plain root.
+    assert_eq!(
+        at(head_frame(&bone, &Xf::IDENTITY), [1.0, 2.0, 3.0]),
+        [1.0, 2.0, 103.0]
+    );
+    // A root turned half about Z whose shapes turn back: the root's turn
+    // still applies to the flattened geometry.
+    let half = Xf {
+        m: [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
+        t: [0.0; 3],
+    };
+    assert_eq!(
+        at(head_frame(&bone, &half), [1.0, 2.0, 3.0]),
+        [-1.0, -2.0, 103.0]
+    );
 }

@@ -310,6 +310,7 @@ fn indexes_the_game_and_assembles_cells() {
     let mut seen = std::collections::HashSet::new();
     let mut unbound = std::collections::BTreeMap::new();
     let mut unbound_parts = std::collections::BTreeSet::new();
+    let mut loose_shapes = 0usize;
     let mut stats = scene::AssemblyStats::default();
     for id in lo.form_ids() {
         let Some(look) = fnv_world::actor::appearance(&lo, id).unwrap() else {
@@ -319,6 +320,8 @@ fn indexes_the_game_and_assembles_cells() {
         parts += look.parts.len();
         let skeleton = cache.skeleton(&vfs, &look.skeleton);
         for part in &look.parts {
+            let on_head = part.on_head;
+            let part = &part.path;
             if !seen.insert((
                 part.to_ascii_lowercase(),
                 look.skeleton.to_ascii_lowercase(),
@@ -330,6 +333,9 @@ fn indexes_the_game_and_assembles_cells() {
                 missing_paths.insert(part.to_ascii_lowercase());
                 continue;
             };
+            // Unskinned shapes are expected only in head parts (they hang
+            // from the head bone).
+            loose_shapes += mesh.iter().filter(|b| b.skin.is_none() && !on_head).count();
             for b in mesh.iter().filter_map(|b| b.skin.as_ref()) {
                 skinned += 1;
                 let ok = skeleton.as_ref().and_then(|s| s.bind(b)).is_some();
@@ -354,6 +360,7 @@ fn indexes_the_game_and_assembles_cells() {
         "missing: {:?}",
         missing_paths.iter().take(20).collect::<Vec<_>>()
     );
+    eprintln!("{loose_shapes} unskinned shapes outside head parts");
     eprintln!("bones lacking: {unbound:?}");
     eprintln!(
         "unbound parts: {:?}",

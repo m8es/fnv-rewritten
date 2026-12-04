@@ -26,6 +26,20 @@
 //! from lists name `marker_creature.nif` as their own skeleton, so their
 //! own values are no use).
 //!
+//! Head parts and hair that are not skinned hang from the head bone (`Bip01
+//! Head`; the game attaches them under it through a FaceGen node with no
+//! offset). Their geometry comes in one of two frames, told apart by the
+//! model's root node: eyes, mouth, teeth and tongue have a root rotation
+//! that undoes the head bone's rest rotation (exported under the bone),
+//! hair, brows and beards have their geometry in the model's axes
+//! (forward +Y, up +Z) with the root's rotation, if any, undone by their
+//! shapes' own. Either way, at rest the geometry lands in the model's axes
+//! with its origin at the head bone; this was measured over the game's
+//! human head parts (every shape lies on the head), and is to be checked
+//! against the original once characters move. A hair model has two
+//! versions, `NoHat` and `Hat`; the second is drawn when something worn
+//! covers the hat slot (10).
+//!
 //! What is worn here is the inventory's armour, the first item for each
 //! slot in inventory order; the game equips the best armour it carries
 //! and resolves levelled items, which comes with the inventory system.
@@ -40,6 +54,19 @@ pub mod slot {
     pub const UPPER_BODY: u32 = 1 << 2;
     pub const LEFT_HAND: u32 = 1 << 3;
     pub const RIGHT_HAND: u32 = 1 << 4;
+    pub const HAT: u32 = 1 << 10;
+}
+
+/// The bone unskinned head parts hang from.
+pub const HEAD_BONE: &str = "Bip01 Head";
+
+/// One mesh of a character.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Part {
+    /// VFS path (`meshes\...`).
+    pub path: String,
+    /// A head part or hair: its unskinned shapes hang from the head bone.
+    pub on_head: bool,
 }
 
 /// `ACBS` template flag bits: which parts come from the template.
@@ -62,7 +89,7 @@ pub struct Appearance {
     pub skeleton: String,
     pub female: bool,
     /// Body, head, hair and worn meshes, in that order.
-    pub parts: Vec<String>,
+    pub parts: Vec<Part>,
     /// Hair colour, sRGB.
     pub hair_color: [u8; 3],
     /// The character's height (from its traits): a scale on top of the
@@ -70,6 +97,13 @@ pub struct Appearance {
     pub height: f32,
     /// Biped slots its worn armour covers.
     pub covered: u32,
+}
+
+impl Appearance {
+    /// Whether its hair is drawn in the version made to go under a hat.
+    pub fn hat(&self) -> bool {
+        self.covered & slot::HAT != 0
+    }
 }
 
 /// Where a character takes each part of itself from.
@@ -161,6 +195,48 @@ fn model_of(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<String>>
     Ok(BaseObject::parse(&rec, owner)?.mesh_path())
 }
 
+/// A model's root node rotation (the flattened geometry leaves it out).
+pub fn root_rotation(nif: &fnv_nif::Nif) -> fnv_nif::Xf {
+    match nif.roots.first().and_then(|&r| nif.block(r)) {
+        Some(fnv_nif::Block::Node(n)) => fnv_nif::Xf {
+            m: fnv_nif::Xf::of(&n.av.transform).m,
+            t: [0.0; 3],
+        },
+        _ => fnv_nif::Xf::IDENTITY,
+    }
+}
+
+/// Where a head part's flattened, unskinned geometry goes at rest, given
+/// the head bone's rest transform and the part's root rotation (see the
+/// module notes): at the bone's position, in the model's axes. Geometry
+/// exported under the bone (its root undoes the bone's rotation) is
+/// already in those axes once flattened; other geometry still needs its
+/// root's rotation.
+pub fn head_frame(bone: &fnv_nif::Xf, root: &fnv_nif::Xf) -> fnv_nif::Xf {
+    let under_bone = root.then(bone);
+    let identity = under_bone
+        .m
+        .iter()
+        .flatten()
+        .zip(fnv_nif::Xf::IDENTITY.m.iter().flatten())
+        .all(|(a, b)| (a - b).abs() < 0.01);
+    fnv_nif::Xf {
+        m: if identity {
+            fnv_nif::Xf::IDENTITY.m
+        } else {
+            root.m
+        },
+        t: bone.t,
+    }
+}
+
+fn head(path: String) -> Part {
+    Part {
+        path,
+        on_head: true,
+    }
+}
+
 /// What the character `id` (an `NPC_`) looks like; `None` for any other
 /// record or a missing one.
 pub fn appearance(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<Appearance>> {
@@ -200,7 +276,10 @@ pub fn appearance(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<Ap
         };
         if let Some(path) = mesh(model) {
             covered |= slots;
-            worn.push(path);
+            worn.push(Part {
+                path,
+                on_head: false,
+            });
         }
     }
 
@@ -221,21 +300,29 @@ pub fn appearance(lo: &LoadOrder, id: GlobalFormId) -> fnv_esm::Result<Option<Ap
             .enumerate()
         {
             if covered & bit == 0 {
-                parts.extend(mesh(body[i].as_deref()));
+                parts.extend(mesh(body[i].as_deref()).map(|path| Part {
+                    path,
+                    on_head: false,
+                }));
             }
         }
         if covered & slot::HEAD == 0 {
-            parts.extend(race.head[sex].iter().filter_map(|m| mesh(m.as_deref())));
+            parts.extend(
+                race.head[sex]
+                    .iter()
+                    .filter_map(|m| mesh(m.as_deref()))
+                    .map(head),
+            );
         }
     }
     if covered & slot::HEAD == 0 {
         for &part in &traits.head_parts {
-            parts.extend(model_of(lo, part)?);
+            parts.extend(model_of(lo, part)?.map(head));
         }
     }
     if covered & (slot::HEAD | slot::HAIR) == 0 {
         if let Some(hair) = traits.hair {
-            parts.extend(model_of(lo, hair)?);
+            parts.extend(model_of(lo, hair)?.map(head));
         }
     }
     parts.extend(worn);

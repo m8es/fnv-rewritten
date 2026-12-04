@@ -161,33 +161,50 @@ impl MeshCache {
         lock().entry(key).or_insert(loaded).clone()
     }
 
-    /// The mesh at `path` with its skinned batches posed at rest on the
-    /// skeleton at `skeleton` (batches that are not skinned, or name a
-    /// bone the skeleton lacks, as stored). The same for every character
-    /// on that skeleton, so they share it.
+    /// A character's part posed at rest on the skeleton at `skeleton`:
+    /// skinned batches by their bones, a head part's unskinned batches
+    /// hung from the head bone (see [`crate::actor`]), and of a hair
+    /// model's two versions the one for `hat`. Batches that name a bone
+    /// the skeleton lacks stay as stored. The same for every character on
+    /// that skeleton, so they share it.
     pub fn get_posed(
         &self,
         vfs: &Vfs,
-        path: &str,
+        part: &crate::actor::Part,
         skeleton: &str,
+        hat: bool,
         stats: &mut AssemblyStats,
     ) -> Option<std::sync::Arc<Vec<Batch>>> {
-        let key = format!("{}|{}", path, skeleton).to_ascii_lowercase();
+        let key =
+            format!("{}|{}|{}|{}", part.path, skeleton, part.on_head, hat).to_ascii_lowercase();
         let lock = || self.posed.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(hit) = lock().get(&key) {
             return hit.clone();
         }
-        let mesh = self.get(vfs, path, stats)?;
+        let mesh = self.get(vfs, &part.path, stats)?;
         let bones = self.skeleton(vfs, skeleton);
+        let root = part
+            .on_head
+            .then(|| vfs.read(&part.path).ok().flatten())
+            .flatten()
+            .and_then(|bytes| fnv_nif::Nif::parse(&bytes).ok())
+            .map(|nif| crate::actor::root_rotation(&nif));
+        let head = bones
+            .as_ref()
+            .and_then(|s| s.bone(crate::actor::HEAD_BONE))
+            .map(|bone| crate::actor::head_frame(&bone, &root.unwrap_or(fnv_nif::Xf::IDENTITY)));
+        let unwanted = if hat { "nohat" } else { "hat" };
         let loaded = std::sync::Arc::new(
             mesh.iter()
-                .map(|b| {
-                    let rest = bones
+                .filter(|b| !(part.on_head && b.name.eq_ignore_ascii_case(unwanted)))
+                .map(|b| match (&b.skin, head) {
+                    (Some(skin), _) => bones
                         .as_ref()
-                        .zip(b.skin.as_ref())
-                        .and_then(|(s, skin)| s.bind(skin));
-                    rest.and_then(|rest| fnv_nif::skin::posed(b, &rest))
-                        .unwrap_or_else(|| b.clone())
+                        .and_then(|s| s.bind(skin))
+                        .and_then(|rest| fnv_nif::skin::posed(b, &rest))
+                        .unwrap_or_else(|| b.clone()),
+                    (None, Some(head)) if part.on_head => fnv_nif::skin::moved(b, &head),
+                    (None, _) => b.clone(),
                 })
                 .collect::<Vec<_>>(),
         );
@@ -275,9 +292,10 @@ pub fn assemble_cell(
         if let Some((look, placement)) = resolve_actor(lo, loc, &mut stats)? {
             let skeleton = look.skeleton.to_ascii_lowercase();
             for part in &look.parts {
-                let path = part.to_ascii_lowercase();
-                if let Some(mesh) = cache.get_posed(vfs, &path, &skeleton, &mut stats) {
-                    add(format!("{path}|{skeleton}"), &path, mesh, placement);
+                let path = part.path.to_ascii_lowercase();
+                if let Some(mesh) = cache.get_posed(vfs, part, &skeleton, look.hat(), &mut stats) {
+                    let key = format!("{path}|{skeleton}|{}|{}", part.on_head, look.hat());
+                    add(key, &path, mesh, placement);
                 }
             }
             stats.actors += 1;

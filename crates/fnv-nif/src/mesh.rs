@@ -263,7 +263,8 @@ pub(crate) fn editor_only(nif: &Nif, name: Option<u32>) -> bool {
     })
 }
 
-/// All visible triangle geometry in the file, in mesh space.
+/// All visible triangle geometry in the file, in mesh space (without
+/// dismemberment caps, see [`crate::skin::SkinInstance::is_cap`]).
 pub fn flatten(nif: &Nif) -> Vec<Batch> {
     split(nif, &[]).still
 }
@@ -373,7 +374,9 @@ impl Walker<'_> {
                     self.walk(c, xf, part, false);
                 }
             }
-            Some(Block::Geometry(g)) if !g.av.hidden() && !editor_only(nif, g.av.net.name) => {
+            Some(Block::Geometry(g))
+                if !g.av.hidden() && !editor_only(nif, g.av.net.name) && !cap(nif, g.skin) =>
+            {
                 let xf = if is_root {
                     parent
                 } else {
@@ -404,6 +407,12 @@ impl Walker<'_> {
         }
         self.visiting[index as usize] = false;
     }
+}
+
+/// Whether a shape's skin makes it a dismemberment cap (not drawn on an
+/// intact body).
+fn cap(nif: &Nif, skin: Option<u32>) -> bool {
+    matches!(skin.and_then(|s| nif.block(s)), Some(Block::SkinInstance(i)) if i.is_cap())
 }
 
 /// Axis-aligned bounds of all batches: (min, max).

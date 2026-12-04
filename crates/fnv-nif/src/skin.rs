@@ -79,7 +79,22 @@ fn transform(r: &mut Reader) -> Result<Transform> {
     })
 }
 
+/// Body part numbers of dismemberment caps: 100–199 cap the severed limb,
+/// 200–299 cap the body where it was cut off (in the game's files: "limb
+/// caps", "body caps", "meat" shapes at the neck and head).
+const CAPS: std::ops::Range<u16> = 100..300;
+
 impl SkinInstance {
+    /// Whether the shape is only dismemberment caps, which the game shows
+    /// once a limb is cut off and never on an intact body.
+    pub fn is_cap(&self) -> bool {
+        !self.body_parts.is_empty()
+            && self
+                .body_parts
+                .iter()
+                .all(|&(_, part)| CAPS.contains(&part))
+    }
+
     pub(crate) fn parse(r: &mut Reader, dismember: bool) -> Result<Self> {
         let data = r.link()?;
         let partition = r.link()?;
@@ -382,4 +397,18 @@ pub fn posed(batch: &crate::Batch, bones: &[Xf]) -> Option<crate::Batch> {
         }
     }
     Some(out)
+}
+
+/// A batch carried whole by one transform (a rigid part hung from a bone).
+pub fn moved(batch: &crate::Batch, xf: &Xf) -> crate::Batch {
+    let mut out = batch.clone();
+    for p in &mut out.positions {
+        *p = xf.point(*p);
+    }
+    for list in [&mut out.normals, &mut out.tangents, &mut out.bitangents] {
+        for d in list.iter_mut() {
+            *d = xf.dir(*d);
+        }
+    }
+    out
 }

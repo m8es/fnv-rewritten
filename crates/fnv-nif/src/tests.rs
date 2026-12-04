@@ -794,3 +794,23 @@ fn posing_blends_bones_by_weight() {
     assert!(posed(&batch, &[shift(1.0)]).is_none());
     assert!(posed(&Batch::default(), &[]).is_none());
 }
+
+#[test]
+fn dismemberment_caps_are_recognised_by_body_part() {
+    use crate::skin::SkinInstance;
+    let skin = |parts: &[u16]| SkinInstance {
+        data: None,
+        partition: None,
+        skeleton_root: None,
+        bones: vec![],
+        body_parts: parts.iter().map(|&p| (1, p)).collect(),
+    };
+    assert!(skin(&[105, 103]).is_cap());
+    assert!(skin(&[201]).is_cap());
+    assert!(!skin(&[0, 3000]).is_cap());
+    assert!(
+        !skin(&[7, 105]).is_cap(),
+        "a body part with a cap partition is drawn"
+    );
+    assert!(!skin(&[]).is_cap(), "plain skins are not caps");
+}

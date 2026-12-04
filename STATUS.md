@@ -281,9 +281,13 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          at rest on the skeleton (`fnv_nif::skin::posed`, shared by every character on the same
          skeleton). Game data: all 4,220 characters resolve, no part mesh missing, 1,797 of 1,864
          skinned shapes bind (the rest name bones the human skeleton lacks: DLC bodies, a few
-         heads); the saloon shows its 2 enabled characters. Next: picture in the cloud (fetch
-         character meshes), eye textures (`EYES` `ICON`), hair colour, FaceGen head morphs,
-         the best armour equipped and levelled items, creatures (`CREA` model lists).
+         heads); the saloon shows its 2 enabled characters. Pictured in the cloud (Sunny Smiles
+         and a settler in the Prospector Saloon, in bind pose): dismemberment caps are not drawn
+         (shapes whose partitions are all body parts 100–299), unskinned head parts and hair hang
+         from the head bone in the model's axes, hair picks its `Hat`/`NoHat` version. Next: hair
+         colour (`HCLR` tints the hair shader; hair shows its raw green now), eye textures
+         (`EYES` `ICON`), FaceGen head morphs and skin tint, the best armour equipped and
+         levelled items, creatures (`CREA` model lists), then idle animation (step 5).
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
          replacing body parts by biped slot flags; creatures from their `CREA` model list.
@@ -988,3 +992,9 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   a parameter count, per parameter a local index (u16) and variable type (u8: 0 float, 1 int,
   2 string, 3 array, 4 ref), then a count and that many local indices (u16; meaning not yet
   known). Undecoded mod scripts 88 -> 3.
+- 2026-12-04: Characters in the saloon. Dismemberment caps are whole shapes whose partitions are all
+  body parts 100–199 (limb caps) or 200–299 (body caps); the game shows them only once a limb is cut.
+  Head parts: eyes, mouth, teeth and tongue have a root rotation undoing the head bone's rest rotation;
+  hair, brows and beards are in the model's axes (one hair has a root turn its shapes undo); at rest
+  both sit at the head bone in the model's axes. The FaceGen node goes under the head bone with no
+  offset and an identity rotation.
