@@ -63,6 +63,26 @@ fn synthetic() -> Vec<Bench> {
         }),
     });
 
+    // Character animation: 300 characters on a 70-bone skeleton chain,
+    // each posed by a 70-track clip with linear quaternion keys.
+    let (skeleton, clip) = synthetic_character(70);
+    let mut pose = fnv_nif::skin::SkeletonPose::default();
+    let mut t = 0.0f32;
+    v.push(Bench {
+        name: "anim/300_characters_pose",
+        run: Box::new(move || {
+            let mut n = 0u64;
+            for c in 0..300 {
+                t += 1.0 / 60.0;
+                clip.pose_into(&skeleton, t + c as f32 * 0.01, &mut pose);
+                n += skeleton
+                    .posed_bone("B69", &pose)
+                    .map_or(0, |x| x.t[0] as u64);
+            }
+            n
+        }),
+    });
+
     // Skinned-mesh physics: 100 characters, each with a 3-strand cape of 8
     // bones, stepped through one 60 fps frame (2 sub-steps at 100 steps
     // per second, 10 iterations), as the framework's defaults have it.
@@ -133,6 +153,122 @@ fn synthetic() -> Vec<Bench> {
         }),
     });
     v
+}
+
+/// A chain skeleton of `bones` nodes ("B0".."Bn") 5 units apart, and a
+/// clip turning every bone back and forth with linear quaternion keys.
+fn synthetic_character(bones: usize) -> (fnv_nif::skin::Skeleton, fnv_world::actor::BoundClip) {
+    use fnv_nif::anim::{
+        ControlledBlock, ControllerSequence, Curve, KeyKind, Keyframes, QuatKey, RotationKeys,
+        TransformInterpolator,
+    };
+    use fnv_nif::{AvObject, Block, Header, Nif, Node, ObjectNet, Transform};
+    let header = |strings: Vec<String>| Header {
+        version: fnv_nif::VERSION_20_2_0_7,
+        user_version: 11,
+        bs_version: 34,
+        author: String::new(),
+        process_script: String::new(),
+        export_script: String::new(),
+        block_types: Vec::new(),
+        strings,
+    };
+    let names: Vec<String> = (0..bones).map(|i| format!("B{i}")).collect();
+    let skeleton = Nif {
+        header: header(names.clone()),
+        blocks: (0..bones)
+            .map(|i| {
+                Block::Node(Node {
+                    kind: "NiNode".into(),
+                    av: AvObject {
+                        net: ObjectNet {
+                            name: Some(i as u32),
+                            ..Default::default()
+                        },
+                        transform: Transform {
+                            translation: [5.0, 0.0, 0.0],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    children: if i + 1 < bones {
+                        vec![i as u32 + 1]
+                    } else {
+                        vec![]
+                    },
+                    effects: Vec::new(),
+                    extra: Vec::new(),
+                })
+            })
+            .collect(),
+        roots: vec![0],
+    };
+    let (s, c) = (0.2f32.sin(), 0.2f32.cos());
+    let keys = Keyframes {
+        rotation: RotationKeys::Quaternion {
+            kind: KeyKind::Linear,
+            keys: vec![
+                QuatKey {
+                    time: 0.0,
+                    value: [c, 0.0, 0.0, s],
+                },
+                QuatKey {
+                    time: 1.0,
+                    value: [c, 0.0, 0.0, -s],
+                },
+                QuatKey {
+                    time: 2.0,
+                    value: [c, 0.0, 0.0, s],
+                },
+            ],
+        },
+        translation: Curve::default(),
+        scale: Curve::default(),
+    };
+    let mut blocks = vec![Block::ControllerSequence(ControllerSequence {
+        name: Some(bones as u32),
+        blocks: (0..bones)
+            .map(|i| ControlledBlock {
+                interpolator: Some(1 + 2 * i as u32),
+                controller: None,
+                priority: 0,
+                node_name: Some(i as u32),
+                property_type: None,
+                controller_type: None,
+                controller_id: None,
+                interpolator_id: None,
+            })
+            .collect(),
+        weight: 1.0,
+        text_keys: None,
+        cycle: 0,
+        frequency: 1.0,
+        start: 0.0,
+        stop: 2.0,
+        manager: None,
+        accum_root: None,
+        notes: Vec::new(),
+    })];
+    for i in 0..bones {
+        blocks.push(Block::TransformInterpolator(TransformInterpolator {
+            translation: None,
+            rotation: None,
+            scale: None,
+            data: Some(2 + 2 * i as u32),
+        }));
+        blocks.push(Block::Keyframes(keys.clone()));
+    }
+    let mut strings = names;
+    strings.push("Idle".into());
+    let animation = Nif {
+        header: header(strings),
+        blocks,
+        roots: vec![0],
+    };
+    let skeleton = fnv_nif::skin::Skeleton::new(&skeleton);
+    let clip = fnv_world::actor::BoundClip::new(&skeleton, std::sync::Arc::new(animation))
+        .expect("the synthetic clip binds");
+    (skeleton, clip)
 }
 
 fn synthetic_plugin(records: u32) -> Vec<u8> {

@@ -335,9 +335,12 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
          its own skinned shapes, posed on the GPU every frame (`fnv_stream::actors`), each from
          its own point in the loop; head-bone shapes (and hats, glasses...) move with the head.
          `meshview --cell` loads interiors like the game world (characters and doors live).
-         Next: sample poses on worker threads without per-frame allocation (clip lookups and
-         pose vectors are allocated per actor per frame now) and batch every actor's skinning
-         into one dispatch, which idle each actor plays (AI packages, `IDLE` records), then
+         Clips are bound to each character's skeleton once (`actor::BoundClip`: an interpolator
+         per node, no name lookups when posing), poses written into reused storage; benchmark
+         `anim/300_characters_pose` (300 characters × 70 bones): 1.6 ms on one cloud core, and
+         characters are posed spread over all cores. Next: keep each character's pose buffer
+         and palettes between frames (one allocation each per frame remains), batch every
+         actor's skinning into one dispatch, which idle each actor plays (AI packages, `IDLE` records), then
          movement. Head parts and hair carry a root `Prn` string naming their bone (`Bip01
          Head`); hats have none (placed by their slot): attach unskinned parts by `Prn` first.
          What an NPC wears and looks like: race body parts (`RACE` male/female body models), head

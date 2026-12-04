@@ -340,8 +340,9 @@ pub struct Character {
     pub reference: GlobalFormId,
     pub placement: Placement,
     pub skeleton: std::sync::Arc<Skeleton>,
-    /// The animation it plays (the standing idle for now).
-    pub animation: Option<std::sync::Arc<fnv_nif::Nif>>,
+    /// The animation it plays (the standing idle for now), bound to its
+    /// skeleton.
+    pub clip: Option<std::sync::Arc<crate::actor::BoundClip>>,
     /// Its own groups: (index into [`CellScene::groups`], the batches).
     pub body: Vec<(usize, std::sync::Arc<Vec<Batch>>)>,
     /// Head-bone shapes: (group, placement index in it, mesh root
@@ -493,11 +494,14 @@ pub fn assemble_cell(
         .into_iter()
         .map(
             |(reference, placement, skeleton, animation, body, head, physics)| {
+                let clip = animation
+                    .and_then(|a| crate::actor::BoundClip::new(&skeleton, a))
+                    .map(std::sync::Arc::new);
                 let character = Character {
                     reference,
                     placement,
                     skeleton,
-                    animation,
+                    clip,
                     body: body
                         .into_iter()
                         .map(|(k, batches)| (group_of(&k), batches))
@@ -510,10 +514,11 @@ pub fn assemble_cell(
                 };
                 // Head shapes start where the animation's first moment
                 // puts the head.
-                let pose = match &character.animation {
-                    Some(a) => crate::actor::pose_at(&character.skeleton, a, 0.0),
-                    None => character.skeleton.pose(&|_| None),
-                };
+                let mut pose = fnv_nif::skin::SkeletonPose::default();
+                match &character.clip {
+                    Some(clip) => clip.pose_into(&character.skeleton, 0.0, &mut pose),
+                    None => character.skeleton.pose_into(&mut |_| None, &mut pose),
+                }
                 for (&(g, at, _), xf) in character.head.iter().zip(character.head_placements(&pose))
                 {
                     head_start.push((g, at, xf));

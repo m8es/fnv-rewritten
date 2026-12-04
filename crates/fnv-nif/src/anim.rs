@@ -546,6 +546,15 @@ impl<'a> From<&'a TransformInterpolator> for Interpolator<'a> {
     }
 }
 
+/// A sequence's tracks by block: (node name, interpolator block index).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SequenceTracks<'a> {
+    pub tracks: Vec<(&'a str, u32)>,
+    pub start: f32,
+    pub stop: f32,
+    pub accum_root: Option<&'a str>,
+}
+
 /// A clip resolved by name: what to sample for each node it moves.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clip<'a> {
@@ -595,6 +604,37 @@ impl Nif {
                     .collect(),
             })
             .collect()
+    }
+
+    /// The interpolator block `index`, if it is one this reader samples.
+    pub fn interpolator(&self, index: u32) -> Option<Interpolator<'_>> {
+        match self.block(index)? {
+            crate::Block::TransformInterpolator(i) => Some(Interpolator::Keyed(i)),
+            crate::Block::SplineInterpolator(i) => Some(Interpolator::Spline(i)),
+            _ => None,
+        }
+    }
+
+    /// The first sequence's tracks by interpolator block, with its times
+    /// and accumulation root.
+    pub fn first_sequence(&self) -> Option<SequenceTracks<'_>> {
+        let s = self.blocks.iter().find_map(|b| match b {
+            crate::Block::ControllerSequence(s) => Some(s),
+            _ => None,
+        })?;
+        let tracks = s
+            .blocks
+            .iter()
+            .filter_map(|c| Some((self.string(c.node_name)?, c.interpolator?)))
+            .filter(|(_, i)| self.interpolator(*i).is_some())
+            .collect();
+        let accum_root = self.string(s.accum_root).filter(|n| !n.is_empty());
+        Some(SequenceTracks {
+            tracks,
+            start: s.start,
+            stop: s.stop,
+            accum_root,
+        })
     }
 
     /// A node's local transform from `interpolator` at `time`.

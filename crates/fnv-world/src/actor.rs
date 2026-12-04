@@ -250,40 +250,103 @@ pub fn head_frame(rest: &fnv_nif::Xf, now: &fnv_nif::Xf, root: &fnv_nif::Xf) -> 
     frame
 }
 
+/// An animation bound to a skeleton: for each of the skeleton's nodes,
+/// the interpolator that moves it, worked out once so that posing every
+/// frame needs no name lookups and no allocation.
+#[derive(Debug, Clone)]
+pub struct BoundClip {
+    pub animation: std::sync::Arc<fnv_nif::Nif>,
+    /// Per skeleton node: its interpolator block, if the clip moves it.
+    tracks: Vec<Option<u32>>,
+    /// The clip's accumulation root (see
+    /// [`fnv_nif::anim::Clip::accum_root`]): kept at the identity.
+    accum: Option<usize>,
+    start: f32,
+    /// The clip's length in seconds.
+    pub length: f32,
+}
+
+impl BoundClip {
+    /// The first clip of `animation` on `skeleton`; `None` if the file
+    /// has no clip.
+    pub fn new(
+        skeleton: &fnv_nif::skin::Skeleton,
+        animation: std::sync::Arc<fnv_nif::Nif>,
+    ) -> Option<Self> {
+        let seq = animation.first_sequence()?;
+        let (start, stop, accum) = (seq.start, seq.stop, seq.accum_root);
+        let mut by_name: Vec<(String, u32)> = seq
+            .tracks
+            .iter()
+            .map(|(n, i)| (n.to_ascii_lowercase(), *i))
+            .collect();
+        by_name.sort();
+        let find = |name: &str| {
+            let key = name.to_ascii_lowercase();
+            by_name
+                .binary_search_by(|(n, _)| n.as_str().cmp(&key))
+                .ok()
+                .map(|k| by_name[k].1)
+        };
+        let names: Vec<&str> = skeleton.node_names().collect();
+        let node_tracks = names.iter().map(|n| find(n)).collect();
+        let accum = accum.and_then(|a| names.iter().position(|n| n.eq_ignore_ascii_case(a)));
+        Some(Self {
+            tracks: node_tracks,
+            accum,
+            start,
+            length: stop - start,
+            animation,
+        })
+    }
+
+    /// `skeleton` (the one this was bound to) at `seconds` into the clip,
+    /// looping, into `out`.
+    pub fn pose_into(
+        &self,
+        skeleton: &fnv_nif::skin::Skeleton,
+        seconds: f32,
+        out: &mut fnv_nif::skin::SkeletonPose,
+    ) {
+        let time = if self.length > 0.0 && seconds.is_finite() {
+            self.start + seconds.rem_euclid(self.length)
+        } else {
+            self.start
+        };
+        let nif = &self.animation;
+        skeleton.pose_into(
+            &mut |node| {
+                if self.accum == Some(node) {
+                    // Its motion moves the character, not the body.
+                    return Some(fnv_nif::anim::Pose {
+                        translation: Some([0.0; 3]),
+                        rotation: Some(fnv_nif::Xf::IDENTITY.m),
+                        scale: Some(1.0),
+                    });
+                }
+                let block = (*self.tracks.get(node)?)?;
+                Some(nif.sample(nif.interpolator(block)?, time))
+            },
+            out,
+        );
+    }
+}
+
 /// A skeleton posed by the first clip of an animation file at `seconds`
-/// into it (looping over the clip's length). The clip's accumulation root
-/// stays at the identity: its motion moves the character, not the body
-/// (see [`fnv_nif::anim::Clip::accum_root`]). Nodes the clip does not
-/// move stay at rest.
+/// into it (looping over the clip's length), the clip's accumulation root
+/// at the identity; nodes the clip does not move stay at rest. For one
+/// pose; characters posed every frame keep a [`BoundClip`].
 pub fn pose_at(
     skeleton: &fnv_nif::skin::Skeleton,
-    animation: &fnv_nif::Nif,
+    animation: &std::sync::Arc<fnv_nif::Nif>,
     seconds: f32,
 ) -> fnv_nif::skin::SkeletonPose {
-    let clips = animation.clips();
-    let Some(clip) = clips.first() else {
-        return skeleton.pose(&|_| None);
-    };
-    let length = clip.stop - clip.start;
-    let time = if length > 0.0 && seconds.is_finite() {
-        clip.start + seconds.rem_euclid(length)
-    } else {
-        clip.start
-    };
-    let accum = clip.accum_root;
-    skeleton.pose(&|node| {
-        if accum.is_some_and(|a| a.eq_ignore_ascii_case(node)) {
-            return Some(fnv_nif::anim::Pose {
-                translation: Some([0.0; 3]),
-                rotation: Some(fnv_nif::Xf::IDENTITY.m),
-                scale: Some(1.0),
-            });
-        }
-        clip.tracks
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(node))
-            .map(|(_, i)| animation.sample(*i, time))
-    })
+    let mut out = fnv_nif::skin::SkeletonPose::default();
+    match BoundClip::new(skeleton, animation.clone()) {
+        Some(clip) => clip.pose_into(skeleton, seconds, &mut out),
+        None => skeleton.pose_into(&mut |_| None, &mut out),
+    }
+    out
 }
 
 /// The name of the `NiStringExtraData` on a mesh's root that links it to

@@ -442,9 +442,30 @@ impl Skeleton {
     /// transforms `pose` gives (by node name, as clips name them; parts
     /// it leaves out, or nodes it does not name, stay at rest).
     pub fn pose(&self, pose: &dyn Fn(&str) -> Option<crate::anim::Pose>) -> SkeletonPose {
-        let mut world: Vec<Xf> = Vec::with_capacity(self.nodes.len());
-        for n in &self.nodes {
-            let local = match pose(&n.name) {
+        let mut out = SkeletonPose::default();
+        self.pose_into(&mut |i| pose(&self.nodes[i].name), &mut out);
+        out
+    }
+
+    /// The nodes' names, in the skeleton's order (what [`Skeleton::pose_into`]
+    /// numbers them by).
+    pub fn node_names(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().map(|n| n.name.as_str())
+    }
+
+    /// As [`Skeleton::pose`], with nodes given by their place in the
+    /// skeleton's order, into `out` (its storage reused: no allocation
+    /// once it has held a pose of this skeleton).
+    pub fn pose_into(
+        &self,
+        pose: &mut dyn FnMut(usize) -> Option<crate::anim::Pose>,
+        out: &mut SkeletonPose,
+    ) {
+        let world = &mut out.world;
+        world.clear();
+        world.reserve(self.nodes.len());
+        for (i, n) in self.nodes.iter().enumerate() {
+            let local = match pose(i) {
                 Some(p) => Transform {
                     translation: p.translation.unwrap_or(n.local.translation),
                     rotation: p.rotation.unwrap_or(n.local.rotation),
@@ -458,7 +479,6 @@ impl Skeleton {
                 .unwrap_or(Xf::IDENTITY);
             world.push(above.then_local(&local));
         }
-        SkeletonPose { world }
     }
 
     /// The posed transforms of a binding's bones, in its order; `None`

@@ -179,13 +179,15 @@ impl ActorMotion {
 /// then its physics stepped.
 fn animate(slot: &ActorSlot, motion: &ActorMotion) -> fnv_nif::skin::SkeletonPose {
     let c = &slot.character;
-    let pose = match &c.animation {
-        Some(a) => {
-            let length = a.clips().first().map_or(0.0, |clip| clip.stop - clip.start);
-            fnv_world::actor::pose_at(&c.skeleton, a, motion.seconds + phase(c.reference) * length)
-        }
-        None => c.skeleton.pose(&|_| None),
-    };
+    let mut pose = fnv_nif::skin::SkeletonPose::default();
+    match &c.clip {
+        Some(clip) => clip.pose_into(
+            &c.skeleton,
+            motion.seconds + phase(c.reference) * clip.length,
+            &mut pose,
+        ),
+        None => c.skeleton.pose_into(&mut |_| None, &mut pose),
+    }
     simulate(slot, pose, motion)
 }
 
@@ -396,7 +398,7 @@ mod tests {
             reference: fnv_esm::GlobalFormId(0x10),
             placement: fnv_world::transform::Placement::new([0.0; 3], [0.0; 3], 1.0, true),
             skeleton: skeleton.clone(),
-            animation: None,
+            clip: None,
             body: Vec::new(),
             head: Vec::new(),
             physics: vec![std::sync::Arc::new(system)],

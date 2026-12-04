@@ -395,8 +395,9 @@ fn indexes_the_game_and_assembles_cells() {
     assert!(saloon_scene.stats.actors >= 2);
     assert_eq!(saloon_scene.characters.len(), saloon_scene.stats.actors);
     for c in &saloon_scene.characters {
-        assert!(c.animation.is_some(), "the standing idle loads");
-        let pose = fnv_world::actor::pose_at(&c.skeleton, c.animation.as_ref().unwrap(), 1.0);
+        let clip = c.clip.as_ref().expect("the standing idle loads");
+        let mut pose = fnv_nif::skin::SkeletonPose::default();
+        clip.pose_into(&c.skeleton, 1.0, &mut pose);
         for (group, batches) in &c.body {
             assert_eq!(
                 saloon_scene.groups[*group].placements.len(),
