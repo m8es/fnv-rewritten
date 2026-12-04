@@ -278,7 +278,39 @@ pub struct Joint {
     pub frame_a: Pose,
     pub frame_b: Pose,
     pub linear: [Axis; 3],
+    /// Ignored when `cone` is set.
     pub angular: [Axis; 3],
+    /// A cone-twist joint's limits instead of per-axis rotation limits.
+    pub cone: Option<Cone>,
+}
+
+/// Rotation limits of a cone-twist joint (radians): B's frame may swing
+/// from A's X axis inside an ellipse of half-angles `swing_z` (about Z)
+/// and `swing_y` (about Y), and twist about X by at most `twist`. A
+/// negative span leaves that motion free.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cone {
+    pub swing_z: f32,
+    pub swing_y: f32,
+    pub twist: f32,
+    /// Fraction of the overshoot corrected per sub-step (1: all of it).
+    pub softness: f32,
+}
+
+/// A spring between two bodies' frame origins along the line between
+/// them: the distance stays between `min` and `max` (metres) and is
+/// pulled towards `min + equilibrium · (max - min)` with `stiffness`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spring {
+    pub a: usize,
+    pub b: usize,
+    pub anchor_a: V3,
+    pub anchor_b: V3,
+    pub min: f32,
+    pub max: f32,
+    pub stiffness: f32,
+    pub damping: f32,
+    pub equilibrium: f32,
 }
 
 /// Bodies and joints, stepped together.
@@ -286,6 +318,7 @@ pub struct Joint {
 pub struct World {
     pub bodies: Vec<Body>,
     pub joints: Vec<Joint>,
+    pub springs: Vec<Spring>,
     /// Acceleration of gravity (world space, metres per second squared).
     pub gravity: V3,
     /// Position iterations per sub-step.
@@ -341,6 +374,9 @@ impl World {
                 for j in 0..self.joints.len() {
                     self.solve(j, h);
                 }
+                for k in 0..self.springs.len() {
+                    self.solve_spring(k, h);
+                }
             }
             for b in &mut self.bodies {
                 b.velocity = scale(sub(b.pose.position, b.previous.position), 1.0 / h);
@@ -385,7 +421,7 @@ impl World {
         };
         let (ia, ib) = (joint.a, joint.b);
         let (frame_a, frame_b) = (joint.frame_a, joint.frame_b);
-        let (linear, angular) = (joint.linear, joint.angular);
+        let (linear, angular, cone) = (joint.linear, joint.angular, joint.cone);
         let Some((a, b)) = self.pair(ia, ib) else {
             return;
         };
@@ -395,6 +431,24 @@ impl World {
         let fa = a.pose.then(&frame_a);
         let fb_rot = qmul(b.pose.rotation, frame_b.rotation);
         let rel = log(qmul(conj(fa.rotation), fb_rot));
+        if let Some(cone) = cone {
+            for (n, c) in cone_corrections(&cone, rel, fa.rotation)
+                .into_iter()
+                .flatten()
+            {
+                let w = a.angular_weight(n) + b.angular_weight(n);
+                if w > 0.0 {
+                    let lambda = -c * cone.softness.clamp(0.0, 1.0) / w;
+                    a.twist(scale(n, -lambda));
+                    b.twist(scale(n, lambda));
+                }
+            }
+        }
+        let angular = if cone.is_some() {
+            [Axis::FREE; 3]
+        } else {
+            angular
+        };
         for (axis, limits) in angular.iter().enumerate() {
             if let Some((c, compliance)) = target(limits, rel[axis]) {
                 let n = rotate(fa.rotation, unit(axis));
@@ -465,6 +519,71 @@ impl World {
             }
         }
     }
+}
+
+impl World {
+    fn solve_spring(&mut self, k: usize, h: f32) {
+        let Some(spring) = self.springs.get(k).cloned() else {
+            return;
+        };
+        let Some((a, b)) = self.pair(spring.a, spring.b) else {
+            return;
+        };
+        let pa = a.pose.point(spring.anchor_a);
+        let pb = b.pose.point(spring.anchor_b);
+        let delta = sub(pb, pa);
+        let distance = length(delta);
+        if distance < 1e-9 {
+            return;
+        }
+        let n = scale(delta, 1.0 / distance);
+        let (lo, hi) = (spring.min.min(spring.max), spring.max.max(spring.min));
+        let (c, compliance) = if distance < lo {
+            (distance - lo, 0.0)
+        } else if distance > hi {
+            (distance - hi, 0.0)
+        } else if spring.stiffness > 0.0 {
+            let rest = lo + spring.equilibrium.clamp(0.0, 1.0) * (hi - lo);
+            (distance - rest, 1.0 / spring.stiffness)
+        } else {
+            return;
+        };
+        let ra = sub(pa, a.pose.position);
+        let rb = sub(pb, b.pose.position);
+        let w = a.weight(ra, n) + b.weight(rb, n);
+        let alpha = compliance / (h * h);
+        if w + alpha > 0.0 {
+            let lambda = -c / (w + alpha);
+            a.push(scale(n, -lambda), ra);
+            b.push(scale(n, lambda), rb);
+        }
+    }
+}
+
+/// The corrections a cone-twist joint needs for the relative rotation
+/// vector `rel` (in A's frame, whose world rotation is `frame`): (world
+/// axis, overshoot) pairs.
+fn cone_corrections(cone: &Cone, rel: V3, frame: Q) -> [Option<(V3, f32)>; 2] {
+    let mut out = [None, None];
+    if cone.twist >= 0.0 && rel[0].abs() > cone.twist {
+        out[0] = Some((rotate(frame, unit(0)), rel[0] - cone.twist.copysign(rel[0])));
+    }
+    if cone.swing_y >= 0.0 && cone.swing_z >= 0.0 {
+        // Inside the ellipse (y / span_y)² + (z / span_z)² ≤ 1.
+        let (y, z) = (rel[1], rel[2]);
+        let (sy, sz) = (cone.swing_y.max(1e-6), cone.swing_z.max(1e-6));
+        let e = ((y / sy).powi(2) + (z / sz).powi(2)).sqrt();
+        if e > 1.0 {
+            let (ty, tz) = (y / e, z / e);
+            let swing = [0.0, y - ty, z - tz];
+            let over = length(swing);
+            if over > 0.0 {
+                let axis = rotate(frame, scale(swing, 1.0 / over));
+                out[1] = Some((axis, over));
+            }
+        }
+    }
+    out
 }
 
 fn unit(axis: usize) -> V3 {
@@ -552,6 +671,7 @@ mod tests {
             },
             linear: [Axis::LOCKED; 3],
             angular: [Axis::FREE; 3],
+            cone: None,
         });
         w
     }
@@ -595,6 +715,7 @@ mod tests {
             frame_b: Pose::IDENTITY,
             linear: [spring, Axis::LOCKED, Axis::LOCKED],
             angular: [Axis::LOCKED; 3],
+            cone: None,
         });
         for _ in 0..600 {
             w.step(1.0 / 60.0, 2);
@@ -620,6 +741,7 @@ mod tests {
             frame_b: Pose::IDENTITY,
             linear: [Axis::LOCKED, Axis::LOCKED, range],
             angular: [Axis::LOCKED; 3],
+            cone: None,
         });
         for _ in 0..120 {
             w.step(1.0 / 60.0, 2);
@@ -627,6 +749,70 @@ mod tests {
         // Gravity pulls it down to the lower limit and no further.
         let z = w.bodies[1].pose.position[2];
         assert!((z + 0.3).abs() < 0.01, "{z}");
+    }
+
+    #[test]
+    fn cones_hold_a_swing() {
+        // A bob on a ball joint 1 m under a kinematic anchor, pushed
+        // sideways: a cone of 0.5 rad about the joint's X axis (pointing
+        // down) keeps its swing in.
+        let mut w = pendulum();
+        // Both frames' X axes point down when the bob hangs.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let down = [0.0, half, 0.0, half];
+        assert!((rotate(down, [1.0, 0.0, 0.0])[2] + 1.0).abs() < 1e-6);
+        w.joints[0].frame_a.rotation = down;
+        w.joints[0].frame_b = Pose {
+            position: [0.0, 0.0, 1.0],
+            rotation: down,
+        };
+        w.joints[0].cone = Some(Cone {
+            swing_z: 0.5,
+            swing_y: 0.5,
+            twist: -1.0,
+            softness: 1.0,
+        });
+        // Start the bob hanging straight down, then push it sideways.
+        w.bodies[1].pose.position = [0.0, 0.0, -1.0];
+        w.bodies[1].velocity = [5.0, 0.0, 0.0];
+        let mut widest: f32 = 0.0;
+        for _ in 0..120 {
+            w.step(1.0 / 60.0, 4);
+            let p = w.bodies[1].pose.position;
+            widest = widest.max(p[0].atan2(-p[2]).abs());
+        }
+        assert!(widest < 0.6, "swung {widest} rad");
+    }
+
+    #[test]
+    fn stiff_springs_keep_a_distance_range() {
+        let mut w = World::new(G);
+        w.bodies.push(Body::new(Pose::IDENTITY, 0.0, [0.0; 3]));
+        w.bodies.push(Body::new(
+            Pose {
+                position: [0.0, 0.0, -1.0],
+                ..Pose::IDENTITY
+            },
+            1.0,
+            [0.0; 3],
+        ));
+        w.springs.push(Spring {
+            a: 0,
+            b: 1,
+            anchor_a: [0.0; 3],
+            anchor_b: [0.0; 3],
+            min: 0.5,
+            max: 1.2,
+            stiffness: 0.0,
+            damping: 0.0,
+            equilibrium: 0.5,
+        });
+        for _ in 0..120 {
+            w.step(1.0 / 60.0, 2);
+        }
+        // Gravity stretches it to its longest.
+        let z = w.bodies[1].pose.position[2];
+        assert!((z + 1.2).abs() < 0.02, "{z}");
     }
 
     #[test]
@@ -650,6 +836,7 @@ mod tests {
             frame_b: Pose::IDENTITY,
             linear: [Axis::LOCKED; 3],
             angular: [Axis::LOCKED; 3],
+            cone: None,
         });
         w.step(0.1, 2);
         assert!(w.bodies[0].pose.position.iter().all(|v| v.is_finite()));

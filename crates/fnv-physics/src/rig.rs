@@ -17,7 +17,7 @@
 //! the world is advanced at a fixed rate (at most so many sub-steps), and
 //! the dynamic bodies' poses are read back for the skinning palette.
 
-use crate::sim::{Axis, Body, Joint, Pose, World, V3};
+use crate::sim::{Axis, Body, Cone, Joint, Pose, Spring, World, V3};
 use crate::smp::{self, System};
 
 /// How the simulation runs (the plugin's INI settings of the same
@@ -222,14 +222,59 @@ impl Rig {
                                 false,
                             )
                         }),
+                        cone: None,
                     }
                 }
-                other => {
-                    let kind = match other {
-                        smp::Joint::StiffSpring { .. } => "stiff-spring",
-                        _ => "cone-twist",
-                    };
-                    warnings.push(format!("{kind} constraints are not simulated yet"));
+                smp::Joint::ConeTwist {
+                    frame_in_a,
+                    frame_in_b,
+                    swing_span1,
+                    swing_span2,
+                    twist_span,
+                    limit_softness,
+                    ..
+                } => {
+                    // A ball joint at B's frame with the cone's limits.
+                    let (frame_a, frame_b) = rest(frame_in_a.as_ref(), frame_in_b.as_ref());
+                    Joint {
+                        a,
+                        b,
+                        frame_a,
+                        frame_b,
+                        linear: [Axis::LOCKED; 3],
+                        angular: [Axis::FREE; 3],
+                        cone: Some(Cone {
+                            swing_z: *swing_span1,
+                            swing_y: *swing_span2,
+                            twist: *twist_span,
+                            softness: *limit_softness,
+                        }),
+                    }
+                }
+                smp::Joint::StiffSpring {
+                    min_distance_factor,
+                    max_distance_factor,
+                    stiffness,
+                    damping,
+                    equilibrium,
+                } => {
+                    // Between the bodies' origins, as far apart as they
+                    // were when it was made times the factors.
+                    let d = (0..3)
+                        .map(|i| (pb.position[i] - pa.position[i]).powi(2))
+                        .sum::<f32>()
+                        .sqrt();
+                    world.springs.push(Spring {
+                        a,
+                        b,
+                        anchor_a: [0.0; 3],
+                        anchor_b: [0.0; 3],
+                        min: d * min_distance_factor,
+                        max: d * max_distance_factor,
+                        stiffness: *stiffness,
+                        damping: *damping,
+                        equilibrium: *equilibrium,
+                    });
                     continue;
                 }
             };
@@ -301,7 +346,9 @@ mod tests {
   <generic-constraint bodyA="Spine" bodyB="Tail1"/>
   <generic-constraint bodyA="Tail1" bodyB="Tail2"/>
   <generic-constraint bodyA="Tail2" bodyB="Missing"/>
-  <stiffspring-constraint bodyA="Spine" bodyB="Tail2"/>
+  <stiffspring-constraint bodyA="Spine" bodyB="Tail2">
+    <minDistanceFactor>0.5</minDistanceFactor>
+  </stiffspring-constraint>
 </system>"#;
 
     /// A tail held out level behind a spine: bones 20 game units apart.
@@ -325,7 +372,8 @@ mod tests {
         let mut rig = Rig::new(&system, &skeleton, DEFAULT_SCALE, &settings);
         assert_eq!(rig.bones.len(), 3);
         assert_eq!(rig.world.joints.len(), 2);
-        assert_eq!(rig.warnings.len(), 3, "{:?}", rig.warnings);
+        assert_eq!(rig.world.springs.len(), 1);
+        assert_eq!(rig.warnings.len(), 2, "{:?}", rig.warnings);
         let mut lowest = f32::MAX;
         for _ in 0..120 {
             rig.step(1.0 / 60.0, &skeleton, &settings);

@@ -163,8 +163,9 @@ to reach them.
       a 24-bone cape, one 60 fps frame at the plugin's defaults): 12.5 ms on one cloud core (24 before
       caching world inverse inertia per sub-step), so
       characters' animation and physics now run spread over all cores each frame; next: cut the
-      per-joint cost further, stiff-spring and
-      cone-twist joints, motors); 4. collisions; 5. wind, resets, limits, worker threads, benchmark; 6. placed objects,
+      per-joint cost further; stiff-spring (distance range and spring) and cone-twist (ball joint,
+      elliptical swing and twist limits) joints done; next:
+      motors, frameInLerp); 4. collisions; 5. wind, resets, limits; 6. placed objects,
       first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
       yet (the "Vanilla Outfits for SMP" mod would give real files to test).
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form
