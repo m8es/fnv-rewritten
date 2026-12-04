@@ -522,3 +522,105 @@ fn meshes_split_into_still_and_moving_parts() {
     // The root never moves, even if named.
     assert!(crate::split(&nif, &["Root"]).moving.is_empty());
 }
+
+/// A skinned triangle's skinning blocks: a dismember instance with two
+/// bones, skin data giving each bone its vertices, and one partition with
+/// a vertex map, two weights per vertex and a strip.
+fn skinned() -> Vec<u8> {
+    let identity = [
+        F(1.0),
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(1.0),
+        F(0.0),
+        F(0.0),
+        F(0.0),
+        F(1.0),
+    ];
+    let mut instance = words(&[I(1), I(2), I(-1), I(2), I(5), I(6), I(1)]);
+    instance.extend_from_slice(&1u16.to_le_bytes()); // flags
+    instance.extend_from_slice(&32u16.to_le_bytes()); // body part
+    let mut data = words(&identity);
+    data.extend(words(&[F(0.0), F(0.0), F(0.0), F(1.0), I(2)]));
+    data.push(1); // has weights
+    for (bone, offset) in [(0u16, 10.0f32), (1, -10.0)] {
+        data.extend(words(&identity));
+        data.extend(words(&[F(offset), F(0.0), F(0.0), F(1.0)]));
+        data.extend(words(&[F(0.0), F(0.0), F(0.0), F(50.0)]));
+        data.extend_from_slice(&2u16.to_le_bytes());
+        for v in [bone, 2] {
+            data.extend_from_slice(&v.to_le_bytes());
+            data.extend_from_slice(&0.5f32.to_le_bytes());
+        }
+    }
+    let mut partition = words(&[I(1)]);
+    for v in [3u16, 1, 2, 1, 2] {
+        // vertices, triangles, bones, strips, weights per vertex
+        partition.extend_from_slice(&v.to_le_bytes());
+    }
+    for b in [0u16, 1] {
+        partition.extend_from_slice(&b.to_le_bytes());
+    }
+    partition.push(1); // vertex map
+    for v in [2u16, 0, 1] {
+        partition.extend_from_slice(&v.to_le_bytes());
+    }
+    partition.push(1); // weights
+    for w in [1.0f32, 0.0, 0.5, 0.5, 0.25, 0.75] {
+        partition.extend_from_slice(&w.to_le_bytes());
+    }
+    partition.extend_from_slice(&3u16.to_le_bytes()); // strip length
+    partition.push(1); // faces
+    for v in [0u16, 1, 2] {
+        partition.extend_from_slice(&v.to_le_bytes());
+    }
+    partition.push(1); // bone indices
+    partition.extend_from_slice(&[0, 1, 0, 1, 1, 0]);
+    file(
+        &[
+            ("BSDismemberSkinInstance", instance),
+            ("NiSkinData", data),
+            ("NiSkinPartition", partition),
+        ],
+        &[],
+    )
+}
+
+#[test]
+fn reads_skinning_blocks() {
+    let nif = Nif::parse(&skinned()).unwrap();
+    let Block::SkinInstance(i) = &nif.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        (i.data, i.partition, i.skeleton_root),
+        (Some(1), Some(2), None)
+    );
+    assert_eq!(i.bones, vec![5, 6]);
+    assert_eq!(i.body_parts, vec![(1, 32)]);
+    let Block::SkinData(d) = &nif.blocks[1] else {
+        panic!()
+    };
+    assert_eq!(d.bones.len(), 2);
+    assert_eq!(d.bones[1].transform.translation, [-10.0, 0.0, 0.0]);
+    assert_eq!(d.bones[1].sphere[3], 50.0);
+    assert_eq!(d.bones[0].weights, vec![(0, 0.5), (2, 0.5)]);
+    let Block::SkinPartition(p) = &nif.blocks[2] else {
+        panic!()
+    };
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].bones, vec![0, 1]);
+    assert_eq!(p[0].vertex_map, vec![2, 0, 1]);
+    assert_eq!(p[0].weights_per_vertex, 2);
+    assert_eq!(p[0].weights[3], 0.5);
+    assert_eq!(p[0].bone_indices, vec![0, 1, 0, 1, 1, 0]);
+    assert_eq!(p[0].triangles, vec![[0, 1, 2]]);
+}
+
+#[test]
+fn corrupted_skins_never_panic() {
+    fnv_testkit::fuzz(0x5C1A, 30_000, &[skinned()], |d| {
+        let _ = Nif::parse(&d);
+    });
+}

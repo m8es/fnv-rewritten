@@ -223,9 +223,8 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       the original's events when the doorway is crossed; locked and scripted doors keep their rules.
 - [ ] People: actors drawn (skinned bodies, heads, equipment) and placed as the original places them
       when their cell is about to be entered; followers and AI going through doors. Steps:
-      1. `fnv-nif`: skinning blocks (`NiSkinInstance`/`BSDismemberSkinInstance`: skeleton root and
-         bones; `NiSkinData`: per-bone transforms and vertex weights; `NiSkinPartition`: per-part
-         bone lists, weights and strips), with fuzz and real-data tests.
+      1. Done: `fnv_nif::skin` reads `NiSkinInstance`/`BSDismemberSkinInstance` (5,378 in the game),
+         `NiSkinData` and `NiSkinPartition`; every skinned mesh in the game parses with exact sizes.
       2. A skeleton (`characters\_male\skeleton.nif`, creature skeletons from `CREA` models) as a
          bone hierarchy with rest poses; skinned batches bound to it (bone palette per partition).
       3. GPU skinning in the renderer (bone matrices per instance, up to 4 weights per vertex).
@@ -906,3 +905,8 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   and its interior's 165 meshes and 214 textures fetched from the owner's PC for the test (not kept in
   the repository): the hallway lines up with the doorway from the side and from in front, lit by its
   own lights; the far door swings open with the near one.
+- 2026-12-04: Skinning blocks read (instance with body parts, skin data with per-bone rest transforms,
+  spheres and weights, partitions with vertex map, weights, strips and bone indices). Once, the
+  real-data run on the owner's PC decoded one mesh wrongly and the next run of the same binary did
+  not: a read through the PC's shared folder returned bad bytes (zlib checksums are not verified, as
+  in the game, so such corruption shows as a size mismatch); watch for it.

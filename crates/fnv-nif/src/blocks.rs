@@ -361,6 +361,11 @@ pub enum Block {
     /// `NiTransformData` / `NiKeyframeData`.
     Keyframes(crate::anim::Keyframes),
     TextKeys(crate::anim::TextKeys),
+    /// `NiSkinInstance` / `BSDismemberSkinInstance`.
+    SkinInstance(crate::skin::SkinInstance),
+    SkinData(crate::skin::SkinData),
+    /// `NiSkinPartition`.
+    SkinPartition(Vec<crate::skin::Partition>),
     Raw {
         kind: String,
         bytes: Vec<u8>,
@@ -408,6 +413,10 @@ impl Block {
             Block::TransformInterpolator(_) => "NiTransformInterpolator",
             Block::Keyframes(_) => "NiTransformData",
             Block::TextKeys(_) => "NiTextKeyExtraData",
+            Block::SkinInstance(s) if !s.body_parts.is_empty() => "BSDismemberSkinInstance",
+            Block::SkinInstance(_) => "NiSkinInstance",
+            Block::SkinData(_) => "NiSkinData",
+            Block::SkinPartition(_) => "NiSkinPartition",
             Block::Raw { kind, .. } => kind,
         }
     }
@@ -455,6 +464,14 @@ impl Block {
                 Block::Keyframes(crate::anim::Keyframes::parse(&mut r)?)
             }
             "NiTextKeyExtraData" => Block::TextKeys(crate::anim::TextKeys::parse(&mut r)?),
+            "NiSkinInstance" => {
+                Block::SkinInstance(crate::skin::SkinInstance::parse(&mut r, false)?)
+            }
+            "BSDismemberSkinInstance" => {
+                Block::SkinInstance(crate::skin::SkinInstance::parse(&mut r, true)?)
+            }
+            "NiSkinData" => Block::SkinData(crate::skin::SkinData::parse(&mut r)?),
+            "NiSkinPartition" => Block::SkinPartition(crate::skin::parse_partitions(&mut r)?),
             "NiTriShapeData" => Block::GeometryData(GeometryData::parse_shape(&mut r)?),
             "NiTriStripsData" => Block::GeometryData(GeometryData::parse_strips(&mut r)?),
             "BSShaderPPLightingProperty" => {

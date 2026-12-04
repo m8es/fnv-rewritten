@@ -16,6 +16,7 @@ use std::fmt;
 pub mod anim;
 mod blocks;
 pub mod mesh;
+pub mod skin;
 pub use blocks::*;
 pub use mesh::{flatten, split, Batch, MaterialInfo, MovingPart, Parts, Xf};
 
