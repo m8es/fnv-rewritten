@@ -11,6 +11,8 @@
 //!                                                   mods over the Data folder and use its
 //!                                                   profile's load order (default profile
 //!                                                   Default); not needed when started from MO2
+//!          --content DIR [--no-set ID]...           content-set folder (default: $FNV_CONTENT,
+//!                                                   or `content` beside meshview); sets left out
 //!          --hour H                                 time of day for exteriors (default 12)
 //!          --weather EDID                           force a weather (default: the climate's most likely)
 //!          --eye X Y Z [--look YAW PITCH]           start in fly mode at a world position,
@@ -126,6 +128,9 @@ struct Args {
     /// and its profile.
     mo2: Option<PathBuf>,
     profile: Option<String>,
+    /// The content-set folder, and sets the player left out.
+    content: Option<PathBuf>,
+    disabled_sets: Vec<String>,
     view: View,
     hour: f32,
     weather: Option<String>,
@@ -159,6 +164,7 @@ fn parse_args() -> Result<Args, String> {
     let (mut bench, mut to, mut streaming, mut enter_door) = (None, None, false, false);
     let (mut show, mut open_door, mut look_back) = (None, None, false);
     let (mut mo2, mut profile) = (None, None);
+    let (mut content, mut disabled_sets) = (None, Vec::new());
     let float = |s: Option<String>, what: &str| -> Result<f32, String> {
         s.ok_or(format!("{what} needs a number"))?
             .parse::<f32>()
@@ -178,6 +184,10 @@ fn parse_args() -> Result<Args, String> {
             "--data" => data = Some(PathBuf::from(it.next().ok_or("--data needs a folder")?)),
             "--mo2" => mo2 = Some(PathBuf::from(it.next().ok_or("--mo2 needs a folder")?)),
             "--profile" => profile = Some(it.next().ok_or("--profile needs a name")?),
+            "--content" => {
+                content = Some(PathBuf::from(it.next().ok_or("--content needs a folder")?))
+            }
+            "--no-set" => disabled_sets.push(it.next().ok_or("--no-set needs a set id")?),
             "--png" => png = Some(PathBuf::from(it.next().ok_or("--png needs a file name")?)),
             "--cell" => cell = Some(it.next().ok_or("--cell needs an EditorID")?),
             "--exterior" => {
@@ -268,6 +278,8 @@ fn parse_args() -> Result<Args, String> {
         data,
         mo2,
         profile,
+        content,
+        disabled_sets,
         view,
         hour,
         weather,
@@ -334,6 +346,8 @@ fn load_source(args: &Args) -> Result<Source, String> {
         data: args.data.clone(),
         mo2: args.mo2.clone(),
         profile: args.profile.clone(),
+        content: args.content.clone(),
+        disabled_sets: args.disabled_sets.clone(),
         ..Default::default()
     });
     if let View::Mesh(mesh) = &args.view {

@@ -1,0 +1,7 @@
+# Long 15 - NCR Expansion (its authors' work; install it yourself).
+id = long15
+name = Long 15 - NCR Expansion
+plugin = Long15Reloaded.esm
+archive = Long15Reloaded - Main.bsa
+archive = Long15Reloaded - Sound.bsa
+after = frontier

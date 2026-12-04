@@ -1,0 +1,6 @@
+# Dry Wells - Legion Expansion (its authors' work; install it yourself).
+# Its meshes, textures and sounds are loose files beside the plugin.
+id = drywells
+name = Dry Wells - Legion Expansion
+plugin = DryWellsReloaded.esm
+after = long15

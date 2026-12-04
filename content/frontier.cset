@@ -1,0 +1,5 @@
+# Fallout: The Frontier (its authors' work; install it yourself, e.g. in Mod Organizer 2).
+# Its meshes, textures and sounds are loose files beside the plugin.
+id = frontier
+name = The Frontier
+plugin = The Frontier.esm

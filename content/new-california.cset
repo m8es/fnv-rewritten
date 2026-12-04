@@ -1,0 +1,14 @@
+# Fallout: New California (its authors' work; install it yourself).
+id = new-california
+name = Fallout: New California
+plugin = NewCalifornia.esm
+plugin = NewCalifornia Courier Stash Control.esp | optional
+plugin = NewCalifornia DLC Control.esp | optional
+archive = NewCalifornia - Main.bsa
+archive = NewCalifornia - Meshes.bsa
+archive = NewCalifornia - Textures1.bsa
+archive = NewCalifornia - Textures2.bsa
+archive = NewCalifornia - Sound.bsa
+archive = NewCalifornia - Voices.bsa
+archive = NewCalifornia - Menu.bsa
+after = drywells

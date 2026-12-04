@@ -19,13 +19,21 @@
 //!   `overwrite` folder. The load order is the profile's `plugins.txt`.
 //!   This runs the owner's mods without MO2's virtual file system; started
 //!   from MO2, the plain Data folder already looks like this.
+//! * **Content sets** ([`content`]): mods the engine loads as part of the
+//!   game, from `.cset` files in a folder given explicitly, `FNV_CONTENT`,
+//!   or `content` beside the engine's executable. A complete, enabled set
+//!   joins the load order after the official masters (unless the load order
+//!   already lists its plugins) and the folders holding its files join the
+//!   Data folder just above the real one, below any mod manager's mods.
 
 #![forbid(unsafe_code)]
 
 use fnv_esm::{LoadOrder, Plugin};
 use fnv_vfs::Vfs;
 
+pub mod content;
 pub mod ini;
+pub use content::{ContentSet, Presence};
 pub use ini::Ini;
 use std::path::{Path, PathBuf};
 
@@ -55,6 +63,22 @@ pub struct InstallPaths {
     pub mo2: Option<PathBuf>,
     /// Its profile; `Default` when not given.
     pub profile: Option<String>,
+    /// The folder of content-set files.
+    pub content: Option<PathBuf>,
+    /// Content-set ids the player turned off.
+    pub disabled_sets: Vec<String>,
+}
+
+/// A content set and what became of it.
+#[derive(Debug, Clone)]
+pub struct SetStatus {
+    pub set: ContentSet,
+    pub presence: Presence,
+    /// The player has not turned it off.
+    pub enabled: bool,
+    /// It is part of this game: enabled, complete, and every set it
+    /// requires is active.
+    pub active: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +94,10 @@ pub struct Install {
     pub ini_archives: Vec<String>,
     /// The game settings in use (empty when no INI was found).
     pub ini: Ini,
+    /// Every content set found, in load order, active or not.
+    pub sets: Vec<SetStatus>,
+    /// Content-set files that could not be read, with why.
+    pub set_errors: Vec<(PathBuf, String)>,
 }
 
 fn user_file(var: &str, rest: &[&str]) -> Option<PathBuf> {
@@ -148,6 +176,90 @@ fn find(layers: &[PathBuf], name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Every mod folder of a Mod Organizer 2 instance, enabled or not, by name.
+fn mo2_mod_folders(instance: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(instance.join("mods"))
+        .map(|d| {
+            d.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// Locate each set, decide which are active, and add the active ones'
+/// folders to `layers` (just above the real Data folder) and their plugins
+/// to `listed` (after the official masters and earlier sets' plugins).
+fn join_sets(
+    sets: Vec<ContentSet>,
+    disabled: &[String],
+    mo2: Option<&Path>,
+    content_dir: Option<&Path>,
+    layers: &mut Vec<PathBuf>,
+    listed: &mut Vec<String>,
+) -> Vec<SetStatus> {
+    let mut search: Vec<PathBuf> = layers.iter().rev().cloned().collect();
+    if let Some(instance) = mo2 {
+        search.extend(mo2_mod_folders(instance));
+    }
+    let order = content::load_order(&sets);
+    let mut slots: Vec<Option<ContentSet>> = sets.into_iter().map(Some).collect();
+    let mut out: Vec<SetStatus> = Vec::with_capacity(slots.len());
+    let mut layer_at = 1.min(layers.len());
+    let mut plugin_at = listed
+        .iter()
+        .rposition(|n| OFFICIAL_MASTERS.iter().any(|m| m.eq_ignore_ascii_case(n)))
+        .map_or(0, |i| i + 1);
+    for i in order {
+        let Some(set) = slots[i].take() else { continue };
+        let mut folders = search.clone();
+        if let Some(dir) = content_dir {
+            folders.push(dir.join(&set.id));
+        }
+        let presence = set.locate(&folders);
+        let enabled = !disabled.iter().any(|d| d == &set.id);
+        let active = enabled
+            && presence.complete()
+            && set
+                .requires
+                .iter()
+                .all(|r| out.iter().any(|s| &s.set.id == r && s.active));
+        if active {
+            for folder in presence.folders() {
+                if !layers.contains(&folder) {
+                    layers.insert(layer_at, folder);
+                    layer_at += 1;
+                }
+            }
+            for found in &presence.found {
+                let is_plugin = set.plugins.iter().any(|p| p.name == found.name);
+                if !is_plugin {
+                    continue;
+                }
+                match listed
+                    .iter()
+                    .position(|n| n.eq_ignore_ascii_case(&found.name))
+                {
+                    Some(at) => plugin_at = plugin_at.max(at + 1),
+                    None => {
+                        listed.insert(plugin_at, found.name.clone());
+                        plugin_at += 1;
+                    }
+                }
+            }
+        }
+        out.push(SetStatus {
+            set,
+            presence,
+            enabled,
+            active,
+        });
+    }
+    out
+}
+
 impl Install {
     /// Resolve every path. Fails only if there is no Data folder.
     pub fn locate(paths: &InstallPaths) -> Result<Self, String> {
@@ -167,7 +279,7 @@ impl Install {
             .filter(|p| p.is_file());
 
         let profile = paths.profile.as_deref().unwrap_or("Default");
-        let layers = match &paths.mo2 {
+        let mut layers = match &paths.mo2 {
             Some(instance) => mo2_layers(&data, instance, profile)?,
             None => vec![data.clone()],
         };
@@ -182,6 +294,24 @@ impl Install {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .map(|t| parse_plugins_txt(&t))
             .unwrap_or_else(|| OFFICIAL_MASTERS.iter().map(|s| s.to_string()).collect());
+        let content_dir = paths
+            .content
+            .clone()
+            .or_else(|| std::env::var_os("FNV_CONTENT").map(PathBuf::from))
+            .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("content")));
+        let (sets, set_errors) = match &content_dir {
+            Some(dir) => content::read_sets(dir),
+            None => (Vec::new(), Vec::new()),
+        };
+        let mut listed = listed;
+        let sets = join_sets(
+            sets,
+            &paths.disabled_sets,
+            paths.mo2.as_deref(),
+            content_dir.as_deref(),
+            &mut layers,
+            &mut listed,
+        );
         let plugins = game_order(listed)
             .into_iter()
             .filter(|n| find(&layers, n).is_some())
@@ -208,6 +338,8 @@ impl Install {
             plugins,
             ini_archives: ini.archive_list().unwrap_or_default(),
             ini,
+            sets,
+            set_errors,
         })
     }
 
@@ -364,5 +496,98 @@ mod tests {
             ..Default::default()
         })
         .is_err());
+    }
+
+    #[test]
+    fn content_sets_join_the_game() {
+        let scratch = fnv_testkit::ScratchDir::new("fnv-install");
+        let root = scratch.path();
+        let data = root.join("Data");
+        let sets = root.join("content");
+        let mo2 = root.join("MO2");
+        let profile = mo2.join("profiles").join("Default");
+        let quest = mo2.join("mods").join("Quest Mod");
+        let own = sets.join("own");
+        for dir in [&data, &profile, &quest, &own, &mo2.join("overwrite")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for (dir, file) in [
+            (&data, "FalloutNV.esm"),
+            (&data, "DeadMoney.esm"),
+            (&data, "User.esp"),
+            (&quest, "Quest.esm"),
+            (&quest, "Quest - Main.bsa"),
+            (&own, "Own.esm"),
+        ] {
+            std::fs::write(dir.join(file), b"").unwrap();
+        }
+        // The quest mod is installed in MO2 but switched off there.
+        std::fs::write(profile.join("modlist.txt"), "-Quest Mod\n").unwrap();
+        std::fs::write(
+            profile.join("plugins.txt"),
+            "FalloutNV.esm\nDeadMoney.esm\nUser.esp\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sets.join("quest.cset"),
+            "id = quest\nplugin = Quest.esm\narchive = Quest - Main.bsa\nafter = own\n",
+        )
+        .unwrap();
+        std::fs::write(sets.join("own.cset"), "id = own\nplugin = Own.esm\n").unwrap();
+        std::fs::write(
+            sets.join("needs.cset"),
+            "id = needs\nplugin = Needs.esm\nrequires = quest\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sets.join("later.cset"),
+            "id = later\nplugin = Own.esm\nrequires = needs\n",
+        )
+        .unwrap();
+        let locate = |disabled: Vec<String>| {
+            Install::locate(&InstallPaths {
+                data: Some(data.clone()),
+                mo2: Some(mo2.clone()),
+                ini: Some(root.join("none.ini")),
+                content: Some(sets.clone()),
+                disabled_sets: disabled,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let install = locate(Vec::new());
+        assert_eq!(
+            install.plugins,
+            vec![
+                "FalloutNV.esm",
+                "DeadMoney.esm",
+                "Own.esm",
+                "Quest.esm",
+                "User.esp"
+            ]
+        );
+        assert_eq!(
+            install.layers,
+            vec![
+                data.clone(),
+                own.clone(),
+                quest.clone(),
+                mo2.join("overwrite")
+            ]
+        );
+        let status = |id: &str| {
+            let s = install.sets.iter().find(|s| s.set.id == id).unwrap();
+            (s.active, s.presence.missing.clone())
+        };
+        assert_eq!(status("quest"), (true, vec![]));
+        assert_eq!(status("needs"), (false, vec!["Needs.esm".to_string()]));
+        assert!(!status("later").0, "needs a set that is not active");
+
+        let off = locate(vec!["quest".into()]);
+        assert_eq!(
+            off.plugins,
+            vec!["FalloutNV.esm", "DeadMoney.esm", "Own.esm", "User.esp"]
+        );
+        assert!(!off.layers.contains(&quest));
     }
 }

@@ -137,9 +137,15 @@ to reach them.
       cut GPU overdraw of blended layers and waits for a measurement on the owner's GPU.)
 - [ ] Content sets (owner asked; docs/mods.md "Built-in content"): New California, The Frontier, Dry
       Wells and Long 15 load as part of the game without a mod list, from the player's own
-      downloads (never shipped). First piece: a content-set file format and loader in
-      `fnv-install` (plugins, archives, expected sizes/hashes, found in Data, MO2 mods or an engine
-      folder), then the menu screen, then per-set integration rules for clashes between sets.
+      downloads (never shipped). Done: the content-set format and loader
+      (`fnv_install::content`, `.cset` files in `content/`: plugins in order, archives, optional
+      files, expected sizes, `requires`/`after`), found in the Data folder, MO2 mods (enabled or
+      not) or `content/<id>/`; active sets join the load order and the Data folder's layers;
+      `fnvtool sets`, `--content`, `--no-set`; sets shipped for the four mods, all four found
+      complete on the owner's install. Next: read each set plugin's masters from its header alone
+      (without loading a 250 MB plugin) and report missing ones; extender plugins a set needs
+      (both The Frontier and New California carry `nvse` folders); the menu screen; saves
+      recording sets; per-set integration rules for clashes between sets; hashes beside sizes.
 - [ ] Skinned mesh physics (owner asked: New Vegas Skinned Mesh Physics, the SMP/FSMP framework;
       design in docs/physics.md). Steps: 1. read the format (started: `fnv-physics::xml`, a small
       fuzzed XML reader, and `fnv-physics::smp`, the `<system>` with defaults, `template`,
@@ -1072,3 +1078,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
 - 2026-12-04: Wind: the game takes the weather's wind speed (DATA byte 0, as a fraction of 255),
   blends it with the next weather's by the transition, and passes it with a fixed direction to the
   shaders and to Havok's wind listener; indoors it is zero.
+- 2026-12-04: Content sets: `.cset` files name a mod's plugins and archives; the engine finds the
+  player's own copies (Data, MO2 mods even when disabled, `content/<id>`) and loads complete sets
+  as part of the game. The Frontier and Dry Wells ship loose files beside their plugins (no BSA),
+  so a set's folder joins the Data folder, not just its archives.

@@ -120,6 +120,13 @@ engine supports that as **content sets**, without ever shipping the mods' files:
   into the mods (they stay editable with GECK/FNVEdit).
 - **Saves record the sets and their versions**, so a save made with a set says so when loaded
   without it, as the game does with missing masters.
+- **Today** (`fnv_install::content`): sets are `.cset` files in the engine's `content` folder
+  (the repository ships ones for The Frontier, Long 15, Dry Wells and New California, naming
+  only their files). The engine looks for each set's files in the Data folder and enabled mods,
+  then in every Mod Organizer 2 mod folder (enabled or not), then in `content/<id>/`; a
+  complete, enabled set whose required sets are active joins the load order after the official
+  masters and its folders join the Data folder just above the real one. `fnvtool sets` shows
+  what was found; `--no-set ID` leaves one out.
 - **Later**, the engine can also offer a set's download link and verify it, but downloading stays
   the player's action from the author's page.
 

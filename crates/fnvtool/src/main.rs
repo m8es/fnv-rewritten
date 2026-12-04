@@ -7,6 +7,7 @@
 //! fnvtool [options] find <TEXT>          assets whose path contains TEXT
 //! fnvtool [options] script <EDID>        disassemble a record's scripts
 //! fnvtool [options] commands             script commands by use, and which the engine lacks
+//! fnvtool [options] sets                 content sets: found, missing files, active
 //!
 //! options:
 //!   --data DIR      the game's Data folder (default: $FNV_DATA)
@@ -17,6 +18,8 @@
 //!   --mo2 DIR       a Mod Organizer 2 instance: its profile's enabled mods are layered
 //!                   over Data and its plugins.txt is the load order
 //!   --profile NAME  the MO2 profile (default: Default)
+//!   --content DIR   the content-set folder (default: $FNV_CONTENT, or `content` beside fnvtool)
+//!   --no-set ID     leave a content set out (repeatable)
 //! ```
 
 #![forbid(unsafe_code)]
@@ -40,6 +43,8 @@ struct Opts {
     ini: Option<PathBuf>,
     mo2: Option<PathBuf>,
     profile: Option<String>,
+    content: Option<PathBuf>,
+    disabled_sets: Vec<String>,
     command: Vec<String>,
 }
 
@@ -49,6 +54,7 @@ fn parse_args() -> Result<Opts, String> {
     let mut exe = std::env::var_os("FNV_EXE").map(PathBuf::from);
     let (mut plugins_txt, mut ini, mut command) = (None, None, Vec::new());
     let (mut mo2, mut profile) = (None, None);
+    let (mut content, mut disabled_sets) = (None, Vec::new());
     while let Some(a) = args.next() {
         let mut value = || {
             args.next()
@@ -62,6 +68,8 @@ fn parse_args() -> Result<Opts, String> {
             "--ini" => ini = Some(value()?),
             "--mo2" => mo2 = Some(value()?),
             "--profile" => profile = Some(value()?.to_string_lossy().into_owned()),
+            "--content" => content = Some(value()?),
+            "--no-set" => disabled_sets.push(value()?.to_string_lossy().into_owned()),
             _ => command.push(a),
         }
     }
@@ -76,6 +84,8 @@ fn parse_args() -> Result<Opts, String> {
         ini,
         mo2,
         profile,
+        content,
+        disabled_sets,
         command,
     })
 }
@@ -93,7 +103,47 @@ fn install(opts: &Opts) -> Result<Install, String> {
         ini: opts.ini.clone(),
         mo2: opts.mo2.clone(),
         profile: opts.profile.clone(),
+        content: opts.content.clone(),
+        disabled_sets: opts.disabled_sets.clone(),
     })
+}
+
+fn cmd_sets(opts: &Opts) -> Result<(), String> {
+    let inst = install(opts)?;
+    for (path, error) in &inst.set_errors {
+        println!("unreadable: {}: {error}", path.display());
+    }
+    if inst.sets.is_empty() {
+        println!("no content sets");
+    }
+    for s in &inst.sets {
+        let state = match (s.active, s.enabled) {
+            (true, _) => "active",
+            (false, false) => "turned off",
+            (false, true) if !s.presence.complete() => "incomplete",
+            (false, true) => "needs another set",
+        };
+        println!("{} ({}): {state}", s.set.name, s.set.id);
+        for f in &s.presence.found {
+            let note = if f.other_version {
+                "  (another version)"
+            } else {
+                ""
+            };
+            println!("  found    {}{note}", f.path.display());
+        }
+        for m in &s.presence.missing {
+            println!("  missing  {m}");
+        }
+        for m in &s.presence.missing_optional {
+            println!("  optional {m} (not found)");
+        }
+        for r in &s.set.requires {
+            println!("  requires {r}");
+        }
+    }
+    println!("load order: {} plugins", inst.plugins.len());
+    Ok(())
 }
 
 fn load(opts: &Opts, with_vfs: bool) -> Result<Game, String> {
@@ -420,6 +470,7 @@ fn run(opts: &Opts) -> Result<(), String> {
         ["record", key] => cmd_record(&load(opts, false)?, key),
         ["script", key] => cmd_script(&load(opts, false)?, opts, key),
         ["commands"] => cmd_commands(&load(opts, false)?, opts),
+        ["sets"] => cmd_sets(opts),
         ["asset", path] | ["asset", path, _] => {
             let g = load(opts, true)?;
             let src = g.vfs.resolve(path).ok_or(format!("{path}: not found"))?;
