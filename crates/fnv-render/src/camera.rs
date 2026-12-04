@@ -31,14 +31,23 @@ pub fn perspective_rh(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
 
 /// Anything that can produce a view-projection matrix for the renderer.
 pub trait Camera {
-    fn view_projection(&self, aspect: f32) -> Mat4;
+    /// World space to view space (right-handed, looking down -Z).
+    fn view(&self) -> Mat4;
+    /// View space to clip space.
+    fn projection(&self, aspect: f32) -> Mat4;
+    fn view_projection(&self, aspect: f32) -> Mat4 {
+        self.projection(aspect) * self.view()
+    }
     /// Eye position in world space (for fog and lighting).
     fn position(&self) -> Vec3;
 }
 
 impl Camera for OrbitCamera {
-    fn view_projection(&self, aspect: f32) -> Mat4 {
-        OrbitCamera::view_projection(self, aspect)
+    fn view(&self) -> Mat4 {
+        OrbitCamera::view(self)
+    }
+    fn projection(&self, aspect: f32) -> Mat4 {
+        OrbitCamera::projection(self, aspect)
     }
     fn position(&self) -> Vec3 {
         self.eye()
@@ -94,10 +103,13 @@ impl Camera for FlyCamera {
         self.position
     }
 
-    fn view_projection(&self, aspect: f32) -> Mat4 {
+    fn view(&self) -> Mat4 {
+        look_at_rh(self.position, self.position + self.forward(), Vec3::Z)
+    }
+
+    fn projection(&self, aspect: f32) -> Mat4 {
         // Near/far suited to walking through cells (units ~1.4 cm).
         perspective_rh(self.fov_y, aspect.max(1e-3), 5.0, 200_000.0)
-            * look_at_rh(self.position, self.position + self.forward(), Vec3::Z)
     }
 }
 
@@ -242,5 +254,59 @@ mod tests {
         assert!(cam.pitch <= 1.5);
         cam.zoom(0.0);
         assert!(cam.distance >= 1.0);
+    }
+}
+
+/// `projection` with its near plane replaced by `plane` (view space,
+/// a, b, c, d with a·x + b·y + c·z + d ≥ 0 on the side that is drawn),
+/// for depth 0..1. Everything between the eye and the plane is clipped;
+/// depth still runs 0..1. The eye must be on the other side of the plane
+/// (d < 0).
+pub fn oblique_near(projection: Mat4, plane: Vec4) -> Mat4 {
+    let inverse = projection.inverse();
+    // The clip-space corner opposite the plane, back in view space.
+    let corner = inverse * Vec4::new(plane.x.signum(), plane.y.signum(), 1.0, 1.0);
+    let scaled = plane / plane.dot(corner);
+    let mut m = projection;
+    // The third row of the matrix (depth) becomes the plane.
+    m.x_axis.z = scaled.x;
+    m.y_axis.z = scaled.y;
+    m.z_axis.z = scaled.z;
+    m.w_axis.z = scaled.w;
+    m
+}
+
+#[cfg(test)]
+mod oblique_tests {
+    use super::*;
+
+    #[test]
+    fn oblique_near_plane_clips_at_the_plane() {
+        let p = perspective_rh(1.0, 1.0, 5.0, 1000.0);
+        let depth = |m: Mat4, v: Vec3| {
+            let c = m * v.extend(1.0);
+            c.z / c.w
+        };
+        for plane in [
+            Vec4::new(0.0, 0.0, -1.0, -50.0),
+            Vec4::new(0.3, -0.2, -1.0, -50.0),
+        ] {
+            let m = oblique_near(p, plane);
+            // A point on the plane along the view axis lies at depth 0.
+            let on = Vec3::new(0.0, 0.0, plane.w / -plane.z);
+            assert!(depth(m, on).abs() < 1e-4, "{plane}: {}", depth(m, on));
+            // Beyond it: inside 0..1; before it: clipped.
+            let beyond = depth(m, on + Vec3::new(0.0, 0.0, -100.0));
+            assert!(beyond > 0.0 && beyond < 1.0, "{beyond}");
+            assert!(depth(m, on + Vec3::new(0.0, 0.0, 20.0)) < 0.0);
+            // Off axis, on the plane too.
+            let side = Vec3::new(10.0, 4.0, 0.0);
+            let z = -(plane.x * side.x + plane.y * side.y + plane.w) / plane.z;
+            assert!(depth(m, Vec3::new(side.x, side.y, z)).abs() < 1e-4);
+            // Screen positions do not change.
+            let q = Vec3::new(3.0, -2.0, -300.0);
+            let (a, b) = (p * q.extend(1.0), m * q.extend(1.0));
+            assert!((a.x / a.w - b.x / b.w).abs() < 1e-5 && (a.y / a.w - b.y / b.w).abs() < 1e-5);
+        }
     }
 }
