@@ -155,6 +155,7 @@ impl GameWorld {
                     mesh: a.mesh,
                     placement: a.placement,
                     parts: a.parts.iter().map(|&(g, at)| (g + 1, at)).collect(),
+                    starts_open: a.open,
                 })
                 .collect(),
         );

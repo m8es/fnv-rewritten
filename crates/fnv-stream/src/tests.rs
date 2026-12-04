@@ -590,6 +590,7 @@ fn doors_swing_open_and_closed_in_their_cell_model() {
             actors: Default::default(),
             references: Vec::new(),
             doors: CellDoors(vec![DoorSlot {
+                starts_open: false,
                 reference: GlobalFormId(0x42),
                 mesh: door.clone(),
                 placement,
@@ -636,6 +637,21 @@ fn doors_swing_open_and_closed_in_their_cell_model() {
     motion.advance(1.0);
     motion.apply(&models);
     assert_eq!(shot(&model), closed);
+    // A door the game (or its placement) has open is shown fully open
+    // when its cell arrives; a closed one stays at rest.
+    let mut asked = Vec::new();
+    let mut fresh = DoorMotion::default();
+    fresh.refresh(&models, &mut |door, placed_open| {
+        asked.push((door, placed_open));
+        true
+    });
+    fresh.apply(&models);
+    assert_eq!(asked, [(GlobalFormId(0x42), false)]);
+    assert!(fresh.is_open(GlobalFormId(0x42)));
+    assert_eq!(shot(&model), open);
+    let mut shut = DoorMotion::default();
+    shut.refresh(&models, &mut |_, _| false);
+    assert!(!shut.is_open(GlobalFormId(0x42)));
 }
 
 #[test]
@@ -659,6 +675,7 @@ fn a_swinging_doors_opening_is_its_leaf_at_rest() {
             actors: Default::default(),
             references: Vec::new(),
             doors: CellDoors(vec![DoorSlot {
+                starts_open: false,
                 reference: GlobalFormId(7),
                 mesh: door.clone(),
                 placement,

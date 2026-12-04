@@ -100,6 +100,15 @@ impl Sim {
         self.game.is_disabled(reference)
     }
 
+    /// Whether the game has `door` open; `None` if it is not something
+    /// that opens.
+    pub fn is_open(&mut self, door: GlobalFormId) -> Option<bool> {
+        match self.game.open_state(door) {
+            fnv_game::references::OpenState::None => None,
+            state => Some(state == fnv_game::references::OpenState::Open),
+        }
+    }
+
     /// Scripted references in the loaded cells.
     pub fn scripted(&self) -> usize {
         self.game.active_reference_count()

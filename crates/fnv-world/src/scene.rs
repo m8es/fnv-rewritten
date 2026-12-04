@@ -319,6 +319,9 @@ pub struct Animated {
     /// For each of the mesh's moving parts: (index into
     /// [`CellScene::groups`], index into that group's placements).
     pub parts: Vec<(usize, usize)>,
+    /// It is placed open (its leaf drawn at rest until the viewer swings
+    /// it open).
+    pub open: bool,
 }
 
 /// A cell ready to draw: meshes with their placements, and the placed
@@ -508,7 +511,7 @@ pub fn assemble_cell(
                     (key, at)
                 })
                 .collect::<Vec<_>>();
-            animated.push((reference, mesh, found.placement, parts));
+            animated.push((reference, mesh, found.placement, parts, found.open));
             placed_refs.push((reference, std::mem::take(&mut parts_of), found.disabled));
             stats.placed += 1;
             continue;
@@ -524,10 +527,11 @@ pub fn assemble_cell(
     let group_of = |key: &String| keys.binary_search(&key).unwrap_or(0);
     let animated = animated
         .into_iter()
-        .map(|(reference, mesh, placement, parts)| Animated {
+        .map(|(reference, mesh, placement, parts, open)| Animated {
             reference,
             mesh,
             placement,
+            open,
             parts: parts.iter().map(|(k, at)| (group_of(k), *at)).collect(),
         })
         .collect();
@@ -603,6 +607,8 @@ struct Resolved {
     kind: RecordType,
     /// It starts disabled (a script may enable it).
     disabled: bool,
+    /// It is placed open (`XACT` open flag).
+    open: bool,
 }
 
 /// A reference's mesh path and placement, or `None` if it draws nothing.
@@ -642,6 +648,7 @@ fn resolve(
         placement: Placement::new(placed.position, placed.rotation, placed.scale, actor),
         kind: base.record_type(),
         disabled: placed.initially_disabled,
+        open: placed.action_flags & 4 != 0,
     }))
 }
 

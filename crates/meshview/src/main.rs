@@ -1428,7 +1428,12 @@ impl App {
             }
             self.doors.advance(self.frame_seconds);
             // Cells that arrived start with their doors closed.
-            self.doors.refresh();
+            let sim = &mut self.sim;
+            self.doors
+                .refresh(&models, &mut |door, placed_open| match sim {
+                    Some(sim) => sim.is_open(door).unwrap_or(placed_open),
+                    None => placed_open,
+                });
             self.doors.apply(&models);
             // References scripts enabled or disabled show or hide.
             fnv_stream::visibility::apply(&models, &mut |reference, starts| match &mut self.sim {

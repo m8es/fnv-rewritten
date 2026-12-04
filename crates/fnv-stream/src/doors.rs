@@ -24,6 +24,8 @@ pub struct DoorSlot {
     pub placement: Placement,
     /// For each moving part: (mesh index in the model, placement index).
     pub parts: Vec<(usize, usize)>,
+    /// Placed open: until the game says otherwise it is shown fully open.
+    pub starts_open: bool,
 }
 
 /// The swinging doors of one cell's model.
@@ -140,8 +142,36 @@ impl DoorMotion {
     }
 
     /// Mark every playing door as needing to be placed again (after cells
-    /// were loaded: a new model starts with its doors closed).
-    pub fn refresh(&mut self) {
+    /// were loaded: a new model starts with its doors closed), and show
+    /// fully open each door of `models` not swinging that `is_open` says
+    /// is open (asked with the door and whether it was placed open; the
+    /// game's state when the game runs, otherwise the placement).
+    pub fn refresh(
+        &mut self,
+        models: &[&Model],
+        is_open: &mut dyn FnMut(GlobalFormId, bool) -> bool,
+    ) {
+        for model in models {
+            let Some(payload) = model.payload::<crate::CellPayload>() else {
+                continue;
+            };
+            for slot in &payload.doors.0 {
+                if self.doors.contains_key(&slot.reference)
+                    || !is_open(slot.reference, slot.starts_open)
+                {
+                    continue;
+                }
+                let length = slot.mesh.clip_length("Open").unwrap_or(0.0);
+                self.doors.insert(
+                    slot.reference,
+                    Playing {
+                        open: true,
+                        seconds: length,
+                        length,
+                    },
+                );
+            }
+        }
         self.dirty.extend(self.doors.keys().copied());
     }
 }
