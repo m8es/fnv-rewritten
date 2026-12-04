@@ -165,7 +165,12 @@ to reach them.
       characters' animation and physics now run spread over all cores each frame; next: cut the
       per-joint cost further; stiff-spring (distance range and spring) and cone-twist (ball joint,
       elliptical swing and twist limits) joints done; next:
-      motors, frameInLerp); 4. collisions; 5. wind, resets, limits; 6. placed objects,
+      motors, frameInLerp); 4. collisions (started: `fnv-physics::collide`: shapes as spheres on
+      the bodies of their vertices' heaviest bones (per-vertex: each vertex; per-triangle: each
+      vertex and triangle centre, an approximation of the original's prisms), margins as radii,
+      tag filters, weight thresholds, kinematic bodies made for bones that have none, a grid
+      broadphase; next: the ground, bone-level no-collide lists, other characters within the
+      plugin's distance and count); 5. wind, resets, limits; 6. placed objects,
       first person, colliders, settings panel. Owner's install has the plugin but no SMP assets
       yet (the "Vanilla Outfits for SMP" mod would give real files to test).
 - [ ] More than 255 plugins (owner asked). The cap is not 32-bit memory: plugins store each form

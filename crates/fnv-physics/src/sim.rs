@@ -319,6 +319,8 @@ pub struct World {
     pub bodies: Vec<Body>,
     pub joints: Vec<Joint>,
     pub springs: Vec<Spring>,
+    /// Spheres that keep shapes apart.
+    pub collision: crate::collide::Collision,
     /// Acceleration of gravity (world space, metres per second squared).
     pub gravity: V3,
     /// Position iterations per sub-step.
@@ -378,6 +380,7 @@ impl World {
                     self.solve_spring(k, h);
                 }
             }
+            self.collision.solve(&mut self.bodies);
             for b in &mut self.bodies {
                 b.velocity = scale(sub(b.pose.position, b.previous.position), 1.0 / h);
                 let dq = qmul(b.pose.rotation, conj(b.previous.rotation));
@@ -403,16 +406,7 @@ impl World {
 
     /// Both bodies of a joint, mutably.
     fn pair(&mut self, a: usize, b: usize) -> Option<(&mut Body, &mut Body)> {
-        if a == b || a >= self.bodies.len() || b >= self.bodies.len() {
-            return None;
-        }
-        if a < b {
-            let (lo, hi) = self.bodies.split_at_mut(b);
-            Some((&mut lo[a], &mut hi[0]))
-        } else {
-            let (lo, hi) = self.bodies.split_at_mut(a);
-            Some((&mut hi[0], &mut lo[b]))
-        }
+        pair_of(&mut self.bodies, a, b)
     }
 
     fn solve(&mut self, j: usize, h: f32) {
@@ -557,6 +551,44 @@ impl World {
             a.push(scale(n, -lambda), ra);
             b.push(scale(n, lambda), rb);
         }
+    }
+}
+
+/// Two different bodies of `bodies`, mutably.
+fn pair_of(bodies: &mut [Body], a: usize, b: usize) -> Option<(&mut Body, &mut Body)> {
+    if a == b || a >= bodies.len() || b >= bodies.len() {
+        return None;
+    }
+    if a < b {
+        let (lo, hi) = bodies.split_at_mut(b);
+        Some((&mut lo[a], &mut hi[0]))
+    } else {
+        let (lo, hi) = bodies.split_at_mut(a);
+        Some((&mut hi[0], &mut lo[b]))
+    }
+}
+
+/// Push body `ia` (touching at `pa`) and body `ib` (at `pb`) apart by
+/// `depth` along `n` (from A to B), sharing the move by their weights.
+pub(crate) fn separate(
+    bodies: &mut [Body],
+    ia: usize,
+    pa: V3,
+    ib: usize,
+    pb: V3,
+    n: V3,
+    depth: f32,
+) {
+    let Some((a, b)) = pair_of(bodies, ia, ib) else {
+        return;
+    };
+    let ra = sub(pa, a.pose.position);
+    let rb = sub(pb, b.pose.position);
+    let w = a.weight(ra, n) + b.weight(rb, n);
+    if w > 0.0 {
+        let lambda = depth / w;
+        a.push(scale(n, -lambda), ra);
+        b.push(scale(n, lambda), rb);
     }
 }
 

@@ -13,10 +13,16 @@
 //! * Positions go between the game's units and the solver's metres with
 //!   [`Rig::scale`].
 //!
+//! * Each `per-vertex-shape` / `per-triangle-shape` whose mesh shape the
+//!   character wears becomes spheres (see [`crate::collide`]) on the
+//!   bodies of the bones that move its vertices most; a bone with no body
+//!   yet gets a kinematic one (it follows the animation).
+//!
 //! Each step, kinematic bodies are moved to their bones' animated poses,
 //! the world is advanced at a fixed rate (at most so many sub-steps), and
 //! the dynamic bodies' poses are read back for the skinning palette.
 
+use crate::collide::{Filter, Sphere};
 use crate::sim::{Axis, Body, Cone, Joint, Pose, Spring, World, V3};
 use crate::smp::{self, System};
 
@@ -91,6 +97,30 @@ impl Settings {
     }
 }
 
+/// A mesh shape a system's collision shapes are built from: its name and
+/// its vertices as the character wears it now (model space, game units),
+/// each with the bones that move it and their weights.
+#[derive(Debug, Clone, Copy)]
+pub struct ShapeMesh<'a> {
+    pub name: &'a str,
+    pub positions: &'a [V3],
+    /// Up to four (bone, weight) per vertex, bones as names.
+    pub bones: &'a [String],
+    pub indices: &'a [[u8; 4]],
+    pub weights: &'a [[f32; 4]],
+    /// Triangles, three vertex indices each.
+    pub triangles: &'a [u32],
+}
+
+impl ShapeMesh<'_> {
+    /// The bone that moves vertex `v` most and its weight.
+    fn heaviest(&self, v: usize) -> Option<(&str, f32)> {
+        let (idx, wts) = (self.indices.get(v)?, self.weights.get(v)?);
+        let k = (0..4).max_by(|a, b| wts[*a].total_cmp(&wts[*b]))?;
+        Some((self.bones.get(idx[k] as usize)?.as_str(), wts[k]))
+    }
+}
+
 /// A system's bodies on one character.
 #[derive(Debug, Clone)]
 pub struct Rig {
@@ -137,6 +167,7 @@ impl Rig {
         bone: &dyn Fn(&str) -> Option<Pose>,
         scale: f32,
         settings: &Settings,
+        meshes: &[ShapeMesh<'_>],
     ) -> Self {
         let mut world = World::new([0.0, 0.0, -9.8 * settings.gravity_scale]);
         world.iterations = settings.iterations.max(1) as usize;
@@ -280,12 +311,98 @@ impl Rig {
             };
             world.joints.push(joint);
         }
-        Self {
+        let mut rig = Self {
             world,
             bones,
             scale,
             warnings,
+        };
+        rig.add_shapes(system, bone, meshes);
+        rig
+    }
+
+    /// The body of bone `name`, made kinematic at its pose if it has none.
+    fn body_of(&mut self, name: &str, bone: &dyn Fn(&str) -> Option<Pose>) -> Option<usize> {
+        if let Some((_, i)) = self.bones.iter().find(|(n, _)| n == name) {
+            return Some(*i);
         }
+        let pose = bone(name)?;
+        let pose = Pose {
+            position: pose.position.map(|v| v * self.scale),
+            rotation: pose.rotation,
+        };
+        self.world.bodies.push(Body::new(pose, 0.0, [0.0; 3]));
+        let i = self.world.bodies.len() - 1;
+        self.bones.push((name.to_string(), i));
+        Some(i)
+    }
+
+    fn add_shapes(
+        &mut self,
+        system: &System,
+        bone: &dyn Fn(&str) -> Option<Pose>,
+        meshes: &[ShapeMesh<'_>],
+    ) {
+        for shape in &system.shapes {
+            let Some(mesh) = meshes.iter().find(|m| m.name == shape.name) else {
+                continue;
+            };
+            let index = self.world.collision.filters.len();
+            self.world.collision.filters.push(Filter {
+                tags: shape.tags.clone(),
+                can_collide_with: shape.can_collide_with_tag.clone(),
+                no_collide_with: shape.no_collide_with_tag.clone(),
+            });
+            let threshold = |name: &str| {
+                shape
+                    .weight_threshold
+                    .iter()
+                    .find(|(b, _)| b == name)
+                    .map_or(0.0, |(_, t)| *t)
+            };
+            let radius = shape.margin.max(0.0) * self.scale;
+            // Every vertex; for triangles, their centres too.
+            let mut points: Vec<(V3, usize)> = mesh
+                .positions
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (*p, i))
+                .collect();
+            if shape.kind == crate::smp::ShapeKind::PerTriangle {
+                for t in mesh.triangles.chunks_exact(3) {
+                    let corners: Option<Vec<V3>> = t
+                        .iter()
+                        .map(|&v| mesh.positions.get(v as usize).copied())
+                        .collect();
+                    if let Some(c) = corners {
+                        let centre = std::array::from_fn(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
+                        points.push((centre, t[0] as usize));
+                    }
+                }
+            }
+            for (p, v) in points {
+                let Some((name, weight)) = mesh.heaviest(v) else {
+                    continue;
+                };
+                if weight < threshold(name) {
+                    continue;
+                }
+                let name = name.to_string();
+                let Some(body) = self.body_of(&name, bone) else {
+                    continue;
+                };
+                let b = &self.world.bodies[body];
+                let world = p.map(|x| x * self.scale);
+                let local = inverse(&b.pose).point(world);
+                self.world.collision.spheres.push(Sphere {
+                    body,
+                    local,
+                    radius,
+                    shape: index,
+                });
+            }
+        }
+        self.world.collision.prepare();
     }
 
     /// Advance by a frame of `dt` seconds: kinematic bodies go to the
@@ -369,7 +486,7 @@ mod tests {
     fn a_tail_hangs_from_its_spine_and_follows_it() {
         let system = smp::parse(CHAIN.as_bytes()).unwrap();
         let settings = Settings::default();
-        let mut rig = Rig::new(&system, &skeleton, DEFAULT_SCALE, &settings);
+        let mut rig = Rig::new(&system, &skeleton, DEFAULT_SCALE, &settings, &[]);
         assert_eq!(rig.bones.len(), 3);
         assert_eq!(rig.world.joints.len(), 2);
         assert_eq!(rig.world.springs.len(), 1);
@@ -417,6 +534,61 @@ mod tests {
     }
 
     #[test]
+    fn shapes_collide_by_their_tags() {
+        let system = smp::parse(
+            br#"<system>
+              <bone name="Ball"><mass>1</mass><inertia x="1" y="1" z="1"/></bone>
+              <per-vertex-shape name="FloorMesh"><margin>10</margin><tag>body</tag></per-vertex-shape>
+              <per-vertex-shape name="BallMesh"><margin>10</margin><tag>cape</tag></per-vertex-shape>
+            </system>"#,
+        )
+        .unwrap();
+        let skeleton = |name: &str| {
+            let z = match name {
+                "Floor" => 0.0,
+                "Ball" => 50.0,
+                _ => return None,
+            };
+            Some(Pose {
+                position: [0.0, 0.0, z],
+                ..Pose::IDENTITY
+            })
+        };
+        let names = |n: &str| vec![n.to_string()];
+        let (floor_bones, ball_bones) = (names("Floor"), names("Ball"));
+        let one = [[0u8; 4]];
+        let full = [[1.0f32, 0.0, 0.0, 0.0]];
+        let meshes = [
+            ShapeMesh {
+                name: "FloorMesh",
+                positions: &[[0.0, 0.0, 0.0]],
+                bones: &floor_bones,
+                indices: &one,
+                weights: &full,
+                triangles: &[],
+            },
+            ShapeMesh {
+                name: "BallMesh",
+                positions: &[[0.0, 0.0, 50.0]],
+                bones: &ball_bones,
+                indices: &one,
+                weights: &full,
+                triangles: &[],
+            },
+        ];
+        let settings = Settings::default();
+        let mut rig = Rig::new(&system, &skeleton, DEFAULT_SCALE, &settings, &meshes);
+        // The floor's bone got a kinematic body for its sphere.
+        assert_eq!(rig.bones.len(), 2);
+        assert_eq!(rig.world.collision.spheres.len(), 2);
+        for _ in 0..120 {
+            rig.step(1.0 / 60.0, &skeleton, &settings);
+        }
+        let z = rig.dynamic_poses().next().unwrap().1.position[2];
+        assert!((z - 20.0).abs() < 1.0, "rests on the floor: {z}");
+    }
+
+    #[test]
     fn settings_come_from_the_plugins_ini() {
         let ini = "; comment\n[Main]\nbEnabled=1\niMinFps=120 ; steps\niMaxSubSteps=6\n\
                    iSolverIterations=x\nfGravityScale=0,5\n[Other]\niMinFps=1\n";
@@ -435,7 +607,7 @@ mod tests {
             max_substeps: 2,
             ..Settings::default()
         };
-        let mut rig = Rig::new(&system, &skeleton, DEFAULT_SCALE, &settings);
+        let mut rig = Rig::new(&system, &skeleton, DEFAULT_SCALE, &settings, &[]);
         // A one-second frame simulates only 2 / 100 s.
         rig.step(1.0, &skeleton, &settings);
         let tail1 = rig.dynamic_poses().next().unwrap().1.position;

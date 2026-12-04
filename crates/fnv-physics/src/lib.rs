@@ -7,9 +7,11 @@
 //! * [`smp`]: the `<system>` a physics XML describes.
 //! * [`sim`]: the solver that moves its bodies.
 //! * [`rig`]: a system built on a character's skeleton and stepped.
+//! * [`collide`]: shapes made of spheres, kept apart.
 
 #![forbid(unsafe_code)]
 
+pub mod collide;
 pub mod rig;
 pub mod sim;
 pub mod smp;

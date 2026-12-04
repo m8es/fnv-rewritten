@@ -20,7 +20,7 @@
 //! now (a character moving through the world does not yet swing its
 //! cloth).
 
-use fnv_physics::rig::{Rig, Settings, DEFAULT_SCALE};
+use fnv_physics::rig::{Rig, Settings, ShapeMesh, DEFAULT_SCALE};
 use fnv_render::camera::Mat4;
 use fnv_render::skinning::Skinned;
 use fnv_render::{Model, Renderer};
@@ -221,9 +221,33 @@ fn simulate(
             .map(|xf| fnv_world::actor::to_physics(&xf))
     };
     let rigs = rigs.get_or_insert_with(|| {
+        // The skinned shapes as worn now, for collision shapes.
+        let worn: Vec<(&fnv_nif::Batch, Vec<[f32; 3]>)> = c
+            .body
+            .iter()
+            .flat_map(|(_, batches)| batches.iter())
+            .filter_map(|b| {
+                let bound = c.skeleton.bind_posed(b.skin.as_ref()?, &pose)?;
+                Some((b, fnv_nif::skin::posed(b, &bound)?.positions))
+            })
+            .collect();
+        let meshes: Vec<ShapeMesh<'_>> = worn
+            .iter()
+            .filter_map(|(b, positions)| {
+                let skin = b.skin.as_ref()?;
+                Some(ShapeMesh {
+                    name: &b.name,
+                    positions,
+                    bones: &skin.bones,
+                    indices: &skin.indices,
+                    weights: &skin.weights,
+                    triangles: &b.indices,
+                })
+            })
+            .collect();
         c.physics
             .iter()
-            .map(|system| Rig::new(system, &bone, DEFAULT_SCALE, &motion.physics))
+            .map(|system| Rig::new(system, &bone, DEFAULT_SCALE, &motion.physics, &meshes))
             .collect()
     });
     for rig in rigs.iter_mut() {

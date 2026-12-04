@@ -102,7 +102,13 @@ fn synthetic() -> Vec<Bench> {
     };
     let mut rigs: Vec<fnv_physics::rig::Rig> = (0..100)
         .map(|_| {
-            fnv_physics::rig::Rig::new(&system, &bone, fnv_physics::rig::DEFAULT_SCALE, &settings)
+            fnv_physics::rig::Rig::new(
+                &system,
+                &bone,
+                fnv_physics::rig::DEFAULT_SCALE,
+                &settings,
+                &[],
+            )
         })
         .collect();
     v.push(Bench {
