@@ -28,6 +28,13 @@
 //!
 //! * `SetEssential base flag` changes the flag on the base (as the
 //!   original does: every actor placing it, including ones already met).
+//! * `SetRestrained flag` / `SetUnconscious flag` hold an actor in place /
+//!   knock it out (any non-zero flag), read back by the `GetRestrained` /
+//!   `GetUnconscious` conditions (0 for anything not an actor). Their
+//!   effect on movement and AI belongs to the AI, which is not built yet.
+//! * Notes: `AddNote note` gives the player a note (a second time changes
+//!   nothing); `GetHasNote note` is 1 once the player has it, whatever it is
+//!   asked on.
 //! * Script packages: `AddScriptPackage package` makes the package the
 //!   actor's current one, over whatever its own package list says, until
 //!   `RemoveScriptPackage`. The actor's script hears `PackageChange`
@@ -71,6 +78,10 @@ pub struct ActorState {
     pub script_package: Option<GlobalFormId>,
     /// Its base is flagged essential: it cannot be killed.
     pub essential: bool,
+    /// Held in place by a script (`SetRestrained`).
+    pub restrained: bool,
+    /// Knocked out by a script (`SetUnconscious`).
+    pub unconscious: bool,
 }
 
 impl ActorState {
@@ -151,6 +162,32 @@ impl Game<'_> {
                 }
             }
         }
+    }
+
+    /// `SetRestrained`. False if `id` is not an actor.
+    pub fn set_restrained(&mut self, id: GlobalFormId, on: bool) -> bool {
+        self.actor(id).map(|a| a.restrained = on).is_some()
+    }
+
+    /// `SetUnconscious`. False if `id` is not an actor.
+    pub fn set_unconscious(&mut self, id: GlobalFormId, on: bool) -> bool {
+        self.actor(id).map(|a| a.unconscious = on).is_some()
+    }
+
+    /// `AddNote`: give the player a note, once; reported as
+    /// [`Event::NoteAdded`] the first time.
+    pub fn add_note(&mut self, note: GlobalFormId) -> bool {
+        if self.player_notes.contains(&note) {
+            return false;
+        }
+        self.player_notes.push(note);
+        self.emit(Event::NoteAdded { note });
+        true
+    }
+
+    /// `GetHasNote`: whether the player has the note.
+    pub fn has_note(&self, note: GlobalFormId) -> bool {
+        self.player_notes.contains(&note)
     }
 
     /// `GetDead`: whether `id` is a dead actor.

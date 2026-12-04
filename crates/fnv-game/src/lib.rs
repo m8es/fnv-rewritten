@@ -249,6 +249,8 @@ pub struct Game<'a> {
     selected_blocks: Vec<bool>,
     /// The player's experience points.
     player_xp: i32,
+    /// The player's notes, in the order they were added.
+    player_notes: Vec<GlobalFormId>,
     /// How many actors of each base have died.
     dead_counts: HashMap<GlobalFormId, i16>,
     /// Bases whose essential flag a script changed (`SetEssential`).
@@ -317,6 +319,7 @@ impl<'a> Game<'a> {
             event_blocks: script_events::event_blocks(tables),
             selected_blocks: Vec::new(),
             player_xp: 0,
+            player_notes: Vec::new(),
             dead_counts: HashMap::new(),
             essential_bases: HashMap::new(),
             ref_scripts: HashMap::new(),

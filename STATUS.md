@@ -1086,6 +1086,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   as part of the game. The Frontier and Dry Wells ship loose files beside their plugins (no BSA),
   so a set's folder joins the Data folder, not just its archives.
 - 2026-12-04: Script commands `GetIsID`, `GetIsReference` (and their conditions), `SetAngle`,
+  `SetRestrained`, `SetUnconscious` (+ `GetRestrained`, `GetUnconscious`), `AddNote`, `GetHasNote`,
   `SetEssential` (on the base: every actor placing it follows, as in the original). Over the
   owner's load order with the quest mods, 70 of 791 used commands were implemented (63.6% of
   184,154 calls); the largest missing ones are AI and dialogue (`EvaluatePackage`, `SayTo`,

@@ -70,6 +70,10 @@ pub enum Event {
     Locked {
         target: GlobalFormId,
     },
+    /// A note joined the player's Pip-Boy notes (`AddNote`).
+    NoteAdded {
+        note: GlobalFormId,
+    },
 }
 
 impl Game<'_> {

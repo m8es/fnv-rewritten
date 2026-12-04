@@ -51,6 +51,8 @@
 //! | `ref.GetIsID object` | 1 if the reference places that object (a levelled actor: its list) |
 //! | `ref.GetIsReference ref` | 1 if the reference is that one |
 //! | `ref.SetAngle axis degrees` | sets the rotation around one axis |
+//! | `ref.SetRestrained flag` / `ref.SetUnconscious flag` | see [`crate::actors`]; conditions `GetRestrained`, `GetUnconscious` |
+//! | `AddNote note` / `GetHasNote note` | the player's notes |
 //! | `SetEssential base flag` | the essential flag of an actor base (flag > 0 sets it) |
 //!
 //! The faction and perk commands follow [`crate::actors`]. The inventory commands follow [`crate::inventory`], the reputation
@@ -76,7 +78,7 @@ pub const PROVIDER: &str = "vanilla";
 type Command<'a> = (&'static str, Executor<Game<'a>>, Option<ConditionFn>);
 
 /// Every implemented command: name, executor and condition function.
-fn table<'a>() -> [Command<'a>; 77] {
+fn table<'a>() -> [Command<'a>; 83] {
     [
         ("AddReputation", add_reputation, None),
         ("RemoveReputation", remove_reputation, None),
@@ -111,6 +113,20 @@ fn table<'a>() -> [Command<'a>; 77] {
         ("GetIsID", get_is_id, Some(c_get_is_id)),
         ("GetIsReference", get_is_reference, Some(c_get_is_reference)),
         ("SetEssential", set_essential, None),
+        ("SetRestrained", set_restrained, None),
+        (
+            "GetRestrained",
+            get_restrained,
+            Some(|g, on, _| actor_flag(g, on.reference, |a| a.restrained)),
+        ),
+        ("SetUnconscious", set_unconscious, None),
+        (
+            "GetUnconscious",
+            get_unconscious,
+            Some(|g, on, _| actor_flag(g, on.reference, |a| a.unconscious)),
+        ),
+        ("AddNote", add_note, None),
+        ("GetHasNote", get_has_note, Some(c_get_has_note)),
         ("MoveToMarker", move_to, None),
         ("GetSelf", get_self, None),
         ("GetLinkedRef", get_linked_ref, None),
@@ -1001,6 +1017,62 @@ fn set_essential(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
     let on = g.arg_number(call.script, call.args.get(1))? > 0.0;
     g.set_essential(base, on);
     Some(0.0)
+}
+
+/// 1 if `id` is an actor whose state passes `test`.
+fn actor_flag(
+    g: &mut Game<'_>,
+    id: Option<GlobalFormId>,
+    test: fn(&crate::actors::ActorState) -> bool,
+) -> f64 {
+    flag(id.and_then(|id| g.actor(id)).is_some_and(|a| test(a)))
+}
+
+/// The first argument as a flag: any non-zero value.
+fn flag_arg(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<bool> {
+    Some(g.arg_number(call.script, call.args.first())? != 0.0)
+}
+
+fn set_restrained(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let on = flag_arg(g, call)?;
+    if let Some(id) = g.target(call.on) {
+        g.set_restrained(id, on);
+    }
+    Some(0.0)
+}
+
+fn get_restrained(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    Some(actor_flag(g, id, |a| a.restrained))
+}
+
+fn set_unconscious(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let on = flag_arg(g, call)?;
+    if let Some(id) = g.target(call.on) {
+        g.set_unconscious(id, on);
+    }
+    Some(0.0)
+}
+
+fn get_unconscious(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let id = g.target(call.on);
+    Some(actor_flag(g, id, |a| a.unconscious))
+}
+
+fn add_note(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let note = g.arg_form(call.script, call.args.first())?;
+    g.add_note(note);
+    Some(0.0)
+}
+
+fn get_has_note(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
+    let note = g.arg_form(call.script, call.args.first())?;
+    Some(flag(g.has_note(note)))
+}
+
+fn c_get_has_note(g: &mut Game<'_>, on: Subject, p: [u32; 2]) -> f64 {
+    let note = param_form(g, on.plugin, p[0]);
+    flag(g.has_note(note))
 }
 
 fn move_to(g: &mut Game<'_>, call: &CallSite<'_>) -> Option<f64> {
