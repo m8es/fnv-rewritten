@@ -225,8 +225,12 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       when their cell is about to be entered; followers and AI going through doors. Steps:
       1. Done: `fnv_nif::skin` reads `NiSkinInstance`/`BSDismemberSkinInstance` (5,378 in the game),
          `NiSkinData` and `NiSkinPartition`; every skinned mesh in the game parses with exact sizes.
-      2. A skeleton (`characters\_male\skeleton.nif`, creature skeletons from `CREA` models) as a
-         bone hierarchy with rest poses; skinned batches bound to it (bone palette per partition).
+      2. Half done: skinned batches carry a `SkinBinding` (bones by name, offsets from the batch's
+         space into each bone's, the four heaviest weights per vertex) and `skin::node_rest` gives
+         every node's rest transform; 5,102 of 5,396 skinned shapes in the game land where their own
+         bone nodes put them at rest (the rest within ~10 units). Next: the skeleton
+         (`characters/_male/skeleton.nif`, creature skeletons from `CREA` models) as the bone source
+         for separate body, head and armour meshes.
       3. GPU skinning in the renderer (bone matrices per instance, up to 4 weights per vertex).
       4. What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
          (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
@@ -910,3 +914,7 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
   real-data run on the owner's PC decoded one mesh wrongly and the next run of the same binary did
   not: a read through the PC's shared folder returned bad bytes (zlib checksums are not verified, as
   in the game, so such corruption shows as a size mismatch); watch for it.
+- 2026-12-04: Skinning formula checked on the game's meshes: a vertex is stored in the skin's space and
+  goes to the world as the weighted sum of bone_world * bone_transform * v; the skin data's own
+  transform (skeleton root's parent to skin) is not applied to vertices (applying it put armour
+  ~112 units off). 95% of skinned shapes rest exactly where their own bone nodes put them.
