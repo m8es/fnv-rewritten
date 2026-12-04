@@ -116,6 +116,12 @@ to reach them.
       reach, which can be brighter where many overlap: an optional faithful cap); depth slices for the
       tiles (clusters) and more than 64 lights a frame; whether exterior lamps follow the time of day;
       specular from point lights; then shadows.
+- [ ] **Check the whole lit path against the game's shaders.** The compiled shader packages
+      (`Data\Shaders\*.sdp` on the owner's PC; one is staged in the cloud at
+      `/mnt/user-data/uploads/Data/Shaders/`, never to be committed) name every input and can be read
+      with a small DirectX 9 bytecode reader (kept outside the repository). Use them to settle, in this
+      order: how ambient, sun and vertex colour combine; fog; specular and gloss; the HDR/tone-map and
+      bloom shaders for the resolve pass; hair, skin and parallax variants later.
 - [ ] Render groundwork for DLSS and effects, next: actually jittering the projection;
       the game's image-space settings (`IMGS`/`IMAD`) in the resolve pass; per-object motion once
       things move (animation, physics); a debug view of the extra targets in the viewer.
