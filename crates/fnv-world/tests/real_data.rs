@@ -228,6 +228,49 @@ fn indexes_the_game_and_assembles_cells() {
     );
     assert!(stats.references > 0);
     assert!(stats.skipped_markers > 0, "interiors are full of X markers");
+    // Every door that leads to a door has a link lining the far side up
+    // with the near side, and the far door's link is the way back.
+    let (mut linked, mut doors, mut one_way) = (0usize, 0usize, 0usize);
+    let spaces: Vec<fnv_world::Space> = idx
+        .interiors()
+        .iter()
+        .map(|c| fnv_world::Space::Interior(*c))
+        .chain([fnv_world::Space::World(edids["wastelandnv"])])
+        .collect();
+    for space in spaces {
+        for door in idx.doors(space) {
+            doors += 1;
+            let Some(link) = idx.link(door) else { continue };
+            linked += 1;
+            let far = idx
+                .doors(link.to)
+                .iter()
+                .find(|d| d.reference == door.teleport.door)
+                .unwrap();
+            // Some doors lead one way only (the far door leads elsewhere).
+            if far.teleport.door != door.reference {
+                one_way += 1;
+                continue;
+            }
+            let back = idx.link(far).expect("the far door links back");
+            let p = door.position;
+            let round: f32 = (0..3)
+                .map(|i| (back.point(link.point(p))[i] - p[i]).abs())
+                .sum();
+            assert!(round < 1.0, "door {}: {round}", door.reference);
+        }
+    }
+    eprintln!(
+        "{linked} of {doors} doors link to the door on their far side, {one_way} of them one way"
+    );
+    assert!(linked * 10 >= doors * 9);
+    let house = idx
+        .doors(fnv_world::Space::World(edids["wastelandnv"]))
+        .iter()
+        .find(|d| d.reference == fnv_esm::GlobalFormId(0x0010_6372))
+        .unwrap();
+    eprintln!("Goodsprings house door: {:?}", idx.link(house));
+
     // The house door at (-17, 1) swings: it is drawn as its still part and
     // a moving leaf, whose placement the cell lists.
     let door_cell = idx

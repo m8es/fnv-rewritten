@@ -191,8 +191,11 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       Goodsprings house door: it hits the door, then `nv_prospectorsaloon.nif`'s main wall). So the
       portal must replace that patch of wall, not look through it: mark the opening from the door
       leaf's rest bounds, clear depth there, draw the interior through it, then the door and frame.
-- [ ] Door-to-door transform: where an interior sits relative to the outside door (its door's
-      position and rotation mapped onto the outside door, facing back), checked on real doors.
+- [x] Door-to-door transform: `fnv_world::portal::Link` (`CellIndex::link`) turns and shifts the far
+      side so its door plane meets the near one: planes from the door positions along the facing,
+      across-the-doorway from the arrival points. 1,138 of 1,138 doors (Mojave and interiors) link; 2
+      lead one way; for the rest the far door's link is exactly the way back. To check by eye once
+      interiors are drawn through the doorway.
 - [ ] Portal: draw the interior through the open doorway with its own lighting and fog, clipped to
       the opening; and the street through the door when looking out from inside.
 - [ ] Walk through: crossing the door plane changes the player's cell with the original's activation

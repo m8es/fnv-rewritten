@@ -526,3 +526,49 @@ fn animated_meshes_pose_their_moving_parts() {
     ));
     assert!((placed.scale - 2.0).abs() < 1e-6);
 }
+
+#[test]
+fn doors_line_up_the_far_side_with_the_near_side() {
+    use crate::portal::Link;
+    use std::f32::consts::FRAC_PI_2;
+    let door = |reference: u32, position: [f32; 3], to: u32, at: [f32; 3], heading: f32| Door {
+        reference: GlobalFormId(reference),
+        cell: GlobalFormId(0),
+        position,
+        teleport: fnv_records::Teleport {
+            door: GlobalFormId(to),
+            position: at,
+            rotation: [0.0, 0.0, heading],
+            no_alarm: false,
+        },
+    };
+    // Outside: a wall at x = 100, the door's origin at a hinge 30 to the
+    // side; arriving outside at (50, 0) facing away (west, heading -90°).
+    // Inside: the door's plane at y = 500, origin at a hinge 30 to the
+    // other side; arriving at (0, 560) facing into the room (north).
+    let outer = door(1, [100.0, 30.0, 0.0], 2, [0.0, 560.0, 20.0], 0.0);
+    let inner = door(2, [-30.0, 500.0, 20.0], 1, [50.0, 0.0, 0.0], -FRAC_PI_2);
+    let to = Space::Interior(GlobalFormId(9));
+    let link = Link::between(&outer, &inner, to);
+    let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+    // The middle of the outer doorway is the middle of the inner one.
+    assert!(
+        close(link.point([100.0, 0.0, 0.0]), [0.0, 500.0, 20.0]),
+        "{:?}",
+        link.point([100.0, 0.0, 0.0])
+    );
+    // Ten units further in, and ten to the walker's left (north outside,
+    // west inside).
+    assert!(close(link.point([110.0, 0.0, 0.0]), [0.0, 510.0, 20.0]));
+    assert!(close(link.point([100.0, 10.0, 0.0]), [-10.0, 500.0, 20.0]));
+    // The other door's link is the way back, and the matrix agrees.
+    let back = Link::between(&inner, &outer, Space::World(GlobalFormId(8)));
+    for p in [[100.0, 0.0, 0.0], [130.0, -40.0, 7.0]] {
+        assert!(close(back.point(link.point(p)), p));
+        assert!(close(link.inverse().point(link.point(p)), p));
+        let m = link.to_cols_array();
+        let by_matrix: [f32; 3] =
+            std::array::from_fn(|i| m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i]);
+        assert!(close(by_matrix, link.point(p)));
+    }
+}
