@@ -222,7 +222,18 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       `sim.use_door`) when it is opened rather than when crossed, and change the player's cell with
       the original's events when the doorway is crossed; locked and scripted doors keep their rules.
 - [ ] People: actors drawn (skinned bodies, heads, equipment) and placed as the original places them
-      when their cell is about to be entered; followers and AI going through doors.
+      when their cell is about to be entered; followers and AI going through doors. Steps:
+      1. `fnv-nif`: skinning blocks (`NiSkinInstance`/`BSDismemberSkinInstance`: skeleton root and
+         bones; `NiSkinData`: per-bone transforms and vertex weights; `NiSkinPartition`: per-part
+         bone lists, weights and strips), with fuzz and real-data tests.
+      2. A skeleton (`characters\_male\skeleton.nif`, creature skeletons from `CREA` models) as a
+         bone hierarchy with rest poses; skinned batches bound to it (bone palette per partition).
+      3. GPU skinning in the renderer (bone matrices per instance, up to 4 weights per vertex).
+      4. What an NPC wears and looks like: race body parts (`RACE` male/female body models), head
+         (`headhuman.nif` + FaceGen morphs later), hair, eyes, and equipped `ARMO` biped models
+         replacing body parts by biped slot flags; creatures from their `CREA` model list.
+      5. Idle animation (`.kf` clips, same `NiControllerSequence` reader) so they are not in
+         bind pose; then AI movement.
 
 - [x] CI: GitHub Actions workflow running `cargo test`, `cargo clippy --all-targets -D warnings`,
       `cargo build --release` on `ubuntu-latest` and `windows-latest`.
