@@ -376,6 +376,9 @@ pub struct Renderer {
     flat_normal: GpuTexture,
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
+    /// Frame uniforms and point lights for each doorway's far side.
+    portal_frames: Vec<FrameSlot>,
+    portal_pipelines: crate::portal::PortalPipelines,
 }
 
 /// A model read, packed and bounded on the CPU, ready to be sent to the
@@ -594,6 +597,49 @@ pub fn prepare_sharing(
         payload: None,
         bounds_min: lo,
         bounds_max: hi,
+    }
+}
+
+/// Frame uniforms and point lights for one pass, and their bind group.
+struct FrameSlot {
+    frame: wgpu::Buffer,
+    lights: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
+impl FrameSlot {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
+        let frame = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: FRAME_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let lights = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("point lights"),
+            size: lights::BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lights.as_entire_binding(),
+                },
+            ],
+        });
+        Self {
+            frame,
+            lights,
+            group,
+        }
     }
 }
 
@@ -881,6 +927,17 @@ impl Renderer {
                 },
             ],
         });
+        let portal_frames = (0..crate::portal::MAX_PORTALS)
+            .map(|_| FrameSlot::new(device, &frame_layout))
+            .collect();
+        let mut pass_targets = vec![SCENE_FORMAT];
+        pass_targets.extend(EXTRA_FORMATS);
+        let portal_pipelines = crate::portal::PortalPipelines::new(
+            device,
+            &frame_layout,
+            gpu.depth_format,
+            &pass_targets,
+        );
         let resolve = Resolve::new(device, color_format);
         let background_motion =
             crate::resolve::background_motion(device, &frame_layout, gpu.depth_format);
@@ -917,6 +974,8 @@ impl Renderer {
             flat_normal,
             frame_buffer,
             frame_group,
+            portal_frames,
+            portal_pipelines,
         }
     }
 
@@ -1412,6 +1471,35 @@ impl Renderer {
             .prev_view_proj
             .replace(Some(view_proj))
             .unwrap_or(view_proj);
+        let bytes = frame_bytes(
+            &view_proj,
+            &prev_view_proj,
+            camera.position(),
+            light,
+            [jitter, jitter_before],
+        );
+        self.gpu.queue.write_buffer(&self.frame_buffer, 0, &bytes);
+    }
+
+    /// The sub-pixel offset this frame is drawn with, as a clip-space
+    /// translation (identity without jitter).
+    fn jitter_matrix(&self) -> glam::Mat4 {
+        let j = self.prev_jitter.get();
+        glam::Mat4::from_translation(Vec3::new(j[0], j[1], 0.0))
+    }
+}
+
+/// The frame uniforms (`Frame` in frame.wgsl) for a camera and lighting.
+/// `jitter`: this frame's and the last frame's sub-pixel offsets.
+fn frame_bytes(
+    view_proj: &glam::Mat4,
+    prev_view_proj: &glam::Mat4,
+    eye: Vec3,
+    light: &Lighting,
+    jitter: [[f32; 2]; 2],
+) -> [u8; FRAME_BYTES] {
+    let [jitter, jitter_before] = jitter;
+    {
         let (fog_color, fog_near, fog_far, fog_power, fog_on) = match light.fog {
             Some(f) if f.power > 0.0 => (f.color, f.near, f.far, f.power, 1.0),
             Some(f) => (f.color, f.near, f.far, 1.0, 1.0),
@@ -1437,7 +1525,7 @@ impl Renderer {
             light.ambient.extend(1.0),
             fog_color.extend(fog_on),
             glam::Vec4::new(fog_near, fog_far, fog_power, 0.0),
-            camera.position().extend(1.0),
+            eye.extend(1.0),
             sky.upper.extend(1.0),
             sky.lower.extend(1.0),
             sky.horizon.extend(sky_on),
@@ -1456,14 +1544,23 @@ impl Renderer {
         for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
             *dst = v.to_le_bytes();
         }
-        self.gpu.queue.write_buffer(&self.frame_buffer, 0, &bytes);
+        bytes
     }
+}
 
+impl Renderer {
     /// Send the point lights of `models` that matter most to a camera at
     /// `eye` to the shaders: the nearest, counting from the edge of each
     /// light's reach, up to [`lights::MAX_POINT_LIGHTS`], with the screen tiles
     /// each can touch ([`crate::lights`]).
-    fn write_lights(&self, models: &[&Model], eye: Vec3, view_proj: &glam::Mat4, size: (u32, u32)) {
+    fn write_lights(
+        &self,
+        buffer: &wgpu::Buffer,
+        models: &[&Model],
+        eye: Vec3,
+        view_proj: &glam::Mat4,
+        size: (u32, u32),
+    ) {
         let mut nearest = self.light_scratch.borrow_mut();
         nearest.clear();
         for light in models.iter().flat_map(|m| &m.lights) {
@@ -1473,7 +1570,7 @@ impl Renderer {
         // Fixed-size staging: no allocation per frame.
         let mut bytes = [0u8; lights::BYTES];
         lights::pack(nearest.iter().map(|(_, l)| *l), view_proj, size, &mut bytes);
-        self.gpu.queue.write_buffer(&self.light_buffer, 0, &bytes);
+        self.gpu.queue.write_buffer(buffer, 0, &bytes);
     }
 
     /// Work out which instances of `model` are in view and send them to
@@ -1584,6 +1681,21 @@ impl Renderer {
         camera: &dyn Camera,
         light: &Lighting,
     ) {
+        self.draw_scene_through(encoder, target, models, camera, light, &[]);
+    }
+
+    /// As [`Renderer::draw_scene`], and the far side of each doorway in
+    /// `portals` (at most [`crate::portal::MAX_PORTALS`]) drawn through
+    /// its opening (see [`crate::portal`]).
+    pub fn draw_scene_through(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &Target<'_>,
+        models: &[&Model],
+        camera: &dyn Camera,
+        light: &Lighting,
+        portals: &[crate::portal::Portal<'_>],
+    ) {
         let cleared = |view| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
@@ -1608,9 +1720,47 @@ impl Renderer {
         };
         self.write_frame(camera, size, light);
         let view_projection = camera.view_projection(aspect);
-        self.write_lights(models, camera.position(), &view_projection, size);
+        self.write_lights(
+            &self.light_buffer,
+            models,
+            camera.position(),
+            &view_projection,
+            size,
+        );
         for model in models {
             self.cull(model, &view_projection);
+        }
+        // Each doorway's far side: its own frame, lights and culling.
+        let (view, projection) = (camera.view(), camera.projection(aspect));
+        let jittered = self.jitter_matrix();
+        let jitter = self.prev_jitter.get();
+        let mut shown = [false; crate::portal::MAX_PORTALS];
+        let mut openings = [0u8; 12 * 6 * crate::portal::MAX_PORTALS];
+        for (k, portal) in portals.iter().take(crate::portal::MAX_PORTALS).enumerate() {
+            let Some(far) = portal.far_view_projection(view, projection) else {
+                continue;
+            };
+            let far = jittered * far;
+            let slot = &self.portal_frames[k];
+            let eye = portal.link.transform_point3(camera.position());
+            let bytes = frame_bytes(&far, &far, eye, &portal.light, [jitter, jitter]);
+            self.gpu.queue.write_buffer(&slot.frame, 0, &bytes);
+            self.write_lights(&slot.lights, &portal.models, eye, &far, size);
+            for model in &portal.models {
+                self.cull(model, &far);
+            }
+            for (i, corner) in portal.triangles().iter().enumerate() {
+                for (j, v) in corner.to_array().iter().enumerate() {
+                    let at = (k * 6 + i) * 12 + j * 4;
+                    openings[at..at + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+            shown[k] = true;
+        }
+        if shown.contains(&true) {
+            self.gpu
+                .queue
+                .write_buffer(&self.portal_pipelines.vertices, 0, &openings);
         }
         self.refresh_scene_group();
         let scene_group = self.scene_group.borrow();
@@ -1681,6 +1831,31 @@ impl Renderer {
         pass.set_pipeline(&self.background_motion);
         pass.set_bind_group(0, &self.frame_group, &[]);
         pass.draw(0..3, 0..1);
+        // Then the doorways: mark each visible opening with its number,
+        // clear the depth there, and draw the far side where it is marked.
+        for (k, portal) in portals.iter().enumerate() {
+            if !shown.get(k).copied().unwrap_or(false) {
+                continue;
+            }
+            let number = k as u32 + 1;
+            let vertices = (k as u32 * 6)..(k as u32 * 6 + 6);
+            pass.set_stencil_reference(number);
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_vertex_buffer(0, self.portal_pipelines.vertices.slice(..));
+            pass.set_pipeline(&self.portal_pipelines.mark);
+            pass.draw(vertices.clone(), 0..1);
+            pass.set_pipeline(&self.portal_pipelines.punch);
+            pass.draw(vertices, 0..1);
+            pass.set_bind_group(0, &self.portal_frames[k].group, &[]);
+            if let Some(group) = scene_group.as_ref() {
+                pass.set_bind_group(1, group, &[]);
+            }
+            for phase in PHASES {
+                for model in &portal.models {
+                    self.draw_phase(&mut pass, model, phase);
+                }
+            }
+        }
         drop(pass);
         self.resolve.draw(encoder, scene, output);
     }
@@ -1933,6 +2108,7 @@ impl Renderer {
         models: &[&Model],
         camera: &dyn Camera,
         light: &Lighting,
+        portals: &[crate::portal::Portal<'_>],
     ) -> wgpu::CommandEncoder {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let b = light.background;
@@ -1947,7 +2123,7 @@ impl Renderer {
                 a: 1.0,
             },
         };
-        self.draw_scene(&mut encoder, &t, models, camera, light);
+        self.draw_scene_through(&mut encoder, &t, models, camera, light, portals);
         encoder
     }
 
@@ -1975,7 +2151,7 @@ impl Renderer {
         light: &Lighting,
     ) -> std::time::Duration {
         let start = std::time::Instant::now();
-        let encoder = self.encode_offscreen(target, models, camera, light);
+        let encoder = self.encode_offscreen(target, models, camera, light, &[]);
         self.gpu.queue.submit([encoder.finish()]);
         let prepared = start.elapsed();
         let _ = self.gpu.device.poll(wgpu::PollType::Wait {
@@ -2007,6 +2183,19 @@ impl Renderer {
         height: u32,
         light: &Lighting,
     ) -> Vec<u8> {
+        self.render_through_to_rgba(models, camera, (width, height), light, &[])
+    }
+
+    /// As [`Renderer::render_scene_to_rgba`], with doorways showing their
+    /// far sides ([`Renderer::draw_scene_through`]).
+    pub fn render_through_to_rgba(
+        &self,
+        models: &[&Model],
+        camera: &dyn Camera,
+        (width, height): (u32, u32),
+        light: &Lighting,
+        portals: &[crate::portal::Portal<'_>],
+    ) -> Vec<u8> {
         let device = &self.gpu.device;
         let offscreen = self.offscreen(width, height);
         let target = &offscreen.color;
@@ -2017,7 +2206,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self.encode_offscreen(&offscreen, models, camera, light);
+        let mut encoder = self.encode_offscreen(&offscreen, models, camera, light, portals);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: target,

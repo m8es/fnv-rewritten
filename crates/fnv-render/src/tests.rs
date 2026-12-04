@@ -1383,3 +1383,72 @@ fn point_lights_light_what_is_within_their_reach() {
     let crowded = pixel(&picture(&lit_by(many)), 8, 8);
     assert!(crowded[0].abs_diff(248) <= 3, "{crowded:?}");
 }
+
+/// A wall with a doorway-sized portal in it: through the opening the far
+/// space's cube shows, around it the wall; from behind the doorway's plane
+/// the portal shows nothing.
+#[test]
+fn portals_show_the_far_side_through_the_opening() {
+    let Some(r) = renderer() else { return };
+    let mut wall = wall(1.0, 0);
+    wall.material.alpha = None;
+    let near = r.load_model(&[wall], &mut |_| None);
+    let mut red = cube();
+    red.colors = vec![[1.0, 0.0, 0.0, 1.0]; red.positions.len()];
+    red.material.unlit = true;
+    // In the far space the cube is 5000 further along X than it would
+    // be behind the wall.
+    let far = r.load_instanced(
+        &[MeshInstances {
+            batches: &[red],
+            transforms: &[glam::Mat4::from_translation(glam::Vec3::new(
+                5600.0, 0.0, 0.0,
+            ))],
+        }],
+        &mut |_| None,
+    );
+    let v = glam::Vec3::new;
+    let portal = || Portal {
+        opening: [
+            v(99.0, -200.0, -200.0),
+            v(99.0, 200.0, -200.0),
+            v(99.0, 200.0, 200.0),
+            v(99.0, -200.0, 200.0),
+        ],
+        plane: glam::Vec4::new(1.0, 0.0, 0.0, -99.0),
+        link: glam::Mat4::from_translation(v(5000.0, 0.0, 0.0)),
+        models: vec![&far],
+        light: Lighting::default(),
+    };
+    let (w, h) = (64, 64);
+    let shoot = |position: glam::Vec3, portals: &[Portal<'_>]| {
+        let cam = FlyCamera {
+            position,
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_y: 0.5,
+        };
+        r.render_through_to_rgba(&[&near], &cam, (w, h), &Lighting::default(), portals)
+    };
+    let pixel = |img: &[u8], x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [img[i], img[i + 1], img[i + 2]]
+    };
+    let eye = v(-1500.0, 0.0, 0.0);
+    let plain = shoot(eye, &[]);
+    let through = shoot(eye, &[portal()]);
+    assert_eq!(pixel(&plain, 32, 32), [255, 255, 255], "the wall");
+    let centre = pixel(&through, 32, 32);
+    assert!(
+        centre[0] > 200 && centre[1] < 30 && centre[2] < 30,
+        "{centre:?}"
+    );
+    assert_eq!(
+        pixel(&through, 2, 2),
+        pixel(&plain, 2, 2),
+        "around the opening"
+    );
+    // Standing past the doorway's plane: no portal.
+    let past = v(150.0, 0.0, 0.0);
+    assert_eq!(shoot(past, &[portal()]), shoot(past, &[]));
+}

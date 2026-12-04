@@ -12,6 +12,7 @@ pub mod lights;
 pub mod mesh;
 pub mod png;
 mod pool;
+pub mod portal;
 pub mod renderer;
 pub mod resolve;
 pub mod texture;
@@ -20,6 +21,7 @@ pub use camera::{Camera, FlyCamera, OrbitCamera};
 pub use gpu::{Gpu, GpuError};
 pub use lights::{PointLight, MAX_POINT_LIGHTS};
 pub use pool::TextureIndex;
+pub use portal::{Portal, MAX_PORTALS};
 pub use renderer::{
     prepare, prepare_sharing, CloudLayer, Fog, Lighting, MeshInstances, Model, ModelStats,
     Offscreen, PreparedModel, Renderer, Sky, Target,

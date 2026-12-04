@@ -201,12 +201,13 @@ Seamless doors (owner's request, 2026-12-04; design in docs/rendering.md, "No lo
       1. Done: depth format with stencil (`Gpu::depth_format`: `Depth32FloatStencil8` where the
          adapter has it, else `Depth24PlusStencil8`); every scene pipeline tests stencil `Equal`
          against the pass's reference (0 in the main pass: picture unchanged).
-      2. Per pass frame uniforms and point-light tiles (a small ring of buffers: main + up to N
-         portals), since all writes land before the one submit.
-      3. Portal k: an opening quad (the door leaf's rest bounds in the door's placement, from
-         `AnimatedMesh` part 0 or the whole door mesh) drawn after the main pass with depth test
-         LessEqual, writing stencil k and depth = far (punches the painted wall); then the far side's
-         models with the camera moved by `Link` (view * link), stencil k, its own lighting.
+      2. Done: frame uniforms and point-light tiles per doorway (`MAX_PORTALS` slots).
+      3. Done in the renderer (`fnv_render::portal`, `Renderer::draw_scene_through`): portal k's
+         opening is marked in the stencil where visible, its depth cleared to far, then its far side
+         drawn with the camera carried through (`view * link^-1`) and the near plane on the doorway
+         (`camera::oblique_near`), lit by its own lighting. Still to do: the opening quad from the door
+         (leaf's rest bounds in the door's placement) and the doorway plane pushed ~16 units in so the
+         far side's own wall and painted doorway are clipped.
       4. While a portal shows, open the far door too (`DoorMotion` on the interior model; it is
          usually the same mesh) so the leaf seen in the doorway is the far side's.
       5. `draw_scene` gains a list of portals; meshview passes the open doors within reach.
